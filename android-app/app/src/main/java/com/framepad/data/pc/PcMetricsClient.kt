@@ -1,0 +1,148 @@
+package com.framepad.data.pc
+
+import com.framepad.data.network.HttpClientFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+
+class PcMetricsClient(
+  private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true }
+) {
+  private val _state = MutableStateFlow<SourceState<PcMetrics>>(SourceState.Connecting)
+  val state: StateFlow<SourceState<PcMetrics>> = _state.asStateFlow()
+
+  private var activeSocket: WebSocket? = null
+  private var connectionJob: Job? = null
+  private var discoveryJob: Job? = null
+
+  @Volatile
+  private var discoveredHost: String? = null
+
+  fun start(scope: CoroutineScope, configuredHost: String, port: Int, autoDiscover: Boolean) {
+    stop()
+    if (autoDiscover) {
+      discoveryJob = scope.launch(Dispatchers.IO) { listenUdpDiscovery(port) }
+    }
+    connectionJob = scope.launch(Dispatchers.IO) {
+      var backoffMs = 1500L
+      while (isActive) {
+        val targetHost = configuredHost.ifBlank { discoveredHost.orEmpty() }
+        if (targetHost.isBlank()) {
+          _state.value = SourceState.Offline(
+            reason = "等待 UDP 广播或配置 PC IP",
+            lastData = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData,
+            lastUpdatedAtMs = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs
+          )
+          delay(2500)
+          continue
+        }
+
+        val lastData = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData
+        val lastAt = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs
+        if (lastData == null) {
+          _state.value = SourceState.Connecting
+        }
+
+        val wsClosed = kotlinx.coroutines.CompletableDeferred<String>()
+        val req = Request.Builder().url("ws://$targetHost:$port/").build()
+        val ws = HttpClientFactory.shared.newWebSocket(
+          req,
+          object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+              backoffMs = 1500L
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+              try {
+                val parsed = json.decodeFromString<PcMetrics>(text)
+                _state.value = SourceState.Online(
+                  data = parsed,
+                  updatedAtMs = System.currentTimeMillis(),
+                  detailNote = if (targetHost == "127.0.0.1") "USB 直连" else targetHost
+                )
+              } catch (_: Exception) {
+              }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+              wsClosed.complete(reason.ifBlank { "连接已关闭 ($code)" })
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+              wsClosed.complete(t.message ?: "无法连接 $targetHost:$port")
+            }
+          }
+        )
+        activeSocket = ws
+        val reason = wsClosed.await()
+        activeSocket = null
+
+        val prev = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData
+        val prevAt = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs
+        _state.value = SourceState.Offline(reason = reason, lastData = prev, lastUpdatedAtMs = prevAt)
+
+        delay(backoffMs)
+        backoffMs = (backoffMs * 2).coerceAtMost(10_000L)
+      }
+    }
+  }
+
+  fun parseMetrics(text: String): PcMetrics = json.decodeFromString(text)
+
+  fun sendCommand(cmd: String, value: Int? = null): Boolean {
+    val ws = activeSocket ?: return false
+    val jsonBody = if (value != null) {
+      """{"cmd":"$cmd","value":$value}"""
+    } else {
+      """{"cmd":"$cmd"}"""
+    }
+    return ws.send(jsonBody)
+  }
+
+  private fun listenUdpDiscovery(port: Int) {
+    try {
+      DatagramSocket(null).use { sock ->
+        sock.reuseAddress = true
+        sock.soTimeout = 2000
+        sock.bind(InetSocketAddress(port))
+        val buf = ByteArray(1024)
+        while (!Thread.currentThread().isInterrupted) {
+          try {
+            val packet = DatagramPacket(buf, buf.size)
+            sock.receive(packet)
+            val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
+            val payload = json.decodeFromString<UdpDiscoveryPayload>(msg)
+            if (payload.service == "framepad-pc") {
+              discoveredHost = packet.address.hostAddress
+            }
+          } catch (_: Exception) {
+          }
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  fun stop() {
+    discoveryJob?.cancel()
+    discoveryJob = null
+    connectionJob?.cancel()
+    connectionJob = null
+    activeSocket?.cancel()
+    activeSocket = null
+  }
+}

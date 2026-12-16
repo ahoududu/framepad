@@ -1,0 +1,308 @@
+package com.framepad.data.settings
+
+import com.framepad.data.photo.PhotoProtocol
+import com.framepad.data.photo.PhotoScaleMode
+import com.framepad.data.photo.PhotoSortOrder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import java.io.BufferedInputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+
+class ConfigWebServer(
+  private val port: Int = 18080,
+  private val getConfig: () -> FramePadConfig,
+  private val saveConfig: suspend (FramePadConfig) -> Unit
+) {
+  private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true }
+  private var serverSocket: ServerSocket? = null
+  private var job: Job? = null
+
+  val isRunning: Boolean
+    get() = serverSocket != null && serverSocket?.isClosed == false
+
+  fun start(scope: CoroutineScope): String {
+    stop()
+    val socket = ServerSocket(port)
+    serverSocket = socket
+    job = scope.launch(Dispatchers.IO) {
+      while (isActive && !socket.isClosed) {
+        try {
+          val client = socket.accept()
+          launch {
+            try {
+              handleClient(client)
+            } catch (ce: CancellationException) {
+              throw ce
+            } catch (_: Exception) {
+            }
+          }
+        } catch (_: Exception) {
+          break
+        }
+      }
+    }
+    return "http://${resolveLocalIpv4() ?: "127.0.0.1"}:$port"
+  }
+
+  fun stop() {
+    job?.cancel()
+    job = null
+    try {
+      serverSocket?.close()
+    } catch (_: Exception) {
+    }
+    serverSocket = null
+  }
+
+  private suspend fun handleClient(client: Socket) {
+    client.use { sock ->
+      sock.soTimeout = 10000
+      val input = BufferedInputStream(sock.getInputStream())
+      val headerText = readHeaders(input) ?: return
+      val lines = headerText.split("\r\n")
+      val requestLine = lines.firstOrNull().orEmpty()
+      val contentLength = lines
+        .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+        ?.substringAfter(':')
+        ?.trim()
+        ?.toIntOrNull()
+        ?: 0
+
+      if (requestLine.startsWith("GET /favicon.ico")) {
+        val out = sock.getOutputStream()
+        out.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+        out.flush()
+      } else if (requestLine.startsWith("POST /api/config")) {
+        val body = readBody(input, contentLength)
+        runCatching {
+          val parsed = json.decodeFromString<FramePadConfig>(body)
+          saveConfig(parsed)
+          writeJsonResponse(sock, """{"ok":true}""", 200)
+        }.onFailure { ex ->
+          writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid json"}"}""", 400)
+        }
+      } else if (requestLine.startsWith("POST /save")) {
+        val body = readBody(input, contentLength)
+        val params = parseForm(body)
+        val cur = getConfig()
+        val proto = params["photoProtocol"]?.let { runCatching { PhotoProtocol.valueOf(it) }.getOrNull() } ?: cur.photoProtocol
+        val sort = params["photoSortOrder"]?.let { runCatching { PhotoSortOrder.valueOf(it) }.getOrNull() } ?: cur.photoSortOrder
+        val scale = params["photoScaleMode"]?.let { runCatching { PhotoScaleMode.valueOf(it) }.getOrNull() } ?: cur.photoScaleMode
+
+        val updated = cur.copy(
+          pcHost = params["pcHost"] ?: cur.pcHost,
+          pcPort = params["pcPort"]?.toIntOrNull() ?: cur.pcPort,
+          omvBaseUrl = params["omvBaseUrl"] ?: cur.omvBaseUrl,
+          omvWorkbenchUrl = params["omvWorkbenchUrl"] ?: cur.omvWorkbenchUrl,
+          pveBaseUrl = params["pveBaseUrl"] ?: cur.pveBaseUrl,
+          pveNode = params["pveNode"] ?: cur.pveNode,
+          pveToken = params["pveToken"] ?: cur.pveToken,
+          pveTrustSelfSigned = params["pveTrustSelfSigned"] == "on",
+          photoProtocol = proto,
+          photoSortOrder = sort,
+          photoScaleMode = scale,
+          photoSourceUrl = params["photoSourceUrl"] ?: cur.photoSourceUrl,
+          photoUsername = params["photoUsername"] ?: cur.photoUsername,
+          photoPassword = params["photoPassword"] ?: cur.photoPassword,
+          photoIntervalSec = params["photoIntervalSec"]?.toIntOrNull() ?: cur.photoIntervalSec,
+          icsUrl = params["icsUrl"] ?: cur.icsUrl,
+          haosBaseUrl = params["haosBaseUrl"] ?: cur.haosBaseUrl,
+          haosToken = params["haosToken"] ?: cur.haosToken,
+          haosEntityIds = params["haosEntityIds"] ?: cur.haosEntityIds,
+          haosTempEntityId = params["haosTempEntityId"] ?: cur.haosTempEntityId,
+          haosHumidityEntityId = params["haosHumidityEntityId"] ?: cur.haosHumidityEntityId,
+          haosOccupancyEntityId = params["haosOccupancyEntityId"] ?: cur.haosOccupancyEntityId,
+          haosChargerSwitchId = params["haosChargerSwitchId"] ?: cur.haosChargerSwitchId,
+          autoBrightnessSchedule = params["autoBrightnessSchedule"] == "on",
+          batteryProtectionEnabled = params["batteryProtectionEnabled"] == "on",
+          batteryMinPct = params["batteryMinPct"]?.toIntOrNull() ?: cur.batteryMinPct,
+          batteryMaxPct = params["batteryMaxPct"]?.toIntOrNull() ?: cur.batteryMaxPct,
+          pollIntervalSec = params["pollIntervalSec"]?.toIntOrNull() ?: cur.pollIntervalSec,
+          cpuAlertThresholdPct = params["cpuAlertThresholdPct"]?.toIntOrNull() ?: cur.cpuAlertThresholdPct,
+          tempAlertThresholdC = params["tempAlertThresholdC"]?.toIntOrNull() ?: cur.tempAlertThresholdC,
+          diskAlertThresholdPct = params["diskAlertThresholdPct"]?.toIntOrNull() ?: cur.diskAlertThresholdPct
+        )
+        saveConfig(updated)
+        writeHtmlResponse(sock, renderPage(updated, saved = true))
+      } else if (requestLine.startsWith("GET /api/config")) {
+        writeJsonResponse(sock, json.encodeToString(getConfig()), 200)
+      } else {
+        writeHtmlResponse(sock, renderPage(getConfig(), saved = false))
+      }
+    }
+  }
+
+  private fun readBody(input: BufferedInputStream, contentLength: Int): String {
+    val bodyBytes = ByteArray(contentLength.coerceAtMost(131072))
+    var offset = 0
+    while (offset < bodyBytes.size) {
+      val read = input.read(bodyBytes, offset, bodyBytes.size - offset)
+      if (read <= 0) break
+      offset += read
+    }
+    return String(bodyBytes, 0, offset, Charsets.UTF_8)
+  }
+
+  private fun readHeaders(input: BufferedInputStream): String? {
+    val buf = ByteArray(8192)
+    var total = 0
+    while (total < buf.size) {
+      val b = input.read()
+      if (b == -1) break
+      buf[total++] = b.toByte()
+      if (total >= 4 &&
+        buf[total - 4] == '\r'.code.toByte() &&
+        buf[total - 3] == '\n'.code.toByte() &&
+        buf[total - 2] == '\r'.code.toByte() &&
+        buf[total - 1] == '\n'.code.toByte()
+      ) {
+        return String(buf, 0, total, Charsets.UTF_8)
+      }
+    }
+    return null
+  }
+
+  private fun parseForm(body: String): Map<String, String> =
+    body.split('&')
+      .mapNotNull { pair ->
+        val idx = pair.indexOf('=')
+        if (idx <= 0) null
+        else {
+          val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+          val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+          k to v
+        }
+      }
+      .toMap()
+
+  private fun writeJsonResponse(sock: Socket, jsonBody: String, status: Int) {
+    val bytes = jsonBody.toByteArray(Charsets.UTF_8)
+    val out = sock.getOutputStream()
+    val statusText = if (status == 200) "200 OK" else "400 Bad Request"
+    out.write(
+      ("HTTP/1.1 $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+    )
+    out.write(bytes)
+    out.flush()
+  }
+
+  private fun writeHtmlResponse(sock: Socket, html: String) {
+    val bytes = html.toByteArray(Charsets.UTF_8)
+    val out = sock.getOutputStream()
+    out.write(
+      ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+    )
+    out.write(bytes)
+    out.flush()
+  }
+
+  private fun renderPage(cfg: FramePadConfig, saved: Boolean): String {
+    fun esc(s: String) = s
+      .replace("&", "&amp;")
+      .replace("<", "&lt;")
+      .replace(">", "&gt;")
+      .replace("\"", "&quot;")
+    val banner = if (saved) "<div style='padding:10px;background:#065f46;color:#ecfdf5;border-radius:8px;margin-bottom:16px'>配置已保存到平板 DataStore！</div>" else ""
+    val pveChecked = if (cfg.pveTrustSelfSigned) "checked" else ""
+    val brightChecked = if (cfg.autoBrightnessSchedule) "checked" else ""
+    val battChecked = if (cfg.batteryProtectionEnabled) "checked" else ""
+    val protoOptions = PhotoProtocol.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.photoProtocol) "selected" else ""}>${esc(it.label)}</option>"
+    }
+    val sortOptions = PhotoSortOrder.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.photoSortOrder) "selected" else ""}>${esc(it.label)}</option>"
+    }
+    val scaleOptions = PhotoScaleMode.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.photoScaleMode) "selected" else ""}>${esc(it.label)}</option>"
+    }
+
+    return """
+      <!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>FramePad 专业配置台</title>
+      <style>
+        body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;max-width:780px;margin:24px auto;padding:0 16px}
+        fieldset{border:1px solid #334155;border-radius:10px;padding:12px 16px;margin-top:16px}
+        legend{color:#38bdf8;font-weight:700;padding:0 6px}
+        label{display:block;margin-top:10px;font-size:13px;color:#94a3b8}
+        input[type=text],input[type=password],input[type=number],select{width:100%;padding:8px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;box-sizing:border-box;margin-top:4px}
+        .row{display:flex;gap:12px}.row>div{flex:1}
+        button{margin-top:16px;padding:10px 18px;border:0;border-radius:8px;background:#38bdf8;color:#0f172a;font-weight:700;cursor:pointer}
+        .sec{background:#1e293b;color:#e2e8f0;border:1px solid #475569}
+      </style></head><body>
+      <h2>FramePad 局域网专业配参台</h2>$banner
+      <div>
+        <a href='/api/config' download='framepad-config.json'><button type='button' class='sec'>导出 JSON 备份</button></a>
+      </div>
+      <form method='POST' action='/save'>
+        <fieldset><legend>1. Win PC 与 OMV NAS</legend>
+          <div class='row'><div><label>Win PC 主机</label><input type='text' name='pcHost' value='${esc(cfg.pcHost)}'></div>
+          <div><label>Win PC 端口</label><input type='number' name='pcPort' value='${cfg.pcPort}'></div></div>
+          <div class='row'><div><label>OMV Glances 地址</label><input type='text' name='omvBaseUrl' value='${esc(cfg.omvBaseUrl)}'></div>
+          <div><label>OMV Workbench 地址</label><input type='text' name='omvWorkbenchUrl' value='${esc(cfg.omvWorkbenchUrl)}'></div></div>
+          <label>状态轮询周期（秒）</label><input type='number' name='pollIntervalSec' value='${cfg.pollIntervalSec}'>
+        </fieldset>
+        <fieldset><legend>2. Proxmox VE（多节点）</legend>
+          <label>PVE API 地址（多台独立 PVE 逗号分隔）</label><input type='text' name='pveBaseUrl' value='${esc(cfg.pveBaseUrl)}'>
+          <label>PVE 节点名（留空自动发现，多节点逗号分隔）</label><input type='text' name='pveNode' value='${esc(cfg.pveNode)}'>
+          <label>PVE 只读 Token</label><input type='text' name='pveToken' value='${esc(cfg.pveToken)}'>
+          <label><input type='checkbox' name='pveTrustSelfSigned' $pveChecked> 允许自签名证书</label>
+        </fieldset>
+        <fieldset><legend>3. 电子相框与日历</legend>
+          <div class='row'>
+            <div><label>接入协议</label><select name='photoProtocol'>$protoOptions</select></div>
+            <div><label>轮播顺序</label><select name='photoSortOrder'>$sortOptions</select></div>
+            <div><label>画面填充</label><select name='photoScaleMode'>$scaleOptions</select></div>
+          </div>
+          <label>照片源 URL</label><input type='text' name='photoSourceUrl' value='${esc(cfg.photoSourceUrl)}'>
+          <div class='row'><div><label>用户名</label><input type='text' name='photoUsername' value='${esc(cfg.photoUsername)}'></div>
+          <div><label>密码 / API Key</label><input type='password' name='photoPassword' value='${esc(cfg.photoPassword)}'></div></div>
+          <div class='row'><div><label>轮播间隔（秒）</label><input type='number' name='photoIntervalSec' value='${cfg.photoIntervalSec}'></div>
+          <div><label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'></div></div>
+        </fieldset>
+        <fieldset><legend>4. HAOS、电源与告警阈值</legend>
+          <label>HAOS 地址</label><input type='text' name='haosBaseUrl' value='${esc(cfg.haosBaseUrl)}'>
+          <label>HAOS Long-Lived Token</label><input type='text' name='haosToken' value='${esc(cfg.haosToken)}'>
+          <label>快捷控制实体 ID（逗号分隔）</label><input type='text' name='haosEntityIds' value='${esc(cfg.haosEntityIds)}'>
+          <div class='row'><div><label>温度实体</label><input type='text' name='haosTempEntityId' value='${esc(cfg.haosTempEntityId)}'></div>
+          <div><label>湿度实体</label><input type='text' name='haosHumidityEntityId' value='${esc(cfg.haosHumidityEntityId)}'></div></div>
+          <div class='row'><div><label>人体传感器</label><input type='text' name='haosOccupancyEntityId' value='${esc(cfg.haosOccupancyEntityId)}'></div>
+          <div><label>充电插座实体</label><input type='text' name='haosChargerSwitchId' value='${esc(cfg.haosChargerSwitchId)}'></div></div>
+          <div class='row'><div><label>CPU 告警 %</label><input type='number' name='cpuAlertThresholdPct' value='${cfg.cpuAlertThresholdPct}'></div>
+          <div><label>温度告警 °C</label><input type='number' name='tempAlertThresholdC' value='${cfg.tempAlertThresholdC}'></div>
+          <div><label>磁盘告警 %</label><input type='number' name='diskAlertThresholdPct' value='${cfg.diskAlertThresholdPct}'></div></div>
+          <div class='row'><div><label>电池下限 %</label><input type='number' name='batteryMinPct' value='${cfg.batteryMinPct}'></div>
+          <div><label>电池上限 %</label><input type='number' name='batteryMaxPct' value='${cfg.batteryMaxPct}'></div></div>
+          <label><input type='checkbox' name='autoBrightnessSchedule' $brightChecked> 分时段自动调光</label>
+          <label><input type='checkbox' name='batteryProtectionEnabled' $battChecked> 电池防鼓包联动</label>
+        </fieldset>
+        <button type='submit'>保存并应用到平板</button>
+      </form></body></html>
+    """.trimIndent()
+  }
+
+  companion object {
+    fun resolveLocalIpv4(): String? {
+      return try {
+        val ifaces = NetworkInterface.getNetworkInterfaces().toList()
+          .filter { it.isUp && !it.isLoopback }
+        val sorted = ifaces.sortedByDescending { it.name.startsWith("wlan") }
+        sorted
+          .asSequence()
+          .flatMap { it.inetAddresses.toList().asSequence() }
+          .filterIsInstance<Inet4Address>()
+          .firstOrNull { !it.isLoopbackAddress }
+          ?.hostAddress
+      } catch (_: Exception) {
+        null
+      }
+    }
+  }
+}

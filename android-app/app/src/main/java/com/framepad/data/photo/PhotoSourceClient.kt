@@ -1,0 +1,293 @@
+package com.framepad.data.photo
+
+import com.framepad.data.network.HttpClientFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.xml.sax.InputSource
+import java.io.StringReader
+import java.net.URI
+import java.net.URLDecoder
+import javax.xml.parsers.DocumentBuilderFactory
+
+class PhotoSourceClient(
+  private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true },
+  private val client: OkHttpClient = HttpClientFactory.shared
+) {
+  private val imageExts = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic")
+
+  suspend fun loadCatalog(
+    protocol: PhotoProtocol,
+    baseUrl: String,
+    username: String,
+    passwordOrApiKey: String,
+    sortOrder: PhotoSortOrder = PhotoSortOrder.SHUFFLE,
+    localScanner: (() -> PhotoLibraryState)? = null
+  ): PhotoLibraryState = withContext(Dispatchers.IO) {
+    if (protocol == PhotoProtocol.LOCAL_DEVICE) {
+      val scanned = localScanner?.invoke() ?: PhotoLibraryState(
+        sourceLabel = protocol.label,
+        statusMessage = "未授权访问平板本机相册"
+      )
+      return@withContext applySort(scanned, sortOrder)
+    }
+
+    val rawUrl = baseUrl.trim().trimEnd('/')
+    if (rawUrl.isEmpty()) {
+      return@withContext PhotoLibraryState()
+    }
+    val normalized = if (rawUrl.startsWith("http://", true) || rawUrl.startsWith("https://", true)) {
+      rawUrl
+    } else {
+      "http://$rawUrl"
+    }
+
+    return@withContext runCatching {
+      val state = when (protocol) {
+        PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey)
+        PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey)
+        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey)
+        PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
+      }
+      applySort(state, sortOrder)
+    }.getOrElse { ex ->
+      PhotoLibraryState(
+        items = emptyList(),
+        sourceLabel = protocol.label,
+        statusMessage = "照片源加载失败：${ex.message ?: "未知错误"}"
+      )
+    }
+  }
+
+  private fun applySort(state: PhotoLibraryState, sortOrder: PhotoSortOrder): PhotoLibraryState {
+    if (state.items.isEmpty()) return state
+    val sorted = when (sortOrder) {
+      PhotoSortOrder.SHUFFLE -> state.items.shuffled()
+      PhotoSortOrder.SEQUENTIAL -> state.items.sortedBy { it.title.lowercase() }
+    }
+    return state.copy(items = sorted)
+  }
+
+  private fun scanWebDav(baseUrl: String, user: String, pass: String): PhotoLibraryState {
+    val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
+    val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
+    val queue = ArrayDeque<Pair<String, Int>>()
+    queue.add(baseUrl to 0)
+    val visited = mutableSetOf<String>()
+    val found = mutableListOf<PhotoItem>()
+    val propBody = """<?xml version="1.0" encoding="utf-8" ?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:displayname/><D:getcontenttype/></D:prop></D:propfind>"""
+      .toRequestBody("application/xml; charset=utf-8".toMediaType())
+
+    while (queue.isNotEmpty() && found.size < 300 && visited.size < 40) {
+      val (dirUrl, depth) = queue.removeFirst()
+      val dirKey = dirUrl.trimEnd('/')
+      if (!visited.add(dirKey)) continue
+
+      val reqBuilder = Request.Builder()
+        .url("$dirKey/")
+        .method("PROPFIND", propBody)
+        .header("Depth", "1")
+      auth?.let { reqBuilder.header("Authorization", it) }
+
+      client.newCall(reqBuilder.build()).execute().use { resp ->
+        if (!resp.isSuccessful && resp.code != 207) error("WebDAV HTTP ${resp.code}")
+        val xml = resp.body?.string().orEmpty()
+        val entries = parseWebDavXml(xml, dirKey)
+        for (entry in entries) {
+          val resolved = resolveUrl(dirKey, entry.href) ?: continue
+          if (resolved.trimEnd('/') == dirKey) continue
+          if (entry.isCollection) {
+            if (depth < 2) queue.add(resolved to (depth + 1))
+          } else if (isImageUrl(resolved, entry.contentType)) {
+            val fileName = decodeLastSegment(resolved)
+            found.add(
+              PhotoItem(
+                id = resolved,
+                url = resolved,
+                title = fileName,
+                subtitle = extractFolderLabel(resolved),
+                headers = headers
+              )
+            )
+          }
+        }
+      }
+    }
+
+    return PhotoLibraryState(
+      items = found.shuffled(),
+      sourceLabel = "WebDAV",
+      statusMessage = if (found.isEmpty()) "WebDAV 未扫描到图片文件" else "WebDAV 已索引 ${found.size} 张照片"
+    )
+  }
+
+  private fun loadImmichRandom(baseUrl: String, apiKey: String): PhotoLibraryState {
+    val headers = if (apiKey.isNotBlank()) mapOf("x-api-key" to apiKey.trim()) else emptyMap()
+    val reqBuilder = Request.Builder().url("$baseUrl/api/assets/random?count=40").get()
+    headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+    client.newCall(reqBuilder.build()).execute().use { resp ->
+      if (!resp.isSuccessful) error("Immich HTTP ${resp.code}")
+      val body = resp.body?.string().orEmpty()
+      val dtos = json.decodeFromString<List<ImmichAssetDto>>(body)
+      val items = dtos.filter { it.type.equals("IMAGE", ignoreCase = true) || it.type.isBlank() }
+        .map { dto ->
+          val previewUrl = "$baseUrl/api/assets/${dto.id}/thumbnail?size=preview"
+          val datePart = dto.fileCreatedAt.take(10)
+          val city = dto.exifInfo?.city?.takeIf { it.isNotBlank() }
+          val sub = listOfNotNull(datePart.ifBlank { null }, city).joinToString(" · ")
+          PhotoItem(
+            id = dto.id,
+            url = previewUrl,
+            title = dto.originalFileName.ifBlank { dto.id },
+            subtitle = sub.ifBlank { "Immich 相册" },
+            headers = headers
+          )
+        }
+      return PhotoLibraryState(
+        items = items,
+        sourceLabel = "Immich",
+        statusMessage = if (items.isEmpty()) "Immich 返回空相册" else "Immich 已加载 ${items.size} 张预览图"
+      )
+    }
+  }
+
+  private fun loadHttpIndex(url: String, user: String, pass: String): PhotoLibraryState {
+    val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
+    val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
+    if (isImageUrl(url, null)) {
+      return PhotoLibraryState(
+        items = listOf(PhotoItem(url, url, decodeLastSegment(url), "直连图片", headers)),
+        sourceLabel = "HTTP 图片",
+        statusMessage = "已加载单张 HTTP 图片"
+      )
+    }
+
+    val reqBuilder = Request.Builder().url(url).get()
+    auth?.let { reqBuilder.header("Authorization", it) }
+    client.newCall(reqBuilder.build()).execute().use { resp ->
+      if (!resp.isSuccessful) error("HTTP ${resp.code}")
+      val contentType = resp.header("Content-Type").orEmpty()
+      val body = resp.body?.string().orEmpty()
+      val items = mutableListOf<PhotoItem>()
+      val baseDir = url.substringBeforeLast('/')
+
+      if (contentType.contains("text/html", ignoreCase = true) || body.contains("<a ", ignoreCase = true)) {
+        val hrefRegex = Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        hrefRegex.findAll(body).forEach { match ->
+          val href = match.groupValues[1]
+          if (href.startsWith("?") || href == "../") return@forEach
+          val resolved = resolveUrl(url.trimEnd('/'), href) ?: return@forEach
+          if (isImageUrl(resolved, null)) {
+            items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers))
+          }
+        }
+      } else {
+        body.lineSequence()
+          .map { it.trim() }
+          .filter { it.isNotEmpty() && !it.startsWith("#") }
+          .take(500)
+          .forEach { line ->
+            val resolved = if (line.startsWith("http://", true) || line.startsWith("https://", true)) {
+              line
+            } else {
+              "$baseDir/${line.trimStart('/')}"
+            }
+            if (isImageUrl(resolved, null)) {
+              items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers))
+            }
+          }
+      }
+
+      val distinct = items.distinctBy { it.url }.shuffled().take(300)
+      return PhotoLibraryState(
+        items = distinct,
+        sourceLabel = "HTTP 索引",
+        statusMessage = if (distinct.isEmpty()) "未在 HTTP 索引中发现图片" else "HTTP 已索引 ${distinct.size} 张照片"
+      )
+    }
+  }
+
+  internal fun parseWebDavXml(xml: String, baseDir: String): List<WebDavEntry> {
+    if (xml.isBlank()) return emptyList()
+    val results = mutableListOf<WebDavEntry>()
+    val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+    val responses = doc.getElementsByTagNameNS("*", "response")
+    val fallbackResponses = if (responses.length == 0) doc.getElementsByTagName("response") else responses
+
+    for (i in 0 until fallbackResponses.length) {
+      val respElem = fallbackResponses.item(i) as? org.w3c.dom.Element ?: continue
+      val href = findFirstTagText(respElem, "href")
+      if (href.isBlank() || href.trimEnd('/') == baseDir.trimEnd('/')) continue
+      val hasCollection = respElem.getElementsByTagNameNS("*", "collection").length > 0 ||
+        respElem.getElementsByTagName("collection").length > 0
+      val contentType = findFirstTagText(respElem, "getcontenttype")
+      results.add(WebDavEntry(href, hasCollection, contentType))
+    }
+    return results
+  }
+
+  private fun findFirstTagText(parent: org.w3c.dom.Element, localName: String): String {
+    val nsList = parent.getElementsByTagNameNS("*", localName)
+    if (nsList.length > 0) return nsList.item(0)?.textContent?.trim().orEmpty()
+    val plainList = parent.getElementsByTagName(localName)
+    if (plainList.length > 0) return plainList.item(0)?.textContent?.trim().orEmpty()
+    return ""
+  }
+
+  private fun resolveUrl(baseUrl: String, href: String): String? {
+    return runCatching {
+      val base = URI(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")
+      base.resolve(href).toString()
+    }.getOrNull()
+  }
+
+  private fun isImageUrl(url: String, contentType: String?): Boolean {
+    if (contentType != null && contentType.startsWith("image/", ignoreCase = true)) return true
+    val cleanPath = url.substringBefore('?').substringBefore('#')
+    val ext = cleanPath.substringAfterLast('.', "").lowercase()
+    return ext in imageExts
+  }
+
+  private fun decodeLastSegment(url: String): String {
+    val seg = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
+    return runCatching { URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
+  }
+
+  private fun extractFolderLabel(url: String): String {
+    val path = runCatching { URI(url).path }.getOrNull().orEmpty().trim('/')
+    val parts = path.split('/').filter { it.isNotBlank() }
+    return if (parts.size >= 2) {
+      runCatching { URLDecoder.decode(parts[parts.size - 2], "UTF-8") }.getOrDefault(parts[parts.size - 2])
+    } else {
+      "NAS 相册"
+    }
+  }
+
+  internal data class WebDavEntry(
+    val href: String,
+    val isCollection: Boolean,
+    val contentType: String
+  )
+
+  @Serializable
+  private data class ImmichAssetDto(
+    val id: String = "",
+    val type: String = "",
+    val originalFileName: String = "",
+    val fileCreatedAt: String = "",
+    val exifInfo: ImmichExifDto? = null
+  )
+
+  @Serializable
+  private data class ImmichExifDto(
+    val city: String? = null
+  )
+}
