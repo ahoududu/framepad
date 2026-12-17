@@ -1,6 +1,39 @@
 # FramePad
 
-将闲置安卓平板（实机目标：Samsung Galaxy Tab A 10.1 2019 `SM-T510`，Android 11 / 3GB RAM / 32GB eMMC）改造为集 **NAS 电子相框 + 离线万年历/日程 + 多端状态看板（Win PC / Proxmox VE / OpenMediaVault）+ 米家智能家居中控（Home Assistant）** 于一体的原生桌面信息中心。
+将闲置安卓平板（实机目标：Samsung Galaxy Tab A 10.1 2019 `SM-T510`，Android 11 / 3GB RAM / 32GB eMMC；亦兼容高分辨率小米平板等横屏设备）改造为集 **NAS 电子相框 + 离线万年历/日程 + 多端状态看板（Win PC / Proxmox VE / OpenMediaVault / 威联通 QTS）+ 米家智能家居中控（Home Assistant）** 于一体的原生桌面信息中心。
+
+---
+
+## 界面实拍展示
+
+> 说明：以下为实机截图（相框照片、内网 IP、主机名、PVE 节点名及硬盘型号等隐私信息已做马赛克/模糊处理）。
+
+### 1. 主看板：电子相框 + 多端实时监控
+![FramePad 主看板实拍](docs/images/dashboard-main.png)
+
+### 2. 日历日程、内置动态画布与 NAS 详情
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/dashboard-calendar.png" alt="周历与节日倒计时" />
+      <br /><sub><b>周历展开与节日倒计时</b>（农历、节假日倒计时、速记日程）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/dashboard-month-canvas.png" alt="整月日历与深海极光画布" />
+      <br /><sub><b>整月日历视图 + 内置「深海极光」动态画布</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/nas-detail-dialog.png" alt="存储 NAS 运维详情弹窗" />
+      <br /><sub><b>多 NAS 聚合运维详情</b>（SNMP 汇总 CPU、硬盘温度与实时速率）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/server-admin.png" alt="FramePad Server Web 管理控制台" />
+      <br /><sub><b>Linux 服务端 Web 控制台</b>（服务启停、NAS SNMP 配置、照片索引与日志）</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

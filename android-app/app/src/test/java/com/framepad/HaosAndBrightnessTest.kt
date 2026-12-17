@@ -20,8 +20,10 @@ class HaosAndBrightnessTest {
         {"entity_id":"sensor.room_hum","state":"48","attributes":{"device_class":"humidity","unit_of_measurement":"%"}},
         {"entity_id":"binary_sensor.desk_occupancy","state":"on","attributes":{}},
         {"entity_id":"light.study_lamp","state":"on","attributes":{"friendly_name":"书房台灯","brightness":128}},
+        {"entity_id":"light.plug_indicator_light","state":"on","attributes":{"friendly_name":"插座 指示灯"}},
         {"entity_id":"climate.study_ac","state":"cool","attributes":{"friendly_name":"书房空调","temperature":25.5}},
-        {"entity_id":"switch.tablet_charger","state":"off","attributes":{"friendly_name":"平板插座"}}
+        {"entity_id":"switch.tablet_charger","state":"off","attributes":{"friendly_name":"平板插座"}},
+        {"entity_id":"switch.tablet_physical_control_locked","state":"off","attributes":{"friendly_name":"物理控制锁"}}
       ]
     """.trimIndent()
 
@@ -41,6 +43,7 @@ class HaosAndBrightnessTest {
     assertEquals("off", overview.chargerSwitchState)
     assertEquals(1, overview.controls.size)
     assertEquals(3, overview.allControllable.size)
+    assertFalse(overview.allControllable.any { "indicator_light" in it.entityId || "physical_control" in it.entityId })
     assertEquals("书房台灯", overview.controls.first().friendlyName)
     assertEquals(50, overview.controls.first().brightnessPct)
     assertEquals("50%", overview.controls.first().extraLabel)

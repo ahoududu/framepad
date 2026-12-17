@@ -2097,6 +2097,8 @@ private fun HaosDetailModal(
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
+  var searchQuery by remember { mutableStateOf("") }
+  var domainFilter by remember { mutableStateOf("ALL") }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("HAOS / 米家设备控制台") },
@@ -2104,7 +2106,7 @@ private fun HaosDetailModal(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 380.dp)
+          .heightIn(max = 420.dp)
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
@@ -2112,9 +2114,48 @@ private fun HaosDetailModal(
         when (state) {
           is SourceState.Online -> {
             val d = state.data
-            Text("总实体数：${d.totalEntityCount}  |  温湿度：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}", fontSize = 13.sp)
+            Text("总实体：${d.totalEntityCount}（可用设备 ${d.allControllable.size}） |  温湿度：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}", fontSize = 12.sp)
             Text("存在传感器：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未配置"}  |  充电插座：${d.chargerSwitchState ?: "未配置"}", fontSize = 12.sp, color = TextMuted)
-            d.allControllable.take(25).forEach { ent ->
+            OutlinedTextField(
+              value = searchQuery,
+              onValueChange = { searchQuery = it },
+              placeholder = { Text("搜索房间或设备名称（如：小屋 / 客厅 / 台灯 / 空调）", fontSize = 12.sp) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth()
+            )
+            val filters = listOf(
+              "ALL" to "全部",
+              "PINNED" to "已固定",
+              "light" to "灯具",
+              "switch" to "开关插座",
+              "climate" to "空调/风扇"
+            )
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              filters.forEach { (key, label) ->
+                FilterChip(
+                  selected = domainFilter == key,
+                  onClick = { domainFilter = key },
+                  label = { Text(label, fontSize = 11.sp) }
+                )
+              }
+            }
+            val q = searchQuery.trim()
+            val filtered = d.allControllable.filter { ent ->
+              val matchDomain = when (domainFilter) {
+                "PINNED" -> ent.entityId in pinnedIds
+                "climate" -> ent.domain == "climate" || ent.domain == "fan"
+                "ALL" -> true
+                else -> ent.domain == domainFilter
+              }
+              val matchText = q.isEmpty() ||
+                ent.friendlyName.contains(q, ignoreCase = true) ||
+                ent.entityId.contains(q, ignoreCase = true)
+              matchDomain && matchText
+            }
+            filtered.take(60).forEach { ent ->
               Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),

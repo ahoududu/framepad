@@ -101,6 +101,7 @@ class HaosClient(
     if (domain.isEmpty()) return
     val service = when (domain) {
       "scene", "script" -> "turn_on"
+      "climate" -> if (stateMap[entityId]?.state.equals("off", true)) "turn_on" else "turn_off"
       else -> "toggle"
     }
     callService(entityId, domain, service)
@@ -212,9 +213,15 @@ class HaosClient(
     val allControllable = stateMap.values
       .filter { dto ->
         val domain = dto.entityId.substringBefore('.')
-        domain in setOf("light", "switch", "climate", "scene", "fan", "script")
+        domain in setOf("light", "switch", "climate", "scene", "fan", "script") && !isNoiseControllable(dto)
       }
-      .sortedBy { it.entityId }
+      .sortedWith(
+        compareBy<HaosStateDto>(
+          { domainPriority(it.entityId.substringBefore('.')) },
+          { if ("_cn_" in it.entityId) 0 else 1 },
+          { it.attributes.str("friendly_name") ?: it.entityId }
+        )
+      )
       .map { dto -> toControlEntity(dto) }
 
     val controls = targetIds.mapNotNull { id ->
@@ -282,6 +289,22 @@ class HaosClient(
     )
   }
 
+  internal fun isNoiseControllable(dto: HaosStateDto): Boolean {
+    if (dto.state == "unavailable") return true
+    val id = dto.entityId.lowercase()
+    val fn = dto.attributes.str("friendly_name")?.lowercase().orEmpty()
+    return NOISE_TOKENS.any { it in id || it in fn }
+  }
+
+  private fun domainPriority(domain: String): Int = when (domain) {
+    "climate" -> 0
+    "light" -> 1
+    "fan" -> 2
+    "switch" -> 3
+    "scene", "script" -> 4
+    else -> 5
+  }
+
   private fun JsonObject?.str(key: String): String? =
     this?.get(key)?.jsonPrimitive?.contentOrNull
 
@@ -304,5 +327,21 @@ class HaosClient(
     loopJob = null
     activeSocket?.cancel()
     activeSocket = null
+  }
+
+  private companion object {
+    val NOISE_TOKENS = listOf(
+      "indicator_light", "指示灯", "physical_control", "物理控制",
+      "功率保护", "充电保护", "倒计时", "过度用电", "anti_flicker", "防闪烁",
+      "noise_reduction", "降噪", "condensation", "凝水", "enable_switch",
+      "remote_control_addable", "遥控器", "air_management", "空气管理",
+      "alarm_p_", "提示音", "mute_p_", "sleep_mode", "睡眠模式",
+      "babycry", "pet_detection", "pet_tracking", "face_detection",
+      "human_detection", "human_close_up", "human_tracking",
+      "motion_detection", "move_detection", "sound_detection",
+      "hand_gesture", "glimmer_full_color", "image_distortion",
+      "time_watermark", "virtual_fence", "people_fence", "cruise_switch",
+      "dialog_ejected", "a1_03919d"
+    )
   }
 }
