@@ -44,7 +44,6 @@
 - `framepad-server/`：Linux 服务端一体化部署包（双 NAS SNMP 聚合探针 `:61208` + 照片/视频索引缩略图服务 `:61210` + 统一 Web 控制台 `:61211` + 一键脚本 [install.sh](framepad-server/install.sh)，详见 [framepad-server/README.md](framepad-server/README.md)）
 - `server-probes/`：OMV `Glances`（`:61208`）Docker Compose 编排与 PVE `PVEAuditor` 只读 Token 创建指南
 - `docs/`：[系统设计文档](docs/DESIGN.md)、[服务端与 WinPC 部署总览](docs/DEPLOY_SERVER_AND_PC.md)、[Android 编译打包与发布规范](docs/ANDROID_BUILD_AND_DEPLOY.md)
-- `kindle/`：Kindle PW3 墨水屏信息屏相关文档与经验库
 
 ---
 

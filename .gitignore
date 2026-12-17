@@ -33,3 +33,6 @@ framepad-server/config/config.json
 framepad-server/cache/
 framepad-server/logs/
 framepad-server/venv/
+
+# Local-only notes (excluded from GitHub)
+kindle/
