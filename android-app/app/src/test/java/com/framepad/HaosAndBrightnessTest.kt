@@ -130,4 +130,28 @@ class HaosAndBrightnessTest {
     val customDay = BrightnessScheduler.decide(LocalTime.of(10, 0), true, true, null, customCfg)
     assertEquals(0.85f, customDay.brightnessFraction, 0.01f)
   }
+
+  @Test
+  fun `parses haos history json into indoor outdoor and humidity series`() {
+    val body = """
+      [
+        [
+          {"entity_id":"sensor.in_t","state":"22.1","last_changed":"2026-12-17T01:00:00+00:00"},
+          {"state":"unavailable","last_changed":"2026-12-17T02:00:00+00:00"},
+          {"state":"23.4","last_changed":"2026-12-17T03:00:00+00:00"}
+        ],
+        [
+          {"entity_id":"sensor.out_t","state":"3.2","last_changed":"2026-12-17T01:00:00+00:00"},
+          {"state":"5.8","last_changed":"2026-12-17T03:00:00+00:00"}
+        ]
+      ]
+    """.trimIndent()
+    val (inPts, outPts, humPts) = HaosClient().parseHistoryResponse(body, "sensor.in_t", "sensor.out_t", null)
+    assertEquals(2, inPts.size)
+    assertEquals(22.1f, inPts[0].value, 0.01f)
+    assertEquals(23.4f, inPts[1].value, 0.01f)
+    assertEquals(2, outPts.size)
+    assertEquals(3.2f, outPts[0].value, 0.01f)
+    assertTrue(humPts.isEmpty())
+  }
 }

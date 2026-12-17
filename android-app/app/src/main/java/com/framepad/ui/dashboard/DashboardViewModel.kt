@@ -10,6 +10,7 @@ import com.framepad.data.calendar.CustomEventRecord
 import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
+import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWatchConfig
 import com.framepad.data.network.DiagnosticsRunner
 import com.framepad.data.network.ProbeDiagnosticResult
@@ -30,6 +31,9 @@ import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.ConfigWebServer
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FramePadConfig
+import com.framepad.data.settings.HeartbeatPayload
+import com.framepad.data.settings.ServerDeviceProfile
+import com.framepad.data.settings.ServerSyncClient
 import com.framepad.data.settings.SettingsRepository
 import com.framepad.service.BatteryMonitor
 import com.framepad.service.BatteryStatus
@@ -90,6 +94,8 @@ data class DashboardUiState(
   val diagnostics: List<ProbeDiagnosticResult> = emptyList(),
   val isRunningDiagnostics: Boolean = false,
   val configServerUrl: String? = null,
+  val tempHistory: HaosTempHistoryData? = null,
+  val isLoadingTempHistory: Boolean = false,
   val feedbackMessage: String? = null
 ) {
   val currentPhoto: PhotoItem?
@@ -106,6 +112,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private val omvClient = OmvClient()
   private val haosClient = HaosClient()
   private val photoClient = PhotoSourceClient()
+  private val serverSyncClient = ServerSyncClient()
   private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
   private val _uiState = MutableStateFlow(DashboardUiState())
@@ -114,7 +121,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private val configWebServer = ConfigWebServer(
     getConfig = { _uiState.value.config },
     saveConfig = { newCfg -> settingsRepo.updateConfig { newCfg } },
-    getHaosOverview = { (_uiState.value.haosState as? SourceState.Online)?.data }
+    getHaosOverview = { (_uiState.value.haosState as? SourceState.Online)?.data },
+    onCommand = { cmd, _ -> viewModelScope.launch { executeRemoteCommand(cmd) } }
   )
 
   private val batteryMonitor = BatteryMonitor(application) { status ->
@@ -130,6 +138,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var widgetRotateJob: Job? = null
   private var timerJob: Job? = null
   private var cleanLockJob: Job? = null
+  private var serverSyncJob: Job? = null
   private var lastBatteryActionMs = 0L
   private var cachedIcsEvents: List<AgendaEvent> = emptyList()
   private var consecutivePhotoErrors = 0
@@ -142,6 +151,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastPhotoKey: String? = null
   private var lastPhotoSourceKey: String? = null
   private var lastIcsKey: String? = null
+  private var lastSyncKey: String? = null
 
   init {
     _uiState.update { it.copy(launcherModeEnabled = LauncherModeHelper.isEnabled(application)) }
@@ -268,6 +278,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         if (icsKey != lastIcsKey) {
           lastIcsKey = icsKey
           restartIcsSync(cfg)
+        }
+
+        val syncKey = "${cfg.serverSyncEnabled}|${cfg.serverSyncUrl}|${cfg.serverDeviceId}|${cfg.serverSyncToken}"
+        if (syncKey != lastSyncKey) {
+          lastSyncKey = syncKey
+          restartServerSyncLoop(cfg)
         }
 
         restartWidgetRotation(cfg)
@@ -992,6 +1008,128 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun loadTempHistory(hours: Int = 24) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingTempHistory = true) }
+      val res = haosClient.fetchTemperatureHistory(hours)
+      _uiState.update { it.copy(tempHistory = res, isLoadingTempHistory = false) }
+    }
+  }
+
+  suspend fun fetchServerProfiles(serverUrl: String, syncToken: String): Result<List<ServerDeviceProfile>> =
+    serverSyncClient.fetchProfiles(serverUrl, syncToken)
+
+  suspend fun syncNowFromServer(serverUrl: String, deviceId: String, syncToken: String): Result<Int> {
+    val res = serverSyncClient.pullDeviceConfig(serverUrl, syncToken, deviceId)
+    res.onSuccess { pulled ->
+      val remote = pulled.config ?: return@onSuccess
+      settingsRepo.updateConfig { cur ->
+        ServerSyncClient.mergeSyncedConfig(
+          local = cur.copy(
+            serverSyncEnabled = true,
+            serverSyncUrl = serverUrl.trim().trimEnd('/'),
+            serverDeviceId = deviceId.trim(),
+            serverSyncToken = syncToken.trim()
+          ),
+          remote = remote,
+          serverRevision = pulled.revision
+        )
+      }
+      showFeedback("已同步档案「${pulled.name.ifBlank { deviceId }}」(v${pulled.revision})")
+    }
+    return res.map { it.revision }
+  }
+
+  suspend fun uploadConfigToServer(
+    serverUrl: String,
+    deviceId: String,
+    syncToken: String,
+    deviceName: String,
+    room: String
+  ): Result<Int> {
+    val cur = _uiState.value.config
+    val res = serverSyncClient.uploadConfig(serverUrl, syncToken, deviceId, deviceName, room, cur)
+    res.onSuccess { newRev ->
+      settingsRepo.updateConfig {
+        it.copy(
+          serverSyncEnabled = true,
+          serverSyncUrl = serverUrl.trim().trimEnd('/'),
+          serverDeviceId = deviceId.trim(),
+          serverSyncToken = syncToken.trim(),
+          configRevision = newRev
+        )
+      }
+      showFeedback("已将本机配置上传至服务端档案「$deviceId」(v$newRev)")
+    }
+    return res
+  }
+
+  private fun restartServerSyncLoop(cfg: FramePadConfig) {
+    serverSyncJob?.cancel()
+    if (!cfg.serverSyncEnabled || cfg.serverSyncUrl.isBlank() || cfg.serverDeviceId.isBlank()) return
+    serverSyncJob = viewModelScope.launch {
+      delay(2_000L)
+      while (isActive) {
+        val st = _uiState.value
+        val curCfg = st.config
+        if (!curCfg.serverSyncEnabled || curCfg.serverSyncUrl.isBlank() || curCfg.serverDeviceId.isBlank()) break
+        val payload = HeartbeatPayload(
+          deviceId = curCfg.serverDeviceId.trim(),
+          name = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
+          model = android.os.Build.MODEL.orEmpty(),
+          appVersion = resolveAppVersionName(),
+          ip = ConfigWebServer.resolveLocalIpv4().orEmpty(),
+          httpPort = if (configWebServer.isRunning) 18080 else 0,
+          batteryPct = st.battery.levelPercent,
+          charging = st.battery.isCharging,
+          appliedRevision = curCfg.configRevision,
+          currentPhoto = st.currentPhoto?.title.orEmpty()
+        )
+        val resp = serverSyncClient.sendHeartbeat(curCfg.serverSyncUrl, curCfg.serverSyncToken, payload)
+        if (resp != null) {
+          resp.configUpdate?.let { remoteCfg ->
+            if (resp.serverRevision > curCfg.configRevision) {
+              settingsRepo.updateConfig { latest ->
+                ServerSyncClient.mergeSyncedConfig(latest, remoteCfg, resp.serverRevision)
+              }
+              showFeedback("已自动应用服务端下发的新配置 (v${resp.serverRevision})")
+            }
+          }
+          resp.commands.forEach { cmd ->
+            executeRemoteCommand(cmd.command)
+          }
+        }
+        delay(45_000L)
+      }
+    }
+  }
+
+  private suspend fun executeRemoteCommand(command: String) {
+    when (command.trim().lowercase()) {
+      "refresh" -> refreshNow()
+      "next_photo" -> nextPhoto()
+      "prev_photo" -> prevPhoto()
+      "toggle_pause" -> togglePhotoPause()
+      "toggle_night_clock" -> setNightClockMode(!_uiState.value.nightClockMode)
+      "night_clock_on" -> setNightClockMode(true)
+      "night_clock_off" -> setNightClockMode(false)
+      "clean_lock" -> startCleanLock(15)
+      "start_web_config" -> if (!configWebServer.isRunning) toggleConfigWebServer()
+      "sync_config" -> {
+        val cfg = _uiState.value.config
+        if (cfg.serverSyncUrl.isNotBlank() && cfg.serverDeviceId.isNotBlank()) {
+          syncNowFromServer(cfg.serverSyncUrl, cfg.serverDeviceId, cfg.serverSyncToken)
+        }
+      }
+    }
+  }
+
+  private fun resolveAppVersionName(): String = runCatching {
+    val ctx = getApplication<Application>()
+    @Suppress("DEPRECATION")
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
+  }.getOrDefault("")
+
   fun clearFeedback() {
     _uiState.update { it.copy(feedbackMessage = null) }
   }
@@ -1005,8 +1143,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     batteryMonitor.stop()
     pollJob?.cancel()
     photoJob?.cancel()
+    photoMetaPrefetchJob?.cancel()
     icsJob?.cancel()
     widgetRotateJob?.cancel()
+    serverSyncJob?.cancel()
     pcClient.stop()
     haosClient.stop()
     configWebServer.stop()

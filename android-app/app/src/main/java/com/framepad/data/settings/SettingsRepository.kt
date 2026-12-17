@@ -93,6 +93,11 @@ class SettingsRepository(private val context: Context) {
     val floatingAutoRotate = booleanPreferencesKey("floating_auto_rotate")
     val floatingShowPhotoMeta = booleanPreferencesKey("floating_show_photo_meta")
     val guestLockEnabled = booleanPreferencesKey("guest_lock_enabled")
+    val serverSyncEnabled = booleanPreferencesKey("server_sync_enabled")
+    val serverSyncUrl = stringPreferencesKey("server_sync_url")
+    val serverDeviceId = stringPreferencesKey("server_device_id")
+    val serverSyncToken = stringPreferencesKey("server_sync_token")
+    val configRevision = intPreferencesKey("config_revision")
   }
 
   val configFlow: Flow<FramePadConfig> = context.framePadDataStore.data.map { prefs ->
@@ -178,6 +183,11 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.floatingAutoRotate] = next.floatingAutoRotate
       prefs[Keys.floatingShowPhotoMeta] = next.floatingShowPhotoMeta
       prefs[Keys.guestLockEnabled] = next.guestLockEnabled
+      prefs[Keys.serverSyncEnabled] = next.serverSyncEnabled
+      prefs[Keys.serverSyncUrl] = next.serverSyncUrl.trim().trimEnd('/')
+      prefs[Keys.serverDeviceId] = next.serverDeviceId.trim()
+      prefs[Keys.serverSyncToken] = next.serverSyncToken.trim()
+      prefs[Keys.configRevision] = next.configRevision.coerceAtLeast(0)
     }
   }
 
@@ -272,7 +282,12 @@ class SettingsRepository(private val context: Context) {
       floatingBgAlpha = (prefs[Keys.floatingBgAlpha] ?: defaults.floatingBgAlpha).coerceIn(0.15f, 0.80f),
       floatingAutoRotate = prefs[Keys.floatingAutoRotate] ?: defaults.floatingAutoRotate,
       floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta,
-      guestLockEnabled = prefs[Keys.guestLockEnabled] ?: defaults.guestLockEnabled
+      guestLockEnabled = prefs[Keys.guestLockEnabled] ?: defaults.guestLockEnabled,
+      serverSyncEnabled = prefs[Keys.serverSyncEnabled] ?: defaults.serverSyncEnabled,
+      serverSyncUrl = prefs[Keys.serverSyncUrl] ?: defaults.serverSyncUrl,
+      serverDeviceId = prefs[Keys.serverDeviceId] ?: defaults.serverDeviceId,
+      serverSyncToken = prefs[Keys.serverSyncToken] ?: defaults.serverSyncToken,
+      configRevision = (prefs[Keys.configRevision] ?: defaults.configRevision).coerceAtLeast(0)
     )
   }
 }

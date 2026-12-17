@@ -278,3 +278,19 @@ internal data class HaosEntityRegistryDto(
   @SerialName("device_id") val deviceId: String? = null,
   @SerialName("area_id") val areaId: String? = null
 )
+
+data class TempPoint(
+  val timestampMs: Long,
+  val value: Float
+)
+
+data class HaosTempHistoryData(
+  val hours: Int = 24,
+  val indoorLabel: String = "室内温度",
+  val indoorPoints: List<TempPoint> = emptyList(),
+  val outdoorLabel: String = "室外温度",
+  val outdoorPoints: List<TempPoint> = emptyList(),
+  val humidityLabel: String = "室内湿度",
+  val humidityPoints: List<TempPoint> = emptyList(),
+  val errorMessage: String? = null
+)

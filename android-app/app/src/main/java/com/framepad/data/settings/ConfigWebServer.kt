@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.net.Inet4Address
@@ -23,7 +24,8 @@ class ConfigWebServer(
   private val port: Int = 18080,
   private val getConfig: () -> FramePadConfig,
   private val saveConfig: suspend (FramePadConfig) -> Unit,
-  private val getHaosOverview: () -> HaosOverview? = { null }
+  private val getHaosOverview: () -> HaosOverview? = { null },
+  private val onCommand: ((String, Map<String, String>) -> Unit)? = null
 ) {
   private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true }
   private var serverSocket: ServerSocket? = null
@@ -84,11 +86,29 @@ class ConfigWebServer(
         val out = sock.getOutputStream()
         out.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
         out.flush()
+      } else if (requestLine.startsWith("POST /api/command")) {
+        val body = readBody(input, contentLength)
+        runCatching {
+          val cmdReq = json.decodeFromString<RemoteCommandBody>(body)
+          if (cmdReq.command.isBlank()) error("empty command")
+          onCommand?.invoke(cmdReq.command, cmdReq.payload)
+          writeJsonResponse(sock, """{"ok":true}""", 200)
+        }.onFailure { ex ->
+          writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid command"}"}""", 400)
+        }
       } else if (requestLine.startsWith("POST /api/config")) {
         val body = readBody(input, contentLength)
         runCatching {
+          val cur = getConfig()
           val parsed = json.decodeFromString<FramePadConfig>(body)
-          saveConfig(parsed)
+          val merged = parsed.copy(
+            serverSyncEnabled = if (cur.serverSyncEnabled && !parsed.serverSyncEnabled && parsed.serverSyncUrl.isBlank()) true else parsed.serverSyncEnabled,
+            serverSyncUrl = parsed.serverSyncUrl.ifBlank { cur.serverSyncUrl },
+            serverDeviceId = parsed.serverDeviceId.ifBlank { cur.serverDeviceId },
+            serverSyncToken = parsed.serverSyncToken.ifBlank { cur.serverSyncToken },
+            configRevision = if (parsed.configRevision > 0) parsed.configRevision else cur.configRevision
+          )
+          saveConfig(merged)
           writeJsonResponse(sock, """{"ok":true}""", 200)
         }.onFailure { ex ->
           writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid json"}"}""", 400)
@@ -396,6 +416,12 @@ class ConfigWebServer(
       </form></body></html>
     """.trimIndent()
   }
+
+  @Serializable
+  private data class RemoteCommandBody(
+    val command: String = "",
+    val payload: Map<String, String> = emptyMap()
+  )
 
   companion object {
     fun resolveLocalIpv4(): String? {

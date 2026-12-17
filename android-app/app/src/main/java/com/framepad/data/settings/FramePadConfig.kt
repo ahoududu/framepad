@@ -79,5 +79,10 @@ data class FramePadConfig(
   val floatingBgAlpha: Float = 0.45f,
   val floatingAutoRotate: Boolean = true,
   val floatingShowPhotoMeta: Boolean = true,
-  val guestLockEnabled: Boolean = false
+  val guestLockEnabled: Boolean = false,
+  val serverSyncEnabled: Boolean = false,
+  val serverSyncUrl: String = "",
+  val serverDeviceId: String = "",
+  val serverSyncToken: String = "",
+  val configRevision: Int = 0
 )

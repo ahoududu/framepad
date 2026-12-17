@@ -73,6 +73,7 @@ import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
 import kotlinx.coroutines.launch
 
@@ -93,6 +94,9 @@ fun SettingsDialog(
   onToggleWebConfig: () -> Unit,
   onToggleLauncherMode: (Boolean) -> Unit,
   onRescanPhotos: () -> Unit,
+  onFetchServerProfiles: suspend (String, String) -> Result<List<ServerDeviceProfile>> = { _, _ -> Result.success(emptyList()) },
+  onSyncFromServer: suspend (String, String, String) -> Result<Int> = { _, _, _ -> Result.failure(IllegalStateException("未绑定")) },
+  onUploadToServer: suspend (String, String, String, String, String) -> Result<Int> = { _, _, _, _, _ -> Result.failure(IllegalStateException("未绑定")) },
   onSave: (FramePadConfig) -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -183,6 +187,14 @@ fun SettingsDialog(
   var floatingAutoRotate by remember { mutableStateOf(config.floatingAutoRotate) }
   var floatingShowPhotoMeta by remember { mutableStateOf(config.floatingShowPhotoMeta) }
   var guestLockEnabled by remember { mutableStateOf(config.guestLockEnabled) }
+  var serverSyncEnabled by remember { mutableStateOf(config.serverSyncEnabled) }
+  var serverSyncUrl by remember { mutableStateOf(config.serverSyncUrl.ifBlank { "http://10.1.1.31" }) }
+  var serverDeviceId by remember { mutableStateOf(config.serverDeviceId) }
+  var serverSyncToken by remember { mutableStateOf(config.serverSyncToken) }
+  var serverDeviceRoom by remember { mutableStateOf("") }
+  var serverProfiles by remember { mutableStateOf<List<ServerDeviceProfile>>(emptyList()) }
+  var syncBusy by remember { mutableStateOf(false) }
+  var syncStatusText by remember { mutableStateOf<String?>(null) }
 
   val mediaPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_IMAGES
@@ -615,6 +627,133 @@ fun SettingsDialog(
               }
             }
             5 -> {
+              Surface(
+                color = Color(0xFF13203A),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.35f))
+              ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("服务端集中配置与多设备同步（v${config.configRevision}）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      Checkbox(checked = serverSyncEnabled, onCheckedChange = { serverSyncEnabled = it })
+                      Text("自动同步", fontSize = 11.sp)
+                    }
+                  }
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                      value = serverSyncUrl,
+                      onValueChange = { serverSyncUrl = it },
+                      label = { Text("控制中心地址") },
+                      placeholder = { Text("http://10.1.1.31") },
+                      singleLine = true,
+                      modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                      value = serverDeviceId,
+                      onValueChange = { serverDeviceId = it },
+                      label = { Text("设备档案 ID") },
+                      placeholder = { Text("如 study-xiaomi") },
+                      singleLine = true,
+                      modifier = Modifier.weight(1f)
+                    )
+                  }
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                      value = serverSyncToken,
+                      onValueChange = { serverSyncToken = it },
+                      label = { Text("同步密钥 (可选)") },
+                      singleLine = true,
+                      modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                      value = serverDeviceRoom,
+                      onValueChange = { serverDeviceRoom = it },
+                      label = { Text("上传房间名 (可选)") },
+                      placeholder = { Text("客厅 / 小屋") },
+                      singleLine = true,
+                      modifier = Modifier.weight(0.9f)
+                    )
+                  }
+                  Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                      enabled = !syncBusy && serverSyncUrl.isNotBlank(),
+                      onClick = {
+                        syncBusy = true
+                        syncStatusText = "正在读取服务端设备档案..."
+                        uiScope.launch {
+                          val res = onFetchServerProfiles(serverSyncUrl, serverSyncToken)
+                          res.onSuccess { list ->
+                            serverProfiles = list
+                            syncStatusText = if (list.isEmpty()) "服务端暂无历史档案，可直接上传本机配置新建" else "已获取 ${list.size} 个档案，点击下方标签快速填入"
+                          }.onFailure { err ->
+                            syncStatusText = "获取档案失败：${err.message}"
+                          }
+                          syncBusy = false
+                        }
+                      }
+                    ) { Text("读取服务端档案", fontSize = 11.sp) }
+
+                    OutlinedButton(
+                      enabled = !syncBusy && serverSyncUrl.isNotBlank() && serverDeviceId.isNotBlank(),
+                      onClick = {
+                        syncBusy = true
+                        syncStatusText = "正在从服务端拉取配置..."
+                        uiScope.launch {
+                          val res = onSyncFromServer(serverSyncUrl, serverDeviceId, serverSyncToken)
+                          res.onSuccess { rev ->
+                            serverSyncEnabled = true
+                            syncStatusText = "同步成功！已应用服务端配置 (v$rev)，关闭设置即生效"
+                          }.onFailure { err ->
+                            syncStatusText = "拉取失败：${err.message}"
+                          }
+                          syncBusy = false
+                        }
+                      }
+                    ) { Text("从服务端拉取", fontSize = 11.sp) }
+
+                    OutlinedButton(
+                      enabled = !syncBusy && serverSyncUrl.isNotBlank() && serverDeviceId.isNotBlank(),
+                      onClick = {
+                        syncBusy = true
+                        syncStatusText = "正在上传本机配置到服务端..."
+                        uiScope.launch {
+                          val devTitle = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
+                          val res = onUploadToServer(serverSyncUrl, serverDeviceId, serverSyncToken, devTitle, serverDeviceRoom)
+                          res.onSuccess { rev ->
+                            serverSyncEnabled = true
+                            syncStatusText = "已上传至档案「$serverDeviceId」(v$rev)"
+                          }.onFailure { err ->
+                            syncStatusText = "上传失败：${err.message}"
+                          }
+                          syncBusy = false
+                        }
+                      }
+                    ) { Text("上传当前配置", fontSize = 11.sp) }
+                  }
+                  if (serverProfiles.isNotEmpty()) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      serverProfiles.forEach { prof ->
+                        FilterChip(
+                          selected = serverDeviceId.equals(prof.id, ignoreCase = true),
+                          onClick = {
+                            serverDeviceId = prof.id
+                            if (prof.room.isNotBlank()) serverDeviceRoom = prof.room
+                          },
+                          label = {
+                            val st = if (prof.online) "在线" else "离线"
+                            Text("${prof.name.ifBlank { prof.id }} (v${prof.revision}·$st)", fontSize = 11.sp)
+                          }
+                        )
+                      }
+                    }
+                  }
+                  syncStatusText?.let { msg ->
+                    Text(msg, fontSize = 11.sp, color = if ("失败" in msg) Color(0xFFF87171) else Color(0xFF34D399))
+                  }
+                }
+              }
+
               Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = showSparklines, onClick = { showSparklines = !showSparklines }, label = { Text("趋势曲线", fontSize = 11.sp) })
               }
@@ -743,6 +882,10 @@ fun SettingsDialog(
             floatingAutoRotate = floatingAutoRotate,
             floatingShowPhotoMeta = floatingShowPhotoMeta,
             guestLockEnabled = guestLockEnabled,
+            serverSyncEnabled = serverSyncEnabled,
+            serverSyncUrl = serverSyncUrl,
+            serverDeviceId = serverDeviceId,
+            serverSyncToken = serverSyncToken,
             showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
             showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
             showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,

@@ -26,8 +26,11 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.net.URLEncoder
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -288,6 +291,123 @@ class HaosClient(
     stateMap.clear()
     states.forEach { stateMap[it.entityId] = it }
     return buildOverview(config)
+  }
+
+  suspend fun fetchTemperatureHistory(hours: Int = 24): HaosTempHistoryData = withContext(Dispatchers.IO) {
+    val cfg = currentConfig ?: return@withContext HaosTempHistoryData(hours = hours, errorMessage = "尚未配置 HAOS")
+    val cleanBase = cfg.baseUrl.trim().trimEnd('/')
+    if (cleanBase.isEmpty() || cfg.token.isBlank()) {
+      return@withContext HaosTempHistoryData(hours = hours, errorMessage = "HAOS 地址或 Token 未配置")
+    }
+
+    val indoorId = resolveHistoryEntityId(cfg.tempEntityId, "temperature", preferOutdoor = false)
+    val outdoorId = resolveHistoryEntityId(cfg.outdoorTempEntityId, "temperature", preferOutdoor = true)
+    val humId = resolveHistoryEntityId(cfg.humidityEntityId, "humidity", preferOutdoor = false)
+    val entityIds = listOfNotNull(indoorId, outdoorId, humId).distinct()
+    if (entityIds.isEmpty()) {
+      return@withContext HaosTempHistoryData(hours = hours, errorMessage = "未绑定室内/室外温度传感器实体")
+    }
+
+    val clampedHours = hours.coerceIn(1, 72)
+    val startIso = OffsetDateTime.now(ZoneOffset.UTC)
+      .minusHours(clampedHours.toLong())
+      .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    val filterParam = URLEncoder.encode(entityIds.joinToString(","), "UTF-8")
+    val url = "$cleanBase/api/history/period/$startIso?filter_entity_id=$filterParam&minimal_response&no_attributes"
+
+    val client = HttpClientFactory.createClient(trustSelfSigned = true)
+    val req = Request.Builder()
+      .url(url)
+      .header("Authorization", "Bearer ${cfg.token.trim()}")
+      .get()
+      .build()
+
+    runCatching {
+      client.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("HAOS HTTP ${resp.code}")
+        val body = resp.body?.string().orEmpty()
+        val (inPts, outPts, humPts) = parseHistoryResponse(body, indoorId, outdoorId, humId)
+        val inLabel = indoorId?.let { stateMap[it]?.attributes?.str("friendly_name") } ?: "室内温度"
+        val outLabel = outdoorId?.let { stateMap[it]?.attributes?.str("friendly_name") } ?: "室外温度"
+        val humLabel = humId?.let { stateMap[it]?.attributes?.str("friendly_name") } ?: "室内湿度"
+        HaosTempHistoryData(
+          hours = clampedHours,
+          indoorLabel = inLabel,
+          indoorPoints = downsamplePoints(inPts, 180),
+          outdoorLabel = outLabel,
+          outdoorPoints = downsamplePoints(outPts, 180),
+          humidityLabel = humLabel,
+          humidityPoints = downsamplePoints(humPts, 180)
+        )
+      }
+    }.getOrElse { err ->
+      HaosTempHistoryData(hours = clampedHours, errorMessage = err.message ?: "读取 HAOS 历史数据失败")
+    }
+  }
+
+  private fun resolveHistoryEntityId(configuredId: String, deviceClass: String, preferOutdoor: Boolean): String? {
+    val clean = configuredId.trim()
+    if (clean.isNotEmpty()) return clean
+    return stateMap.values.firstOrNull { dto ->
+      dto.entityId.startsWith("sensor.") &&
+        dto.attributes.str("device_class")?.equals(deviceClass, true) == true &&
+        (!preferOutdoor || dto.attributes.str("friendly_name")?.contains("室外") == true)
+    }?.entityId
+  }
+
+  internal fun parseHistoryResponse(
+    body: String,
+    indoorId: String?,
+    outdoorId: String?,
+    humidityId: String?
+  ): Triple<List<TempPoint>, List<TempPoint>, List<TempPoint>> {
+    if (body.isBlank()) return Triple(emptyList(), emptyList(), emptyList())
+    val root = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull()
+      ?: return Triple(emptyList(), emptyList(), emptyList())
+
+    val map = mutableMapOf<String, List<TempPoint>>()
+    root.forEach { seriesElem ->
+      val arr = seriesElem as? JsonArray ?: return@forEach
+      var seriesId = ""
+      val pts = mutableListOf<TempPoint>()
+      arr.forEach { itemElem ->
+        val obj = itemElem as? JsonObject ?: return@forEach
+        if (seriesId.isBlank()) {
+          seriesId = obj["entity_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        }
+        val stateVal = obj["state"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: return@forEach
+        if (!stateVal.isFinite()) return@forEach
+        val tsRaw = obj["last_changed"]?.jsonPrimitive?.contentOrNull
+          ?: obj["last_updated"]?.jsonPrimitive?.contentOrNull
+          ?: return@forEach
+        val tsMs = parseIsoTimestampMs(tsRaw) ?: return@forEach
+        pts.add(TempPoint(tsMs, stateVal))
+      }
+      if (seriesId.isNotBlank() && pts.isNotEmpty()) {
+        map[seriesId] = pts.sortedBy { it.timestampMs }
+      }
+    }
+    return Triple(
+      indoorId?.let { map[it] }.orEmpty(),
+      outdoorId?.let { map[it] }.orEmpty(),
+      humidityId?.let { map[it] }.orEmpty()
+    )
+  }
+
+  private fun parseIsoTimestampMs(raw: String): Long? =
+    runCatching { OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+      .recoverCatching { Instant.parse(raw).toEpochMilli() }
+      .getOrNull()
+
+  private fun downsamplePoints(points: List<TempPoint>, maxCount: Int): List<TempPoint> {
+    if (points.size <= maxCount) return points
+    val step = (points.size - 1).toFloat() / (maxCount - 1).toFloat()
+    val out = ArrayList<TempPoint>(maxCount)
+    for (i in 0 until maxCount) {
+      val idx = (i * step).roundToInt().coerceIn(0, points.lastIndex)
+      out.add(points[idx])
+    }
+    return out
   }
 
   private fun publishSnapshot(config: HaosWatchConfig) {

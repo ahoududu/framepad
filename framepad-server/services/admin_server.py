@@ -26,6 +26,7 @@ PHOTO_CATALOG = os.path.join(CACHE_DIR, "catalog.txt")
 THUMBS_DIR = os.path.join(CACHE_DIR, "thumbs")
 SNMP_SCRIPT = os.path.join(SERVICES_DIR, "nas_snmp_bridge.py")
 PHOTO_SCRIPT = os.path.join(SERVICES_DIR, "photo_server.py")
+DEVICE_SCRIPT = os.path.join(SERVICES_DIR, "device_manager.py")
 
 MANAGED_UNITS = [
     "framepad-nas-snmp.service",
@@ -46,6 +47,10 @@ _snmp_spec.loader.exec_module(_snmp_mod)
 _photo_spec = importlib.util.spec_from_file_location("framepad_photo_server", PHOTO_SCRIPT)
 _photo_mod = importlib.util.module_from_spec(_photo_spec)
 _photo_spec.loader.exec_module(_photo_mod)
+
+_device_spec = importlib.util.spec_from_file_location("framepad_device_manager", DEVICE_SCRIPT)
+_device_mod = importlib.util.module_from_spec(_device_spec)
+_device_spec.loader.exec_module(_device_mod)
 
 
 def run_cmd(cmd: list[str], timeout: int = 15) -> tuple[int, str, str]:
@@ -290,6 +295,7 @@ location /framepad-admin/ {{
     proxy_pass http://127.0.0.1:61211/;
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Prefix /framepad-admin;
 }}
@@ -341,6 +347,7 @@ location /framepad-admin/ {{
         proxy_pass http://127.0.0.1:61211/;
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Prefix /admin;
     }}
@@ -482,12 +489,35 @@ class AdminHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(min(length, 1024 * 1024))
         return json.loads(raw.decode("utf-8"))
 
+    def _check_sync_or_admin_auth(self) -> bool:
+        tok = self.headers.get("X-FramePad-Sync-Token", "")
+        if not _device_mod.verify_sync_token(tok):
+            self._send_json({"ok": False, "error": "invalid sync token"}, 403)
+            return False
+        return True
+
     def do_GET(self) -> None:
-        if not self._check_auth():
-            return
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
+
+        # Tablet-facing endpoints authenticate with optional sync_token instead of interactive Basic Auth prompt
+        if path in ("/api/device/profiles", "/api/device/config"):
+            if not self._check_sync_or_admin_auth():
+                return
+            if path == "/api/device/profiles":
+                self._send_json({"ok": True, "profiles": _device_mod.list_profile_summaries()})
+                return
+            dev_id = qs.get("device_id", [""])[0]
+            data = _device_mod.get_device_config_for_tablet(dev_id)
+            if data is None:
+                self._send_json({"ok": False, "error": "unknown device profile"}, 404)
+            else:
+                self._send_json({"ok": True, **data})
+            return
+
+        if not self._check_auth():
+            return
 
         if path in ("/", "/index.html"):
             with open(STATIC_INDEX, "rb") as f:
@@ -550,6 +580,10 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc), "urls": []})
             return
 
+        if path == "/api/devices":
+            self._send_json({"ok": True, **_device_mod.list_all_devices()})
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
@@ -564,9 +598,31 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:
+        path = urlparse(self.path).path
+
+        # Tablet-facing sync endpoints
+        if path in ("/api/device/heartbeat", "/api/device/upload"):
+            if not self._check_sync_or_admin_auth():
+                return
+            try:
+                body = self._read_json()
+                if path == "/api/device/heartbeat":
+                    fwd_ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                    remote_ip = fwd_ip or self.client_address[0]
+                    self._send_json(_device_mod.process_heartbeat(body, remote_ip=remote_ip))
+                else:
+                    dev_id = body.get("device_id") or body.get("id") or ""
+                    name = body.get("name") or ""
+                    room = body.get("room") or ""
+                    cfg = body.get("config") or {}
+                    dev = _device_mod.record_upload_from_tablet(dev_id, name, room, cfg)
+                    self._send_json({"ok": True, "device": dev})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
         if not self._check_auth():
             return
-        path = urlparse(self.path).path
 
         if path == "/api/config":
             try:
@@ -603,6 +659,59 @@ class AdminHandler(BaseHTTPRequestHandler):
                 "started": started,
                 "message": "已触发后台全量扫描" if started else "扫描任务正在进行中",
             })
+            return
+
+        if path == "/api/devices/common":
+            try:
+                body = self._read_json()
+                res = _device_mod.save_common_config(
+                    body.get("common_config", {}),
+                    sync_token=body.get("sync_token"),
+                    bump_devices=bool(body.get("bump_devices", True)),
+                )
+                push_results = {}
+                if body.get("push_all", True):
+                    for d in res.get("affected", []):
+                        push_results[d["id"]] = _device_mod.push_effective_config_to_device(d)
+                self._send_json({"ok": True, **res, "push_results": push_results})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/save":
+            try:
+                body = self._read_json()
+                dev = _device_mod.save_device_profile(body)
+                push_res = _device_mod.push_effective_config_to_device(dev) if body.get("push", True) else {"pushed": False}
+                self._send_json({"ok": True, "device": dev, "push_result": push_res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/delete":
+            try:
+                body = self._read_json()
+                ok = _device_mod.delete_device_profile(body.get("id") or body.get("device_id") or "")
+                self._send_json({"ok": ok})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/command":
+            try:
+                body = self._read_json()
+                res = _device_mod.queue_or_push_command(
+                    body.get("device_id") or body.get("id") or "",
+                    body.get("command") or "",
+                    body.get("payload") if isinstance(body.get("payload"), dict) else None,
+                )
+                self._send_json(res)
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            except KeyError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 404)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
         if path == "/api/service":

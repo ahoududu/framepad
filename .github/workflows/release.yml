@@ -200,6 +200,7 @@ jobs:
             framepad-server/config/shared_config.py \
             framepad-server/services/__init__.py \
             framepad-server/services/admin_server.py \
+            framepad-server/services/device_manager.py \
             framepad-server/services/nas_snmp_bridge.py \
             framepad-server/services/photo_server.py
           bash -n framepad-server/install.sh framepad-server/uninstall.sh

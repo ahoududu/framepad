@@ -95,6 +95,7 @@
 
 <nav id="tabs">
   <button class="active" data-tab="overview">总览与服务控制</button>
+  <button data-tab="devices">平板设备与配置下发</button>
   <button data-tab="snmp">NAS SNMP 聚合参数</button>
   <button data-tab="photo">相框照片服务参数</button>
   <button data-tab="system">本机 Glances 与安全</button>
@@ -113,6 +114,87 @@
         <h3>宿主机 / NFS 挂载容量</h3>
         <div id="mountList" class="mono" style="line-height:1.7"></div>
       </div>
+    </div>
+  </section>
+
+  <section id="tab-devices" class="hidden">
+    <div class="card">
+      <div class="svc-head">
+        <div>
+          <h2 style="margin:0">已接入平板设备与在线监控</h2>
+          <div class="svc-meta" style="margin:4px 0 0">平板设置页绑定当前控制中心后，每次启动或每 45 秒自动心跳同步配置，并支持在此一键远程控制或实时推送。</div>
+        </div>
+        <div class="actions">
+          <button onclick="loadDevices()">刷新设备状态</button>
+          <button class="primary" onclick="openNewDeviceEditor()">+ 新增平板档案</button>
+        </div>
+      </div>
+      <div id="deviceList"></div>
+    </div>
+
+    <div class="card hidden" id="deviceEditorCard" style="margin-top:14px">
+      <div class="svc-head">
+        <h3 style="margin:0" id="devEditTitle">编辑平板档案与房间专属差异</h3>
+        <button class="sm" onclick="closeDeviceEditor()">收起</button>
+      </div>
+      <div class="row">
+        <div><label>设备档案 ID（英文/短横线，需与平板填写一致）</label><input type="text" id="dev_id" placeholder="如 study-xiaomi"></div>
+        <div><label>展示名称</label><input type="text" id="dev_name" placeholder="如 小屋 · 小米平板 7S Pro"></div>
+        <div><label>所在房间</label><input type="text" id="dev_room" placeholder="如 小屋 / 客厅"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="dev_use_common" checked> 继承全屋公共基础配置模板（仅覆盖下方本设备专属差异项）</label>
+      <div class="row" style="margin-top:8px">
+        <div><label>专属底栏快捷实体 (haosEntityIds，逗号分隔)</label><input type="text" id="dev_ovr_entities" placeholder="留空表示继承公共模板"></div>
+        <div><label>专属室内温度实体 (haosTempEntityId)</label><input type="text" id="dev_ovr_temp"></div>
+        <div><label>专属室内湿度实体 (haosHumidityEntityId)</label><input type="text" id="dev_ovr_hum"></div>
+      </div>
+      <div class="row">
+        <div><label>专属人体传感器 (haosOccupancyEntityId，填入 "" 表示清空)</label><input type="text" id="dev_ovr_occ"></div>
+        <div><label>日间亮度 % (dayBrightnessPct)</label><input type="number" id="dev_ovr_bright" placeholder="留空继承"></div>
+        <div><label>夜间自动纯时钟 (autoNightClockMode)</label>
+          <select id="dev_ovr_night"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
+        </div>
+        <div><label>壁挂访客只读锁 (guestLockEnabled)</label>
+          <select id="dev_ovr_lock"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
+        </div>
+      </div>
+      <label>完整差异覆盖 JSON（`overrides`，支持 FramePadConfig 任意字段，保存前自动合并上方表单项）</label>
+      <textarea id="dev_ovr_json" style="min-height:140px"></textarea>
+      <div class="actions" style="margin-top:12px">
+        <button class="primary" onclick="saveDeviceProfile(true)">保存档案并立即下发到平板</button>
+        <button onclick="saveDeviceProfile(false)">仅保存档案（等心跳拉取）</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <div>
+          <h2 style="margin:0">全屋公共基础配置模板（继承型平板共享）</h2>
+          <div class="svc-meta" style="margin:4px 0 0">相册地址、PVE/NAS/WinPC、HAOS 地址与 Token、天气与 3D 户型图等公共参数在此统一维护。</div>
+        </div>
+        <div class="actions">
+          <button onclick="fillCommonFromDevice()">从在线设备快速填充</button>
+          <button class="primary" onclick="saveCommonTemplate()">保存公共模板并下发全屋</button>
+        </div>
+      </div>
+      <div class="row">
+        <div><label>设备同步校验密钥 sync_token（留空表示不校验）</label><input type="text" id="dev_sync_token" placeholder="可选"></div>
+        <div><label>相册索引地址 (photoSourceUrl)</label><input type="text" id="com_photo_url"></div>
+        <div><label>Win PC IP (pcHost)</label><input type="text" id="com_pc_host"></div>
+      </div>
+      <div class="row">
+        <div><label>PVE 地址 (pveBaseUrl)</label><input type="text" id="com_pve_url"></div>
+        <div><label>PVE 节点 (pveNode)</label><input type="text" id="com_pve_node"></div>
+        <div><label>PVE Token (pveToken)</label><input type="text" id="com_pve_token"></div>
+      </div>
+      <div class="row">
+        <div><label>HAOS 地址 (haosBaseUrl)</label><input type="text" id="com_haos_url"></div>
+        <div><label>HAOS Token (haosToken)</label><input type="text" id="com_haos_token"></div>
+        <div><label>天气实体 (haosWeatherEntityId)</label><input type="text" id="com_weather"></div>
+        <div><label>室外温度实体 (haosOutdoorTempEntityId)</label><input type="text" id="com_outdoor"></div>
+      </div>
+      <label>全屋公共模板完整 JSON（含 3D 户型图 haosFloorplanYaml、布局参数等；保存时会与上方输入框合并）</label>
+      <textarea id="com_json" style="min-height:170px"></textarea>
     </div>
   </section>
 
@@ -277,6 +359,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     btn.classList.add("active");
     document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
     document.getElementById("tab-" + btn.dataset.tab).classList.remove("hidden");
+    if (btn.dataset.tab === "devices") loadDevices();
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
   };
 });
@@ -545,7 +628,262 @@ async function saveAllConfig() {
   if (res.ok) {
     const warn = (res.warnings || []).join("；");
     toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
-    loadOverview();
+    let DEV_STATE = { sync_token: "", common_config: {}, devices: [] };
+let EDITING_DEV_IS_NEW = false;
+
+async function loadDevices() {
+  try {
+    const res = await fetchJson("/api/devices");
+    if (!res.ok) throw new Error(res.error || "加载失败");
+    DEV_STATE = res;
+    renderDevicesTab();
+  } catch (e) {
+    toast("加载平板列表失败: " + e.message, true);
+  }
+}
+
+function renderDevicesTab() {
+  const list = document.getElementById("deviceList");
+  const devs = DEV_STATE.devices || [];
+  if (devs.length === 0) {
+    list.innerHTML = `<div class="node-card" style="color:var(--muted)">暂无接入平板。可在平板「设置 → 运维与系统」填写本控制中心地址并点击上传当前配置，或点击右上角“+ 新增平板档案”。</div>`;
+  } else {
+    list.innerHTML = devs.map((d, idx) => {
+      const hb = d.last_heartbeat || {};
+      const statusBadge = d.online
+        ? `<span class="badge ok">在线 · ${hb.ip || "-"}</span>`
+        : `<span class="badge warn">${hb.at ? "离线（上次 " + new Date(hb.at * 1000).toLocaleTimeString() + "）" : "尚未连入心跳"}</span>`;
+      const revMatch = Number(hb.applied_revision || 0) >= Number(d.revision || 0);
+      const revBadge = revMatch
+        ? `<span class="badge ok">配置同步 v${d.revision || 0}</span>`
+        : `<span class="badge warn">待同步 v${hb.applied_revision || 0} → v${d.revision || 0}</span>`;
+      const batt = (hb.battery_pct !== undefined && hb.battery_pct >= 0) ? `电量 ${hb.battery_pct}%${hb.charging ? "(充)" : ""}` : "";
+      const metaLine = [
+        d.room ? `房间：${d.room}` : null,
+        hb.model ? `型号：${hb.model}` : null,
+        hb.app_version ? `版本：v${hb.app_version}` : null,
+        batt || null,
+        hb.http_port ? `直推端口 :${hb.http_port}` : "心跳通道",
+        hb.current_photo ? `正在播放：${hb.current_photo}` : null,
+      ].filter(Boolean).join(" · ");
+      const ovrKeys = Object.keys(d.overrides || {});
+      return `<div class="node-card">
+        <div class="node-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>${d.name || d.id}</b>
+            <span class="mono" style="color:var(--muted)">(${d.id})</span>
+            ${statusBadge}
+            ${revBadge}
+          </div>
+          <div class="actions">
+            <button class="sm primary" onclick="pushDeviceByIdx(${idx})">下发配置</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','refresh')">刷新</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','next_photo')">下一张</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
+            <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
+          </div>
+        </div>
+        <div class="svc-meta" style="margin:6px 0 0">${metaLine || "等待设备心跳上报..."}</div>
+        <div class="mono" style="margin-top:6px;font-size:11px;color:var(--muted)">专属覆盖字段 (${ovrKeys.length})：${ovrKeys.slice(0, 8).join(", ") || "无（纯继承公共模板）"}</div>
+      </div>`;
+    }).join("");
+  }
+
+  document.getElementById("dev_sync_token").value = DEV_STATE.sync_token || "";
+  const com = DEV_STATE.common_config || {};
+  document.getElementById("com_photo_url").value = com.photoSourceUrl || "";
+  document.getElementById("com_pc_host").value = com.pcHost || "";
+  document.getElementById("com_pve_url").value = com.pveBaseUrl || "";
+  document.getElementById("com_pve_node").value = com.pveNode || "";
+  document.getElementById("com_pve_token").value = com.pveToken || "";
+  document.getElementById("com_haos_url").value = com.haosBaseUrl || "";
+  document.getElementById("com_haos_token").value = com.haosToken || "";
+  document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
+  document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
+  document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+}
+
+function openNewDeviceEditor() {
+  EDITING_DEV_IS_NEW = true;
+  document.getElementById("devEditTitle").textContent = "新增平板设备档案";
+  document.getElementById("dev_id").disabled = false;
+  document.getElementById("dev_id").value = "";
+  document.getElementById("dev_name").value = "";
+  document.getElementById("dev_room").value = "";
+  document.getElementById("dev_use_common").checked = true;
+  document.getElementById("dev_ovr_entities").value = "";
+  document.getElementById("dev_ovr_temp").value = "";
+  document.getElementById("dev_ovr_hum").value = "";
+  document.getElementById("dev_ovr_occ").value = "";
+  document.getElementById("dev_ovr_bright").value = "";
+  document.getElementById("dev_ovr_night").value = "";
+  document.getElementById("dev_ovr_lock").value = "";
+  document.getElementById("dev_ovr_json").value = "{}";
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function editDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  EDITING_DEV_IS_NEW = false;
+  const ovr = d.overrides || {};
+  document.getElementById("devEditTitle").textContent = `编辑档案：${d.name || d.id}`;
+  document.getElementById("dev_id").value = d.id;
+  document.getElementById("dev_id").disabled = true;
+  document.getElementById("dev_name").value = d.name || "";
+  document.getElementById("dev_room").value = d.room || "";
+  document.getElementById("dev_use_common").checked = d.use_common !== false;
+  document.getElementById("dev_ovr_entities").value = ovr.haosEntityIds ?? "";
+  document.getElementById("dev_ovr_temp").value = ovr.haosTempEntityId ?? "";
+  document.getElementById("dev_ovr_hum").value = ovr.haosHumidityEntityId ?? "";
+  document.getElementById("dev_ovr_occ").value = ("haosOccupancyEntityId" in ovr) ? (ovr.haosOccupancyEntityId === "" ? '""' : ovr.haosOccupancyEntityId) : "";
+  document.getElementById("dev_ovr_bright").value = ovr.dayBrightnessPct !== undefined ? ovr.dayBrightnessPct : "";
+  document.getElementById("dev_ovr_night").value = ovr.autoNightClockMode === true ? "true" : (ovr.autoNightClockMode === false ? "false" : "");
+  document.getElementById("dev_ovr_lock").value = ovr.guestLockEnabled === true ? "true" : (ovr.guestLockEnabled === false ? "false" : "");
+  document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function closeDeviceEditor() {
+  document.getElementById("deviceEditorCard").classList.add("hidden");
+}
+
+async function saveDeviceProfile(pushNow) {
+  const id = document.getElementById("dev_id").value.trim();
+  if (!id) { toast("请填写设备档案 ID", true); return; }
+  let ovr = {};
+  try {
+    ovr = JSON.parse(document.getElementById("dev_ovr_json").value || "{}");
+  } catch (e) {
+    toast("覆盖 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const setOrKeep = (key, raw) => { if (raw !== "") ovr[key] = raw; };
+  setOrKeep("haosEntityIds", document.getElementById("dev_ovr_entities").value.trim());
+  setOrKeep("haosTempEntityId", document.getElementById("dev_ovr_temp").value.trim());
+  setOrKeep("haosHumidityEntityId", document.getElementById("dev_ovr_hum").value.trim());
+  const occRaw = document.getElementById("dev_ovr_occ").value.trim();
+  if (occRaw === '""' || occRaw === "''") ovr.haosOccupancyEntityId = "";
+  else if (occRaw !== "") ovr.haosOccupancyEntityId = occRaw;
+  const brRaw = document.getElementById("dev_ovr_bright").value.trim();
+  if (brRaw !== "") ovr.dayBrightnessPct = Number(brRaw);
+  const nightRaw = document.getElementById("dev_ovr_night").value;
+  if (nightRaw === "true") ovr.autoNightClockMode = true;
+  else if (nightRaw === "false") ovr.autoNightClockMode = false;
+  const lockRaw = document.getElementById("dev_ovr_lock").value;
+  if (lockRaw === "true") ovr.guestLockEnabled = true;
+  else if (lockRaw === "false") ovr.guestLockEnabled = false;
+
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      id,
+      name: document.getElementById("dev_name").value.trim() || id,
+      room: document.getElementById("dev_room").value.trim(),
+      use_common: document.getElementById("dev_use_common").checked,
+      overrides: ovr,
+      push: !!pushNow,
+    })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    closeDeviceEditor();
+    loadDevices();
+  } else {
+    toast("保存失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function pushDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: d.id, name: d.name, room: d.room, use_common: d.use_common, overrides: d.overrides, push: true })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pr.pushed ? `已实时下发到 ${pr.target}` : `已更新为 v${res.device.revision}，平板将在下次心跳时自动拉取`);
+    loadDevices();
+  } else {
+    toast("下发失败: " + res.error, true);
+  }
+}
+
+async function sendDevCmd(deviceId, command) {
+  const res = await fetchJson("/api/devices/command", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ device_id: deviceId, command })
+  });
+  if (res.ok) {
+    toast(res.mode === "direct_push" ? `已即时向 ${res.target} 执行指令：${command}` : `指令 ${command} 已入队，等待平板心跳执行`);
+  } else {
+    toast("发送指令失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteDevice(deviceId) {
+  if (!confirm(`确定删除平板档案 ${deviceId} 吗？`)) return;
+  const res = await fetchJson("/api/devices/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: deviceId })
+  });
+  toast(res.ok ? `已删除 ${deviceId}` : "删除失败", !res.ok);
+  loadDevices();
+}
+
+function fillCommonFromDevice() {
+  const first = (DEV_STATE.devices || [])[0];
+  if (!first || !first.effective_config) { toast("暂无可用设备配置可提取", true); return; }
+  document.getElementById("com_json").value = JSON.stringify(first.effective_config, null, 2);
+  toast(`已从 ${first.name} 填入公共模板表单，请按需编辑后点击保存`);
+}
+
+async function saveCommonTemplate() {
+  let com = {};
+  try {
+    com = JSON.parse(document.getElementById("com_json").value || "{}");
+  } catch (e) {
+    toast("公共模板 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const applyVal = (k, elId) => { const v = document.getElementById(elId).value.trim(); if (v) com[k] = v; };
+  applyVal("photoSourceUrl", "com_photo_url");
+  applyVal("pcHost", "com_pc_host");
+  applyVal("pveBaseUrl", "com_pve_url");
+  applyVal("pveNode", "com_pve_node");
+  applyVal("pveToken", "com_pve_token");
+  applyVal("haosBaseUrl", "com_haos_url");
+  applyVal("haosToken", "com_haos_token");
+  applyVal("haosWeatherEntityId", "com_weather");
+  applyVal("haosOutdoorTempEntityId", "com_outdoor");
+
+  const res = await fetchJson("/api/devices/common", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      common_config: com,
+      sync_token: document.getElementById("dev_sync_token").value.trim(),
+      bump_devices: true,
+      push_all: true,
+    })
+  });
+  if (res.ok) {
+    toast(`公共模板已保存，并通知 ${(res.affected || []).length} 台平板同步！`);
+    loadDevices();
+  } else {
+    toast("保存公共模板失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -558,7 +896,262 @@ async function ctlSvc(unit, action) {
     body: JSON.stringify({ unit, action })
   });
   toast(res.ok ? `${unit} 已执行 ${action}` : `操作失败: ${res.error}`, !res.ok);
-  loadOverview();
+  let DEV_STATE = { sync_token: "", common_config: {}, devices: [] };
+let EDITING_DEV_IS_NEW = false;
+
+async function loadDevices() {
+  try {
+    const res = await fetchJson("/api/devices");
+    if (!res.ok) throw new Error(res.error || "加载失败");
+    DEV_STATE = res;
+    renderDevicesTab();
+  } catch (e) {
+    toast("加载平板列表失败: " + e.message, true);
+  }
+}
+
+function renderDevicesTab() {
+  const list = document.getElementById("deviceList");
+  const devs = DEV_STATE.devices || [];
+  if (devs.length === 0) {
+    list.innerHTML = `<div class="node-card" style="color:var(--muted)">暂无接入平板。可在平板「设置 → 运维与系统」填写本控制中心地址并点击上传当前配置，或点击右上角“+ 新增平板档案”。</div>`;
+  } else {
+    list.innerHTML = devs.map((d, idx) => {
+      const hb = d.last_heartbeat || {};
+      const statusBadge = d.online
+        ? `<span class="badge ok">在线 · ${hb.ip || "-"}</span>`
+        : `<span class="badge warn">${hb.at ? "离线（上次 " + new Date(hb.at * 1000).toLocaleTimeString() + "）" : "尚未连入心跳"}</span>`;
+      const revMatch = Number(hb.applied_revision || 0) >= Number(d.revision || 0);
+      const revBadge = revMatch
+        ? `<span class="badge ok">配置同步 v${d.revision || 0}</span>`
+        : `<span class="badge warn">待同步 v${hb.applied_revision || 0} → v${d.revision || 0}</span>`;
+      const batt = (hb.battery_pct !== undefined && hb.battery_pct >= 0) ? `电量 ${hb.battery_pct}%${hb.charging ? "(充)" : ""}` : "";
+      const metaLine = [
+        d.room ? `房间：${d.room}` : null,
+        hb.model ? `型号：${hb.model}` : null,
+        hb.app_version ? `版本：v${hb.app_version}` : null,
+        batt || null,
+        hb.http_port ? `直推端口 :${hb.http_port}` : "心跳通道",
+        hb.current_photo ? `正在播放：${hb.current_photo}` : null,
+      ].filter(Boolean).join(" · ");
+      const ovrKeys = Object.keys(d.overrides || {});
+      return `<div class="node-card">
+        <div class="node-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>${d.name || d.id}</b>
+            <span class="mono" style="color:var(--muted)">(${d.id})</span>
+            ${statusBadge}
+            ${revBadge}
+          </div>
+          <div class="actions">
+            <button class="sm primary" onclick="pushDeviceByIdx(${idx})">下发配置</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','refresh')">刷新</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','next_photo')">下一张</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
+            <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
+          </div>
+        </div>
+        <div class="svc-meta" style="margin:6px 0 0">${metaLine || "等待设备心跳上报..."}</div>
+        <div class="mono" style="margin-top:6px;font-size:11px;color:var(--muted)">专属覆盖字段 (${ovrKeys.length})：${ovrKeys.slice(0, 8).join(", ") || "无（纯继承公共模板）"}</div>
+      </div>`;
+    }).join("");
+  }
+
+  document.getElementById("dev_sync_token").value = DEV_STATE.sync_token || "";
+  const com = DEV_STATE.common_config || {};
+  document.getElementById("com_photo_url").value = com.photoSourceUrl || "";
+  document.getElementById("com_pc_host").value = com.pcHost || "";
+  document.getElementById("com_pve_url").value = com.pveBaseUrl || "";
+  document.getElementById("com_pve_node").value = com.pveNode || "";
+  document.getElementById("com_pve_token").value = com.pveToken || "";
+  document.getElementById("com_haos_url").value = com.haosBaseUrl || "";
+  document.getElementById("com_haos_token").value = com.haosToken || "";
+  document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
+  document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
+  document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+}
+
+function openNewDeviceEditor() {
+  EDITING_DEV_IS_NEW = true;
+  document.getElementById("devEditTitle").textContent = "新增平板设备档案";
+  document.getElementById("dev_id").disabled = false;
+  document.getElementById("dev_id").value = "";
+  document.getElementById("dev_name").value = "";
+  document.getElementById("dev_room").value = "";
+  document.getElementById("dev_use_common").checked = true;
+  document.getElementById("dev_ovr_entities").value = "";
+  document.getElementById("dev_ovr_temp").value = "";
+  document.getElementById("dev_ovr_hum").value = "";
+  document.getElementById("dev_ovr_occ").value = "";
+  document.getElementById("dev_ovr_bright").value = "";
+  document.getElementById("dev_ovr_night").value = "";
+  document.getElementById("dev_ovr_lock").value = "";
+  document.getElementById("dev_ovr_json").value = "{}";
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function editDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  EDITING_DEV_IS_NEW = false;
+  const ovr = d.overrides || {};
+  document.getElementById("devEditTitle").textContent = `编辑档案：${d.name || d.id}`;
+  document.getElementById("dev_id").value = d.id;
+  document.getElementById("dev_id").disabled = true;
+  document.getElementById("dev_name").value = d.name || "";
+  document.getElementById("dev_room").value = d.room || "";
+  document.getElementById("dev_use_common").checked = d.use_common !== false;
+  document.getElementById("dev_ovr_entities").value = ovr.haosEntityIds ?? "";
+  document.getElementById("dev_ovr_temp").value = ovr.haosTempEntityId ?? "";
+  document.getElementById("dev_ovr_hum").value = ovr.haosHumidityEntityId ?? "";
+  document.getElementById("dev_ovr_occ").value = ("haosOccupancyEntityId" in ovr) ? (ovr.haosOccupancyEntityId === "" ? '""' : ovr.haosOccupancyEntityId) : "";
+  document.getElementById("dev_ovr_bright").value = ovr.dayBrightnessPct !== undefined ? ovr.dayBrightnessPct : "";
+  document.getElementById("dev_ovr_night").value = ovr.autoNightClockMode === true ? "true" : (ovr.autoNightClockMode === false ? "false" : "");
+  document.getElementById("dev_ovr_lock").value = ovr.guestLockEnabled === true ? "true" : (ovr.guestLockEnabled === false ? "false" : "");
+  document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function closeDeviceEditor() {
+  document.getElementById("deviceEditorCard").classList.add("hidden");
+}
+
+async function saveDeviceProfile(pushNow) {
+  const id = document.getElementById("dev_id").value.trim();
+  if (!id) { toast("请填写设备档案 ID", true); return; }
+  let ovr = {};
+  try {
+    ovr = JSON.parse(document.getElementById("dev_ovr_json").value || "{}");
+  } catch (e) {
+    toast("覆盖 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const setOrKeep = (key, raw) => { if (raw !== "") ovr[key] = raw; };
+  setOrKeep("haosEntityIds", document.getElementById("dev_ovr_entities").value.trim());
+  setOrKeep("haosTempEntityId", document.getElementById("dev_ovr_temp").value.trim());
+  setOrKeep("haosHumidityEntityId", document.getElementById("dev_ovr_hum").value.trim());
+  const occRaw = document.getElementById("dev_ovr_occ").value.trim();
+  if (occRaw === '""' || occRaw === "''") ovr.haosOccupancyEntityId = "";
+  else if (occRaw !== "") ovr.haosOccupancyEntityId = occRaw;
+  const brRaw = document.getElementById("dev_ovr_bright").value.trim();
+  if (brRaw !== "") ovr.dayBrightnessPct = Number(brRaw);
+  const nightRaw = document.getElementById("dev_ovr_night").value;
+  if (nightRaw === "true") ovr.autoNightClockMode = true;
+  else if (nightRaw === "false") ovr.autoNightClockMode = false;
+  const lockRaw = document.getElementById("dev_ovr_lock").value;
+  if (lockRaw === "true") ovr.guestLockEnabled = true;
+  else if (lockRaw === "false") ovr.guestLockEnabled = false;
+
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      id,
+      name: document.getElementById("dev_name").value.trim() || id,
+      room: document.getElementById("dev_room").value.trim(),
+      use_common: document.getElementById("dev_use_common").checked,
+      overrides: ovr,
+      push: !!pushNow,
+    })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    closeDeviceEditor();
+    loadDevices();
+  } else {
+    toast("保存失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function pushDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: d.id, name: d.name, room: d.room, use_common: d.use_common, overrides: d.overrides, push: true })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pr.pushed ? `已实时下发到 ${pr.target}` : `已更新为 v${res.device.revision}，平板将在下次心跳时自动拉取`);
+    loadDevices();
+  } else {
+    toast("下发失败: " + res.error, true);
+  }
+}
+
+async function sendDevCmd(deviceId, command) {
+  const res = await fetchJson("/api/devices/command", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ device_id: deviceId, command })
+  });
+  if (res.ok) {
+    toast(res.mode === "direct_push" ? `已即时向 ${res.target} 执行指令：${command}` : `指令 ${command} 已入队，等待平板心跳执行`);
+  } else {
+    toast("发送指令失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteDevice(deviceId) {
+  if (!confirm(`确定删除平板档案 ${deviceId} 吗？`)) return;
+  const res = await fetchJson("/api/devices/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: deviceId })
+  });
+  toast(res.ok ? `已删除 ${deviceId}` : "删除失败", !res.ok);
+  loadDevices();
+}
+
+function fillCommonFromDevice() {
+  const first = (DEV_STATE.devices || [])[0];
+  if (!first || !first.effective_config) { toast("暂无可用设备配置可提取", true); return; }
+  document.getElementById("com_json").value = JSON.stringify(first.effective_config, null, 2);
+  toast(`已从 ${first.name} 填入公共模板表单，请按需编辑后点击保存`);
+}
+
+async function saveCommonTemplate() {
+  let com = {};
+  try {
+    com = JSON.parse(document.getElementById("com_json").value || "{}");
+  } catch (e) {
+    toast("公共模板 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const applyVal = (k, elId) => { const v = document.getElementById(elId).value.trim(); if (v) com[k] = v; };
+  applyVal("photoSourceUrl", "com_photo_url");
+  applyVal("pcHost", "com_pc_host");
+  applyVal("pveBaseUrl", "com_pve_url");
+  applyVal("pveNode", "com_pve_node");
+  applyVal("pveToken", "com_pve_token");
+  applyVal("haosBaseUrl", "com_haos_url");
+  applyVal("haosToken", "com_haos_token");
+  applyVal("haosWeatherEntityId", "com_weather");
+  applyVal("haosOutdoorTempEntityId", "com_outdoor");
+
+  const res = await fetchJson("/api/devices/common", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      common_config: com,
+      sync_token: document.getElementById("dev_sync_token").value.trim(),
+      bump_devices: true,
+      push_all: true,
+    })
+  });
+  if (res.ok) {
+    toast(`公共模板已保存，并通知 ${(res.affected || []).length} 台平板同步！`);
+    loadDevices();
+  } else {
+    toast("保存公共模板失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+loadOverview();
 }
 
 async function triggerPhotoScan() {
@@ -584,6 +1177,261 @@ async function loadLogs() {
   const unit = document.getElementById("logUnit").value;
   const res = await fetchJson("/api/logs?lines=80&unit=" + encodeURIComponent(unit));
   document.getElementById("logsPre").textContent = res.logs || "(空)";
+}
+
+let DEV_STATE = { sync_token: "", common_config: {}, devices: [] };
+let EDITING_DEV_IS_NEW = false;
+
+async function loadDevices() {
+  try {
+    const res = await fetchJson("/api/devices");
+    if (!res.ok) throw new Error(res.error || "加载失败");
+    DEV_STATE = res;
+    renderDevicesTab();
+  } catch (e) {
+    toast("加载平板列表失败: " + e.message, true);
+  }
+}
+
+function renderDevicesTab() {
+  const list = document.getElementById("deviceList");
+  const devs = DEV_STATE.devices || [];
+  if (devs.length === 0) {
+    list.innerHTML = `<div class="node-card" style="color:var(--muted)">暂无接入平板。可在平板「设置 → 运维与系统」填写本控制中心地址并点击上传当前配置，或点击右上角“+ 新增平板档案”。</div>`;
+  } else {
+    list.innerHTML = devs.map((d, idx) => {
+      const hb = d.last_heartbeat || {};
+      const statusBadge = d.online
+        ? `<span class="badge ok">在线 · ${hb.ip || "-"}</span>`
+        : `<span class="badge warn">${hb.at ? "离线（上次 " + new Date(hb.at * 1000).toLocaleTimeString() + "）" : "尚未连入心跳"}</span>`;
+      const revMatch = Number(hb.applied_revision || 0) >= Number(d.revision || 0);
+      const revBadge = revMatch
+        ? `<span class="badge ok">配置同步 v${d.revision || 0}</span>`
+        : `<span class="badge warn">待同步 v${hb.applied_revision || 0} → v${d.revision || 0}</span>`;
+      const batt = (hb.battery_pct !== undefined && hb.battery_pct >= 0) ? `电量 ${hb.battery_pct}%${hb.charging ? "(充)" : ""}` : "";
+      const metaLine = [
+        d.room ? `房间：${d.room}` : null,
+        hb.model ? `型号：${hb.model}` : null,
+        hb.app_version ? `版本：v${hb.app_version}` : null,
+        batt || null,
+        hb.http_port ? `直推端口 :${hb.http_port}` : "心跳通道",
+        hb.current_photo ? `正在播放：${hb.current_photo}` : null,
+      ].filter(Boolean).join(" · ");
+      const ovrKeys = Object.keys(d.overrides || {});
+      return `<div class="node-card">
+        <div class="node-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>${d.name || d.id}</b>
+            <span class="mono" style="color:var(--muted)">(${d.id})</span>
+            ${statusBadge}
+            ${revBadge}
+          </div>
+          <div class="actions">
+            <button class="sm primary" onclick="pushDeviceByIdx(${idx})">下发配置</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','refresh')">刷新</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','next_photo')">下一张</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
+            <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
+            <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
+          </div>
+        </div>
+        <div class="svc-meta" style="margin:6px 0 0">${metaLine || "等待设备心跳上报..."}</div>
+        <div class="mono" style="margin-top:6px;font-size:11px;color:var(--muted)">专属覆盖字段 (${ovrKeys.length})：${ovrKeys.slice(0, 8).join(", ") || "无（纯继承公共模板）"}</div>
+      </div>`;
+    }).join("");
+  }
+
+  document.getElementById("dev_sync_token").value = DEV_STATE.sync_token || "";
+  const com = DEV_STATE.common_config || {};
+  document.getElementById("com_photo_url").value = com.photoSourceUrl || "";
+  document.getElementById("com_pc_host").value = com.pcHost || "";
+  document.getElementById("com_pve_url").value = com.pveBaseUrl || "";
+  document.getElementById("com_pve_node").value = com.pveNode || "";
+  document.getElementById("com_pve_token").value = com.pveToken || "";
+  document.getElementById("com_haos_url").value = com.haosBaseUrl || "";
+  document.getElementById("com_haos_token").value = com.haosToken || "";
+  document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
+  document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
+  document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+}
+
+function openNewDeviceEditor() {
+  EDITING_DEV_IS_NEW = true;
+  document.getElementById("devEditTitle").textContent = "新增平板设备档案";
+  document.getElementById("dev_id").disabled = false;
+  document.getElementById("dev_id").value = "";
+  document.getElementById("dev_name").value = "";
+  document.getElementById("dev_room").value = "";
+  document.getElementById("dev_use_common").checked = true;
+  document.getElementById("dev_ovr_entities").value = "";
+  document.getElementById("dev_ovr_temp").value = "";
+  document.getElementById("dev_ovr_hum").value = "";
+  document.getElementById("dev_ovr_occ").value = "";
+  document.getElementById("dev_ovr_bright").value = "";
+  document.getElementById("dev_ovr_night").value = "";
+  document.getElementById("dev_ovr_lock").value = "";
+  document.getElementById("dev_ovr_json").value = "{}";
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function editDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  EDITING_DEV_IS_NEW = false;
+  const ovr = d.overrides || {};
+  document.getElementById("devEditTitle").textContent = `编辑档案：${d.name || d.id}`;
+  document.getElementById("dev_id").value = d.id;
+  document.getElementById("dev_id").disabled = true;
+  document.getElementById("dev_name").value = d.name || "";
+  document.getElementById("dev_room").value = d.room || "";
+  document.getElementById("dev_use_common").checked = d.use_common !== false;
+  document.getElementById("dev_ovr_entities").value = ovr.haosEntityIds ?? "";
+  document.getElementById("dev_ovr_temp").value = ovr.haosTempEntityId ?? "";
+  document.getElementById("dev_ovr_hum").value = ovr.haosHumidityEntityId ?? "";
+  document.getElementById("dev_ovr_occ").value = ("haosOccupancyEntityId" in ovr) ? (ovr.haosOccupancyEntityId === "" ? '""' : ovr.haosOccupancyEntityId) : "";
+  document.getElementById("dev_ovr_bright").value = ovr.dayBrightnessPct !== undefined ? ovr.dayBrightnessPct : "";
+  document.getElementById("dev_ovr_night").value = ovr.autoNightClockMode === true ? "true" : (ovr.autoNightClockMode === false ? "false" : "");
+  document.getElementById("dev_ovr_lock").value = ovr.guestLockEnabled === true ? "true" : (ovr.guestLockEnabled === false ? "false" : "");
+  document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
+  document.getElementById("deviceEditorCard").classList.remove("hidden");
+}
+
+function closeDeviceEditor() {
+  document.getElementById("deviceEditorCard").classList.add("hidden");
+}
+
+async function saveDeviceProfile(pushNow) {
+  const id = document.getElementById("dev_id").value.trim();
+  if (!id) { toast("请填写设备档案 ID", true); return; }
+  let ovr = {};
+  try {
+    ovr = JSON.parse(document.getElementById("dev_ovr_json").value || "{}");
+  } catch (e) {
+    toast("覆盖 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const setOrKeep = (key, raw) => { if (raw !== "") ovr[key] = raw; };
+  setOrKeep("haosEntityIds", document.getElementById("dev_ovr_entities").value.trim());
+  setOrKeep("haosTempEntityId", document.getElementById("dev_ovr_temp").value.trim());
+  setOrKeep("haosHumidityEntityId", document.getElementById("dev_ovr_hum").value.trim());
+  const occRaw = document.getElementById("dev_ovr_occ").value.trim();
+  if (occRaw === '""' || occRaw === "''") ovr.haosOccupancyEntityId = "";
+  else if (occRaw !== "") ovr.haosOccupancyEntityId = occRaw;
+  const brRaw = document.getElementById("dev_ovr_bright").value.trim();
+  if (brRaw !== "") ovr.dayBrightnessPct = Number(brRaw);
+  const nightRaw = document.getElementById("dev_ovr_night").value;
+  if (nightRaw === "true") ovr.autoNightClockMode = true;
+  else if (nightRaw === "false") ovr.autoNightClockMode = false;
+  const lockRaw = document.getElementById("dev_ovr_lock").value;
+  if (lockRaw === "true") ovr.guestLockEnabled = true;
+  else if (lockRaw === "false") ovr.guestLockEnabled = false;
+
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      id,
+      name: document.getElementById("dev_name").value.trim() || id,
+      room: document.getElementById("dev_room").value.trim(),
+      use_common: document.getElementById("dev_use_common").checked,
+      overrides: ovr,
+      push: !!pushNow,
+    })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    closeDeviceEditor();
+    loadDevices();
+  } else {
+    toast("保存失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function pushDeviceByIdx(idx) {
+  const d = (DEV_STATE.devices || [])[idx];
+  if (!d) return;
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: d.id, name: d.name, room: d.room, use_common: d.use_common, overrides: d.overrides, push: true })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pr.pushed ? `已实时下发到 ${pr.target}` : `已更新为 v${res.device.revision}，平板将在下次心跳时自动拉取`);
+    loadDevices();
+  } else {
+    toast("下发失败: " + res.error, true);
+  }
+}
+
+async function sendDevCmd(deviceId, command) {
+  const res = await fetchJson("/api/devices/command", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ device_id: deviceId, command })
+  });
+  if (res.ok) {
+    toast(res.mode === "direct_push" ? `已即时向 ${res.target} 执行指令：${command}` : `指令 ${command} 已入队，等待平板心跳执行`);
+  } else {
+    toast("发送指令失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteDevice(deviceId) {
+  if (!confirm(`确定删除平板档案 ${deviceId} 吗？`)) return;
+  const res = await fetchJson("/api/devices/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: deviceId })
+  });
+  toast(res.ok ? `已删除 ${deviceId}` : "删除失败", !res.ok);
+  loadDevices();
+}
+
+function fillCommonFromDevice() {
+  const first = (DEV_STATE.devices || [])[0];
+  if (!first || !first.effective_config) { toast("暂无可用设备配置可提取", true); return; }
+  document.getElementById("com_json").value = JSON.stringify(first.effective_config, null, 2);
+  toast(`已从 ${first.name} 填入公共模板表单，请按需编辑后点击保存`);
+}
+
+async function saveCommonTemplate() {
+  let com = {};
+  try {
+    com = JSON.parse(document.getElementById("com_json").value || "{}");
+  } catch (e) {
+    toast("公共模板 JSON 格式错误: " + e.message, true);
+    return;
+  }
+  const applyVal = (k, elId) => { const v = document.getElementById(elId).value.trim(); if (v) com[k] = v; };
+  applyVal("photoSourceUrl", "com_photo_url");
+  applyVal("pcHost", "com_pc_host");
+  applyVal("pveBaseUrl", "com_pve_url");
+  applyVal("pveNode", "com_pve_node");
+  applyVal("pveToken", "com_pve_token");
+  applyVal("haosBaseUrl", "com_haos_url");
+  applyVal("haosToken", "com_haos_token");
+  applyVal("haosWeatherEntityId", "com_weather");
+  applyVal("haosOutdoorTempEntityId", "com_outdoor");
+
+  const res = await fetchJson("/api/devices/common", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      common_config: com,
+      sync_token: document.getElementById("dev_sync_token").value.trim(),
+      bump_devices: true,
+      push_all: true,
+    })
+  });
+  if (res.ok) {
+    toast(`公共模板已保存，并通知 ${(res.affected || []).length} 台平板同步！`);
+    loadDevices();
+  } else {
+    toast("保存公共模板失败: " + (res.error || "未知错误"), true);
+  }
 }
 
 loadOverview();

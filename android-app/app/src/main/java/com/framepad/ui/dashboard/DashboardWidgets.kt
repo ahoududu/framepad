@@ -114,7 +114,7 @@ internal val FrameTextPrimary = Color(0xFFF1F5F9)
 internal val FrameTextMuted = Color(0xFF94A3B8)
 
 internal enum class DashboardDetailTarget {
-  PC, PVE, OMV, CALENDAR, HAOS, FLOORPLAN_LIGHTS, WEATHER, ENERGY, PHOTO, BRIGHTNESS, WEB_CONFIG
+  PC, PVE, OMV, CALENDAR, HAOS, FLOORPLAN_LIGHTS, WEATHER, TEMP_HISTORY, ENERGY, PHOTO, BRIGHTNESS, WEB_CONFIG
 }
 
 internal data class WidgetCallbacks(
@@ -376,6 +376,7 @@ private fun DashboardWidgetCard(
       state = state,
       floatingStyle = floatingStyle,
       onOpenWeather = { callbacks.onOpenDetail(DashboardDetailTarget.WEATHER) },
+      onOpenTempHistory = { callbacks.onOpenDetail(DashboardDetailTarget.TEMP_HISTORY) },
       onClick = { callbacks.onOpenDetail(DashboardDetailTarget.BRIGHTNESS) }
     )
     DashboardWidgetType.CALENDAR_AGENDA -> CalendarAgendaWidget(
@@ -479,6 +480,7 @@ private fun ClockAndEnvironmentWidget(
   state: DashboardUiState,
   floatingStyle: FloatingStyle?,
   onOpenWeather: () -> Unit,
+  onOpenTempHistory: () -> Unit,
   onClick: () -> Unit
 ) {
   val haosData = (state.haosState as? SourceState.Online)?.data
@@ -544,18 +546,29 @@ private fun ClockAndEnvironmentWidget(
           )
         }
         if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null || haosData.outdoorTempC != null)) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = FrameAccentBlue, modifier = Modifier.size(14.dp))
-            val indoorPart = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · ")
-            val outdoorPart = haosData.outdoorTempC?.let { "室外 $it" }
-            Text(
-              text = listOfNotNull(indoorPart.ifBlank { null }, outdoorPart).joinToString("  |  "),
-              color = FrameTextPrimary,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = FrameAccentBlue.copy(alpha = 0.12f),
+            border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.32f)),
+            modifier = Modifier.clickable(onClick = onOpenTempHistory)
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+              Icon(Icons.Outlined.Thermostat, contentDescription = "温湿度曲线", tint = FrameAccentBlue, modifier = Modifier.size(14.dp))
+              val indoorPart = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · ")
+              val outdoorPart = haosData.outdoorTempC?.let { "室外 $it" }
+              Text(
+                text = listOfNotNull(indoorPart.ifBlank { null }, outdoorPart).joinToString("  |  ") + " ›",
+                color = FrameTextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
           }
         }
         if (haosData != null && haosData.securityAlerts.isNotEmpty()) {

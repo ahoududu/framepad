@@ -143,7 +143,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -170,8 +175,10 @@ import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.FloorplanParser
 import com.framepad.data.haos.HaosEnergySummary
 import com.framepad.data.haos.HaosOverview
+import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWeatherDetail
 import com.framepad.data.haos.HaosWeatherForecastItem
+import com.framepad.data.haos.TempPoint
 import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.SourceState
@@ -181,6 +188,7 @@ import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
 import com.framepad.ui.components.BreathingStatusPill
 import com.framepad.ui.components.QrCodeHelper
@@ -189,6 +197,7 @@ import com.framepad.ui.components.TactileCard
 import com.framepad.ui.settings.SettingsDialog
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.YearMonth
@@ -242,6 +251,10 @@ fun DashboardScreen(
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onTurnOffHaosEntities: (List<String>, String) -> Unit,
   onRefreshWeatherForecasts: () -> Unit,
+  onLoadTempHistory: (Int) -> Unit,
+  onFetchServerProfiles: suspend (String, String) -> Result<List<ServerDeviceProfile>>,
+  onSyncFromServer: suspend (String, String, String) -> Result<Int>,
+  onUploadToServer: suspend (String, String, String, String, String) -> Result<Int>,
   onTogglePinHaosEntity: (String) -> Unit,
   onStartQuickTimer: (Int, String) -> Unit,
   onCancelQuickTimer: () -> Unit,
@@ -554,6 +567,9 @@ fun DashboardScreen(
         onToggleWebConfig = onToggleWebConfig,
         onToggleLauncherMode = onToggleLauncherMode,
         onRescanPhotos = onRescanPhotos,
+        onFetchServerProfiles = onFetchServerProfiles,
+        onSyncFromServer = onSyncFromServer,
+        onUploadToServer = onUploadToServer,
         onSave = {
           onSaveConfig(it)
           showSettingsTab = null
@@ -656,6 +672,17 @@ fun DashboardScreen(
       DashboardDetailTarget.WEATHER -> WeatherDetailModal(
         detail = (state.haosState as? SourceState.Online)?.data?.weatherDetail,
         onRefreshForecast = onRefreshWeatherForecasts,
+        onEditConfig = {
+          detailTarget = null
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
+        },
+        onDismiss = { detailTarget = null }
+      )
+      DashboardDetailTarget.TEMP_HISTORY -> TempHistoryModal(
+        history = state.tempHistory,
+        isLoading = state.isLoadingTempHistory,
+        haosData = (state.haosState as? SourceState.Online)?.data,
+        onLoadRange = onLoadTempHistory,
         onEditConfig = {
           detailTarget = null
           if (!state.config.guestLockEnabled) showSettingsTab = 3
@@ -3715,6 +3742,412 @@ private fun WeatherDetailModal(
       }
     }
   }
+}
+
+@Composable
+private fun TempHistoryModal(
+  history: HaosTempHistoryData?,
+  isLoading: Boolean,
+  haosData: HaosOverview?,
+  onLoadRange: (Int) -> Unit,
+  onEditConfig: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  var hours by remember { mutableIntStateOf(24) }
+  var showHumidityOverlay by remember { mutableStateOf(false) }
+  var scrubFrac by remember { mutableStateOf<Float?>(null) }
+
+  LaunchedEffect(hours) {
+    scrubFrac = null
+    onLoadRange(hours)
+  }
+
+  val inPts = history?.indoorPoints.orEmpty()
+  val outPts = history?.outdoorPoints.orEmpty()
+  val humPts = history?.humidityPoints.orEmpty()
+
+  val allTempVals = remember(inPts, outPts) {
+    (inPts.map { it.value } + outPts.map { it.value })
+  }
+  val minT = remember(allTempVals) {
+    val lo = allTempVals.minOrNull() ?: 0f
+    kotlin.math.floor((lo - 1.5f).toDouble()).toFloat()
+  }
+  val maxT = remember(allTempVals) {
+    val hi = allTempVals.maxOrNull() ?: 30f
+    kotlin.math.ceil((hi + 1.5f).toDouble()).toFloat().coerceAtLeast(minT + 4f)
+  }
+  val nowMs = remember(history, inPts, outPts) {
+    maxOf(
+      inPts.lastOrNull()?.timestampMs ?: 0L,
+      outPts.lastOrNull()?.timestampMs ?: 0L,
+      System.currentTimeMillis()
+    )
+  }
+  val startMs = remember(nowMs, hours) { nowMs - hours * 3_600_000L }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.28f)),
+      modifier = Modifier
+        .fillMaxWidth(0.84f)
+        .heightIn(max = 660.dp)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        // Header row
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("室内外温湿度变化曲线", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            if (isLoading) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentBlue)
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(6, 24, 48, 72).forEach { h ->
+              FilterChip(
+                selected = hours == h,
+                onClick = { hours = h },
+                label = { Text("${h}h", fontSize = 11.sp) }
+              )
+            }
+            if (humPts.isNotEmpty()) {
+              FilterChip(
+                selected = showHumidityOverlay,
+                onClick = { showHumidityOverlay = !showHumidityOverlay },
+                label = { Text("湿度%", fontSize = 11.sp) }
+              )
+            }
+            TextButton(onClick = { onLoadRange(hours) }) { Text("刷新") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        }
+
+        // KPI summary strip
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          val indoorColor = Color(0xFFFB923C)
+          val outdoorColor = AccentBlue
+          val inMin = inPts.minOfOrNull { it.value }
+          val inMax = inPts.maxOfOrNull { it.value }
+          val outMin = outPts.minOfOrNull { it.value }
+          val outMax = outPts.maxOfOrNull { it.value }
+          val latestIn = inPts.lastOrNull()?.value
+          val latestOut = outPts.lastOrNull()?.value
+          val diff = if (latestIn != null && latestOut != null) latestIn - latestOut else null
+
+          TempStatCard(
+            title = history?.indoorLabel ?: "室内温度",
+            main = haosData?.indoorTempC ?: latestIn?.let { String.format(Locale.US, "%.1f°C", it) } ?: "--",
+            sub = if (inMin != null && inMax != null) String.format(Locale.US, "低 %.1f° · 高 %.1f°", inMin, inMax) else "暂无历史",
+            accent = indoorColor,
+            modifier = Modifier.weight(1f)
+          )
+          TempStatCard(
+            title = history?.outdoorLabel ?: "室外温度",
+            main = haosData?.outdoorTempC ?: latestOut?.let { String.format(Locale.US, "%.1f°C", it) } ?: "--",
+            sub = if (outMin != null && outMax != null) String.format(Locale.US, "低 %.1f° · 高 %.1f°", outMin, outMax) else "暂无历史",
+            accent = outdoorColor,
+            modifier = Modifier.weight(1f)
+          )
+          TempStatCard(
+            title = "室内外温差",
+            main = diff?.let { String.format(Locale.US, "%+.1f°C", it) } ?: "--",
+            sub = when {
+              diff == null -> "缺少对比曲线"
+              diff >= 0f -> "室内高于室外"
+              else -> "室内低于室外"
+            },
+            accent = AccentGreen,
+            modifier = Modifier.weight(1f)
+          )
+          val humMin = humPts.minOfOrNull { it.value }
+          val humMax = humPts.maxOfOrNull { it.value }
+          TempStatCard(
+            title = history?.humidityLabel ?: "室内湿度",
+            main = haosData?.indoorHumidityPct ?: humPts.lastOrNull()?.let { "${it.value.roundToInt()}%" } ?: "--",
+            sub = if (humMin != null && humMax != null) "${humMin.roundToInt()}% ~ ${humMax.roundToInt()}%" else "湿度曲线",
+            accent = AccentPurple,
+            modifier = Modifier.weight(1f)
+          )
+        }
+
+        if (!history?.errorMessage.isNullOrBlank()) {
+          Surface(shape = RoundedCornerShape(10.dp), color = AccentRed.copy(alpha = 0.14f), border = BorderStroke(0.6.dp, AccentRed.copy(alpha = 0.4f))) {
+            Text(
+              text = "历史曲线查询提示：${history?.errorMessage}",
+              color = AccentRed,
+              fontSize = 12.sp,
+              modifier = Modifier.padding(10.dp)
+            )
+          }
+        }
+
+        // Dual-series chart
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = Color(0xFF0E172B),
+          border = BorderStroke(0.8.dp, CardBorder),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Legend & Scrub readout
+            val timeFmt = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA) }
+            val tickFmt = remember(hours) {
+              DateTimeFormatter.ofPattern(if (hours <= 24) "HH:mm" else "MM-dd HH", Locale.CHINA)
+            }
+            val scrubTs = scrubFrac?.let { f -> startMs + ((nowMs - startMs) * f).toLong() }
+            val scrubIn = scrubTs?.let { nearestTempAt(inPts, it) }
+            val scrubOut = scrubTs?.let { nearestTempAt(outPts, it) }
+            val scrubHum = scrubTs?.let { nearestTempAt(humPts, it) }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                LegendDot("室内温度", Color(0xFFFB923C))
+                LegendDot("室外温度", AccentBlue)
+                if (showHumidityOverlay && humPts.isNotEmpty()) LegendDot("湿度 %", AccentPurple)
+              }
+              val inspectText = if (scrubTs != null) {
+                val tsStr = Instant.ofEpochMilli(scrubTs).atZone(ZoneId.systemDefault()).format(timeFmt)
+                buildList {
+                  add(tsStr)
+                  scrubIn?.let { add(String.format(Locale.US, "室内 %.1f°C", it)) }
+                  scrubOut?.let { add(String.format(Locale.US, "室外 %.1f°C", it)) }
+                  if (showHumidityOverlay) scrubHum?.let { add("湿度 ${it.roundToInt()}%") }
+                }.joinToString("  ·  ")
+              } else {
+                "指尖触摸或拖动曲线可查看任意时刻温度"
+              }
+              Text(inspectText, fontSize = 11.sp, color = if (scrubTs != null) AccentAmber else TextMuted)
+            }
+
+            if (inPts.isEmpty() && outPts.isEmpty()) {
+              Box(
+                modifier = Modifier.fillMaxWidth().height(230.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = if (isLoading) "正在从 HAOS 拉取过去 ${hours} 小时曲线..." else "暂无温度历史数据，请确认 HAOS 已记录温湿度历史",
+                  color = TextMuted,
+                  fontSize = 13.sp
+                )
+              }
+            } else {
+              Box(modifier = Modifier.fillMaxWidth()) {
+                // Y axis labels on left + Canvas chart on right
+                Row(modifier = Modifier.fillMaxWidth().height(240.dp)) {
+                  Column(
+                    modifier = Modifier.width(42.dp).fillMaxHeight().padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                  ) {
+                    val midT = (maxT + minT) * 0.5f
+                    Text(String.format(Locale.US, "%.0f°", maxT), fontSize = 10.sp, color = TextMuted)
+                    Text(String.format(Locale.US, "%.0f°", (maxT + midT) * 0.5f), fontSize = 10.sp, color = TextMuted)
+                    Text(String.format(Locale.US, "%.0f°", midT), fontSize = 10.sp, color = TextMuted)
+                    Text(String.format(Locale.US, "%.0f°", (midT + minT) * 0.5f), fontSize = 10.sp, color = TextMuted)
+                    Text(String.format(Locale.US, "%.0f°", minT), fontSize = 10.sp, color = TextMuted)
+                  }
+                  Spacer(Modifier.width(8.dp))
+                  Canvas(
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxHeight()
+                      .pointerInput(startMs, nowMs) {
+                        detectTapGestures { offset ->
+                          scrubFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        }
+                      }
+                      .pointerInput(startMs, nowMs) {
+                        detectHorizontalDragGestures(
+                          onDragStart = { offset -> scrubFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f) },
+                          onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            scrubFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                          }
+                        )
+                      }
+                  ) {
+                    val w = size.width
+                    val h = size.height
+                    val padY = 10f
+                    val chartH = (h - padY * 2f).coerceAtLeast(10f)
+                    val spanMs = (nowMs - startMs).coerceAtLeast(1L).toFloat()
+                    val tempSpan = (maxT - minT).coerceAtLeast(1f)
+
+                    // Horizontal dashed gridlines
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                    for (i in 0..4) {
+                      val y = padY + chartH * (i / 4f)
+                      drawLine(
+                        color = Color.White.copy(alpha = 0.08f),
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1f,
+                        pathEffect = dash
+                      )
+                    }
+
+                    fun plotSeries(points: List<TempPoint>, minVal: Float, valSpan: Float, lineColor: Color, fillAlpha: Float) {
+                      if (points.isEmpty()) return
+                      val mapped = points.map { pt ->
+                        val x = (((pt.timestampMs - startMs).toFloat() / spanMs) * w).coerceIn(0f, w)
+                        val y = padY + chartH * (1f - ((pt.value - minVal) / valSpan).coerceIn(0f, 1f))
+                        Offset(x, y)
+                      }
+                      if (mapped.size == 1) {
+                        drawCircle(lineColor, radius = 5f, center = mapped[0])
+                        return
+                      }
+                      val linePath = Path().apply {
+                        moveTo(mapped.first().x, mapped.first().y)
+                        for (i in 1 until mapped.size) {
+                          val prev = mapped[i - 1]
+                          val cur = mapped[i]
+                          val cx = (prev.x + cur.x) * 0.5f
+                          cubicTo(cx, prev.y, cx, cur.y, cur.x, cur.y)
+                        }
+                      }
+                      if (fillAlpha > 0f) {
+                        val fillPath = Path().apply {
+                          addPath(linePath)
+                          lineTo(mapped.last().x, h - padY)
+                          lineTo(mapped.first().x, h - padY)
+                          close()
+                        }
+                        drawPath(
+                          path = fillPath,
+                          brush = Brush.verticalGradient(
+                            colors = listOf(lineColor.copy(alpha = fillAlpha), Color.Transparent),
+                            startY = padY,
+                            endY = h - padY
+                          )
+                        )
+                      }
+                      drawPath(
+                        path = linePath,
+                        color = lineColor,
+                        style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                      )
+                      drawCircle(lineColor, radius = 5f, center = mapped.last())
+                      drawCircle(Color(0xFF0B1120), radius = 2.4f, center = mapped.last())
+                    }
+
+                    if (showHumidityOverlay && humPts.isNotEmpty()) {
+                      plotSeries(humPts, 0f, 100f, AccentPurple, 0f)
+                    }
+                    plotSeries(outPts, minT, tempSpan, AccentBlue, 0.22f)
+                    plotSeries(inPts, minT, tempSpan, Color(0xFFFB923C), 0.24f)
+
+                    // Vertical crosshair for scrubbed timestamp
+                    scrubFrac?.let { f ->
+                      val cx = f * w
+                      drawLine(
+                        color = AccentAmber.copy(alpha = 0.78f),
+                        start = Offset(cx, padY),
+                        end = Offset(cx, h - padY),
+                        strokeWidth = 1.6f
+                      )
+                      scrubIn?.let { v ->
+                        val sy = padY + chartH * (1f - ((v - minT) / tempSpan).coerceIn(0f, 1f))
+                        drawCircle(Color(0xFFFB923C), radius = 6.5f, center = Offset(cx, sy))
+                      }
+                      scrubOut?.let { v ->
+                        val sy = padY + chartH * (1f - ((v - minT) / tempSpan).coerceIn(0f, 1f))
+                        drawCircle(AccentBlue, radius = 6.5f, center = Offset(cx, sy))
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Bottom X-axis timestamps
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 50.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                for (i in 0..4) {
+                  val ts = startMs + ((nowMs - startMs) * (i / 4.0)).toLong()
+                  val label = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).format(tickFmt)
+                  Text(label, fontSize = 10.sp, color = TextMuted)
+                }
+              }
+            }
+          }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          TextButton(onClick = onEditConfig) { Text("配置温湿度实体") }
+          TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TempStatCard(
+  title: String,
+  main: String,
+  sub: String,
+  accent: Color,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = Color(0xFF131C31),
+    border = BorderStroke(0.7.dp, accent.copy(alpha = 0.35f)),
+    modifier = modifier
+  ) {
+    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(title, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(main, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+      Text(sub, fontSize = 10.sp, color = Color(0xFFCBD5E1), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+@Composable
+private fun LegendDot(label: String, color: Color) {
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(color))
+    Text(label, fontSize = 11.sp, color = TextPrimary)
+  }
+}
+
+private fun nearestTempAt(points: List<TempPoint>, tsMs: Long): Float? {
+  if (points.isEmpty()) return null
+  var best = points.first()
+  var bestDiff = abs(best.timestampMs - tsMs)
+  for (i in 1 until points.size) {
+    val diff = abs(points[i].timestampMs - tsMs)
+    if (diff < bestDiff) {
+      bestDiff = diff
+      best = points[i]
+    }
+  }
+  return best.value
 }
 
 @Composable
