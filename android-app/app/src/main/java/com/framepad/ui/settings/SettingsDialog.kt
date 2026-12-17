@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.NetworkCheck
@@ -25,6 +27,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -50,24 +53,32 @@ import com.framepad.data.network.ProbeDiagnosticResult
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
+import com.framepad.data.settings.DashboardLayoutMode
+import com.framepad.data.settings.DashboardWidgetType
+import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.FramePadConfig
+import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.StackedFramePosition
 
 @Composable
 fun SettingsDialog(
   config: FramePadConfig,
   initialTab: Int = 0,
   configServerUrl: String?,
+  launcherModeEnabled: Boolean,
   diagnostics: List<ProbeDiagnosticResult>,
   isRunningDiagnostics: Boolean,
   onRunDiagnostics: () -> Unit,
   onToggleWebConfig: () -> Unit,
+  onToggleLauncherMode: (Boolean) -> Unit,
   onRescanPhotos: () -> Unit,
   onSave: (FramePadConfig) -> Unit,
   onDismiss: () -> Unit
 ) {
-  var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
+  var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
   var pcHost by remember { mutableStateOf(config.pcHost) }
   var pcPort by remember { mutableStateOf(config.pcPort.toString()) }
+  var pcMacAddress by remember { mutableStateOf(config.pcMacAddress) }
   var omvBaseUrl by remember { mutableStateOf(config.omvBaseUrl) }
   var omvWorkbenchUrl by remember { mutableStateOf(config.omvWorkbenchUrl) }
   var pollIntervalSec by remember { mutableStateOf(config.pollIntervalSec.toString()) }
@@ -82,6 +93,10 @@ fun SettingsDialog(
   var photoUsername by remember { mutableStateOf(config.photoUsername) }
   var photoPassword by remember { mutableStateOf(config.photoPassword) }
   var photoIntervalSec by remember { mutableStateOf(config.photoIntervalSec.toString()) }
+  var photoIncludeVideos by remember { mutableStateOf(config.photoIncludeVideos) }
+  var photoVideoMuted by remember { mutableStateOf(config.photoVideoMuted) }
+  var photoVideoMaxSec by remember { mutableStateOf(config.photoVideoMaxSec.toString()) }
+  var photoFilterText by remember { mutableStateOf(config.photoFilterText) }
   var icsUrl by remember { mutableStateOf(config.icsUrl) }
   var haosBaseUrl by remember { mutableStateOf(config.haosBaseUrl) }
   var haosToken by remember { mutableStateOf(config.haosToken) }
@@ -91,6 +106,8 @@ fun SettingsDialog(
   var haosOccupancyEntityId by remember { mutableStateOf(config.haosOccupancyEntityId) }
   var haosChargerSwitchId by remember { mutableStateOf(config.haosChargerSwitchId) }
   var autoBrightness by remember { mutableStateOf(config.autoBrightnessSchedule) }
+  var autoNightClockMode by remember { mutableStateOf(config.autoNightClockMode) }
+  var autoNightUnoccupiedMinutes by remember { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
   var dayStartHour by remember { mutableStateOf(config.dayStartHour.toString()) }
   var dayBrightnessPct by remember { mutableStateOf(config.dayBrightnessPct.toString()) }
   var eveningStartHour by remember { mutableStateOf(config.eveningStartHour.toString()) }
@@ -111,6 +128,29 @@ fun SettingsDialog(
   var tempAlertThresholdC by remember { mutableStateOf(config.tempAlertThresholdC.toString()) }
   var diskAlertThresholdPct by remember { mutableStateOf(config.diskAlertThresholdPct.toString()) }
 
+  var layoutMode by remember { mutableStateOf(config.layoutMode) }
+  var stackedFramePosition by remember { mutableStateOf(config.stackedFramePosition) }
+  val initialActiveStacked = remember(config) {
+    LayoutConfigHelper.resolveStackedWidgets(config)
+  }
+  var stackedAllOrder by remember(config.stackedWidgetOrderCsv) {
+    mutableStateOf(initialActiveStacked + DashboardWidgetType.entries.filter { it !in initialActiveStacked })
+  }
+  var stackedEnabledSet by remember(config.stackedWidgetOrderCsv) {
+    mutableStateOf(initialActiveStacked.toSet())
+  }
+  var stackedAutoRotateEnabled by remember { mutableStateOf(config.stackedAutoRotateEnabled) }
+  var stackedPinnedCount by remember { mutableStateOf(config.stackedPinnedCount.toString()) }
+  var stackedRotatePageSize by remember { mutableStateOf(config.stackedRotatePageSize.toString()) }
+  var widgetRotateIntervalSec by remember { mutableStateOf(config.widgetRotateIntervalSec.toString()) }
+  var floatingTopLeft by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopLeftCsv)) }
+  var floatingTopRight by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopRightCsv)) }
+  var floatingBottomLeft by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomLeftCsv)) }
+  var floatingBottomRight by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
+  var floatingBgAlpha by remember { mutableFloatStateOf(config.floatingBgAlpha) }
+  var floatingAutoRotate by remember { mutableStateOf(config.floatingAutoRotate) }
+  var floatingShowPhotoMeta by remember { mutableStateOf(config.floatingShowPhotoMeta) }
+
   val mediaPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_IMAGES
   } else {
@@ -120,7 +160,7 @@ fun SettingsDialog(
     if (granted) onRescanPhotos()
   }
 
-  val tabs = listOf("PC/OMV", "PVE", "相框/日历", "HAOS/调光", "专业/诊断")
+  val tabs = listOf("PC/NAS", "PVE", "相框/日历", "HAOS/调光", "布局/组件", "专业/诊断")
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -159,9 +199,10 @@ fun SettingsDialog(
             0 -> {
               OutlinedTextField(value = pcHost, onValueChange = { pcHost = it }, label = { Text("Win PC IP（USB 调试用 127.0.0.1）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = pcPort, onValueChange = { pcPort = it }, label = { Text("Win PC WebSocket 端口") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = omvBaseUrl, onValueChange = { omvBaseUrl = it }, label = { Text("OMV Glances 地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = omvWorkbenchUrl, onValueChange = { omvWorkbenchUrl = it }, label = { Text("OMV Workbench 探测地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = pollIntervalSec, onValueChange = { pollIntervalSec = it }, label = { Text("PVE/OMV 轮询周期（2~60 秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              OutlinedTextField(value = pcMacAddress, onValueChange = { pcMacAddress = it }, label = { Text("Win PC 网卡 MAC（用于 WOL 开机，如 AA:BB:CC:DD:EE:FF）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              OutlinedTextField(value = omvBaseUrl, onValueChange = { omvBaseUrl = it }, label = { Text("NAS 探针地址 (Glances/SNMP)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              OutlinedTextField(value = omvWorkbenchUrl, onValueChange = { omvWorkbenchUrl = it }, label = { Text("NAS 管理页探测地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              OutlinedTextField(value = pollIntervalSec, onValueChange = { pollIntervalSec = it }, label = { Text("PVE/NAS 轮询周期（2~60 秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             1 -> {
               OutlinedTextField(value = pveBaseUrl, onValueChange = { pveBaseUrl = it }, label = { Text("PVE API 地址（多台独立 PVE 逗号分隔）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -196,7 +237,19 @@ fun SettingsDialog(
                 OutlinedTextField(value = photoUsername, onValueChange = { photoUsername = it }, label = { Text("照片源用户名（WebDAV 可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = photoPassword, onValueChange = { photoPassword = it }, label = { Text("照片源密码或 Immich API Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               }
-              OutlinedTextField(value = photoIntervalSec, onValueChange = { photoIntervalSec = it }, label = { Text("轮播间隔（秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = photoIntervalSec, onValueChange = { photoIntervalSec = it }, label = { Text("照片间隔(秒)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = photoVideoMaxSec, onValueChange = { photoVideoMaxSec = it }, label = { Text("视频单段上限(秒,0不限)") }, singleLine = true, modifier = Modifier.weight(1f))
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoIncludeVideos, onCheckedChange = { photoIncludeVideos = it })
+                Text("允许相框混播视频 (.mp4/.mov)", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoVideoMuted, onCheckedChange = { photoVideoMuted = it })
+                Text("视频默认静音轮播（可在相框随时开启声音）", fontSize = 12.sp)
+              }
+              OutlinedTextField(value = photoFilterText, onValueChange = { photoFilterText = it }, label = { Text("相册过滤词（留空显示全部，填 ★ 只看收藏）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = icsUrl, onValueChange = { icsUrl = it }, label = { Text("ICS 日程订阅链接（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             3 -> {
@@ -235,19 +288,133 @@ fun SettingsDialog(
                 Checkbox(checked = keepScreenOn, onCheckedChange = { keepScreenOn = it })
                 Text("日间/护眼时段保持屏幕常亮", fontSize = 13.sp)
               }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = autoNightClockMode, onCheckedChange = { autoNightClockMode = it })
+                Text("夜间时段自动切入极简纯时钟待机", fontSize = 13.sp)
+              }
+              OutlinedTextField(value = autoNightUnoccupiedMinutes, onValueChange = { autoNightUnoccupiedMinutes = it }, label = { Text("无人持续自动待机（分钟，0=关闭，需人体传感器）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             4 -> {
-              Text("左侧相框宽度占比：${(frameSplitRatio * 100).toInt()}%", fontSize = 12.sp)
+              Text("排布模式（两种风格自由切换）", fontSize = 12.sp, color = Color(0xFF94A3B8))
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DashboardLayoutMode.entries.forEach { m ->
+                  FilterChip(selected = layoutMode == m, onClick = { layoutMode = m }, label = { Text(m.label, fontSize = 12.sp) })
+                }
+              }
+
+              Text("堆叠排布设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StackedFramePosition.entries.forEach { p ->
+                  FilterChip(selected = stackedFramePosition == p, onClick = { stackedFramePosition = p }, label = { Text(p.label, fontSize = 11.sp) })
+                }
+              }
+              Text("相框宽度占比：${(frameSplitRatio * 100).toInt()}%", fontSize = 12.sp)
               Slider(
                 value = frameSplitRatio,
                 onValueChange = { frameSplitRatio = it.coerceIn(0.45f, 0.70f) },
                 valueRange = 0.45f..0.70f
               )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = stackedAutoRotateEnabled, onCheckedChange = { stackedAutoRotateEnabled = it })
+                Text("堆叠模式启用下部组件自动轮换", fontSize = 12.sp)
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value = stackedPinnedCount, onValueChange = { stackedPinnedCount = it }, label = { Text("顶部固定") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = stackedRotatePageSize, onValueChange = { stackedRotatePageSize = it }, label = { Text("每组轮换") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = widgetRotateIntervalSec, onValueChange = { widgetRotateIntervalSec = it }, label = { Text("轮换秒数") }, singleLine = true, modifier = Modifier.weight(1f))
+              }
+              Text("堆叠组件勾选与上下排序", fontSize = 12.sp, color = Color(0xFF94A3B8))
+              stackedAllOrder.forEachIndexed { idx, w ->
+                val enabled = w in stackedEnabledSet
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Checkbox(
+                    checked = enabled,
+                    onCheckedChange = { checked ->
+                      stackedEnabledSet = if (checked) stackedEnabledSet + w else stackedEnabledSet - w
+                    }
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(w.label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(w.description, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                  }
+                  IconButton(
+                    enabled = idx > 0,
+                    onClick = {
+                      val list = stackedAllOrder.toMutableList()
+                      val tmp = list[idx - 1]
+                      list[idx - 1] = list[idx]
+                      list[idx] = tmp
+                      stackedAllOrder = list
+                    },
+                    modifier = Modifier.size(28.dp)
+                  ) {
+                    Icon(Icons.Outlined.ArrowUpward, contentDescription = "上移", modifier = Modifier.size(16.dp))
+                  }
+                  IconButton(
+                    enabled = idx < stackedAllOrder.lastIndex,
+                    onClick = {
+                      val list = stackedAllOrder.toMutableList()
+                      val tmp = list[idx + 1]
+                      list[idx + 1] = list[idx]
+                      list[idx] = tmp
+                      stackedAllOrder = list
+                    },
+                    modifier = Modifier.size(28.dp)
+                  ) {
+                    Icon(Icons.Outlined.ArrowDownward, contentDescription = "下移", modifier = Modifier.size(16.dp))
+                  }
+                }
+              }
+
+              Text("浮动排布（全屏照片悬浮组件）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFA78BFA), modifier = Modifier.padding(top = 6.dp))
+              Text("浮层半透明底色浓度：${(floatingBgAlpha * 100).toInt()}%", fontSize = 12.sp)
+              Slider(
+                value = floatingBgAlpha,
+                onValueChange = { floatingBgAlpha = it.coerceIn(0.15f, 0.80f) },
+                valueRange = 0.15f..0.80f
+              )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = floatingAutoRotate, onCheckedChange = { floatingAutoRotate = it })
+                Text("多组件角落自动轮换", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = floatingShowPhotoMeta, onCheckedChange = { floatingShowPhotoMeta = it })
+                Text("浮动模式显示照片标题与进度", fontSize = 12.sp)
+              }
+
+              val anchorBindings = listOf(
+                FloatingAnchor.TOP_LEFT to floatingTopLeft,
+                FloatingAnchor.TOP_RIGHT to floatingTopRight,
+                FloatingAnchor.BOTTOM_LEFT to floatingBottomLeft,
+                FloatingAnchor.BOTTOM_RIGHT to floatingBottomRight
+              )
+              anchorBindings.forEach { (anchor, currentList) ->
+                Text("${anchor.label}组件（选多个将自动轮换）", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                  DashboardWidgetType.entries.forEach { w ->
+                    val selected = w in currentList
+                    FilterChip(
+                      selected = selected,
+                      onClick = {
+                        val updated = if (selected) currentList - w else currentList + w
+                        when (anchor) {
+                          FloatingAnchor.TOP_LEFT -> floatingTopLeft = updated
+                          FloatingAnchor.TOP_RIGHT -> floatingTopRight = updated
+                          FloatingAnchor.BOTTOM_LEFT -> floatingBottomLeft = updated
+                          FloatingAnchor.BOTTOM_RIGHT -> floatingBottomRight = updated
+                        }
+                      },
+                      label = { Text(w.label, fontSize = 11.sp) }
+                    )
+                  }
+                }
+              }
+            }
+            5 -> {
               Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = showCalendarCard, onClick = { showCalendarCard = !showCalendarCard }, label = { Text("日历卡", fontSize = 11.sp) })
-                FilterChip(selected = showPcCard, onClick = { showPcCard = !showPcCard }, label = { Text("Win PC", fontSize = 11.sp) })
-                FilterChip(selected = showPveCard, onClick = { showPveCard = !showPveCard }, label = { Text("PVE", fontSize = 11.sp) })
-                FilterChip(selected = showOmvCard, onClick = { showOmvCard = !showOmvCard }, label = { Text("OMV", fontSize = 11.sp) })
                 FilterChip(selected = showSparklines, onClick = { showSparklines = !showSparklines }, label = { Text("趋势曲线", fontSize = 11.sp) })
               }
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,6 +423,10 @@ fun SettingsDialog(
                 OutlinedTextField(value = diskAlertThresholdPct, onValueChange = { diskAlertThresholdPct = it }, label = { Text("存储告警%") }, singleLine = true, modifier = Modifier.weight(1f))
               }
 
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = launcherModeEnabled, onCheckedChange = { onToggleLauncherMode(it) })
+                Text("启用独立桌面 (Launcher) 模式，按 Home 键可设为主屏幕", fontSize = 12.sp)
+              }
               OutlinedButton(
                 onClick = onRunDiagnostics,
                 enabled = !isRunningDiagnostics,
@@ -304,6 +475,7 @@ fun SettingsDialog(
           config.copy(
             pcHost = pcHost,
             pcPort = pcPort.toIntOrNull() ?: 19800,
+            pcMacAddress = pcMacAddress,
             omvBaseUrl = omvBaseUrl,
             omvWorkbenchUrl = omvWorkbenchUrl,
             pollIntervalSec = pollIntervalSec.toIntOrNull() ?: 5,
@@ -318,6 +490,10 @@ fun SettingsDialog(
             photoUsername = photoUsername,
             photoPassword = photoPassword,
             photoIntervalSec = photoIntervalSec.toIntOrNull() ?: 20,
+            photoIncludeVideos = photoIncludeVideos,
+            photoVideoMuted = photoVideoMuted,
+            photoVideoMaxSec = photoVideoMaxSec.toIntOrNull() ?: 30,
+            photoFilterText = photoFilterText,
             icsUrl = icsUrl,
             haosBaseUrl = haosBaseUrl,
             haosToken = haosToken,
@@ -327,6 +503,8 @@ fun SettingsDialog(
             haosOccupancyEntityId = haosOccupancyEntityId,
             haosChargerSwitchId = haosChargerSwitchId,
             autoBrightnessSchedule = autoBrightness,
+            autoNightClockMode = autoNightClockMode,
+            autoNightUnoccupiedMinutes = autoNightUnoccupiedMinutes.toIntOrNull() ?: 0,
             dayStartHour = dayStartHour.toIntOrNull() ?: 8,
             dayBrightnessPct = dayBrightnessPct.toIntOrNull() ?: 70,
             eveningStartHour = eveningStartHour.toIntOrNull() ?: 20,
@@ -338,14 +516,28 @@ fun SettingsDialog(
             batteryMaxPct = batteryMaxPct.toIntOrNull() ?: 80,
             keepScreenOn = keepScreenOn,
             frameSplitRatio = frameSplitRatio,
-            showCalendarCard = showCalendarCard,
-            showPcCard = showPcCard,
-            showPveCard = showPveCard,
-            showOmvCard = showOmvCard,
             showSparklines = showSparklines,
             cpuAlertThresholdPct = cpuAlertThresholdPct.toIntOrNull() ?: 85,
             tempAlertThresholdC = tempAlertThresholdC.toIntOrNull() ?: 75,
-            diskAlertThresholdPct = diskAlertThresholdPct.toIntOrNull() ?: 85
+            diskAlertThresholdPct = diskAlertThresholdPct.toIntOrNull() ?: 85,
+            layoutMode = layoutMode,
+            stackedFramePosition = stackedFramePosition,
+            stackedWidgetOrderCsv = LayoutConfigHelper.encodeWidgetList(stackedAllOrder.filter { it in stackedEnabledSet }),
+            stackedAutoRotateEnabled = stackedAutoRotateEnabled,
+            stackedPinnedCount = stackedPinnedCount.toIntOrNull() ?: 2,
+            stackedRotatePageSize = stackedRotatePageSize.toIntOrNull() ?: 3,
+            widgetRotateIntervalSec = widgetRotateIntervalSec.toIntOrNull() ?: 10,
+            floatingTopLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingTopLeft),
+            floatingTopRightCsv = LayoutConfigHelper.encodeWidgetList(floatingTopRight),
+            floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
+            floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
+            floatingBgAlpha = floatingBgAlpha,
+            floatingAutoRotate = floatingAutoRotate,
+            floatingShowPhotoMeta = floatingShowPhotoMeta,
+            showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
+            showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
+            showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,
+            showOmvCard = DashboardWidgetType.NAS_OVERVIEW in stackedEnabledSet
           )
         )
       }) {

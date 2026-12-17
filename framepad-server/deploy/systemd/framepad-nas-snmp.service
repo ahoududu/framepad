@@ -1,0 +1,16 @@
+[Unit]
+Description=FramePad Dual-NAS SNMP Aggregator (Glances API v4 Bridge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__FRAMEPAD_HOME__
+Environment=FRAMEPAD_HOME=__FRAMEPAD_HOME__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__PYTHON_BIN__ __FRAMEPAD_HOME__/services/nas_snmp_bridge.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

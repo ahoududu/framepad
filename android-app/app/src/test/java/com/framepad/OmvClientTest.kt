@@ -57,4 +57,38 @@ class OmvClientTest {
       workbench.shutdown()
     }
   }
+
+  @Test
+  fun `preserves previous sensors and filesystems when sub-endpoints fail`() = runTest {
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setBody("""{"cpu": 21.0, "mem": 30.0}"""))
+    server.enqueue(MockResponse().setResponseCode(500))
+    server.enqueue(MockResponse().setResponseCode(500))
+    server.enqueue(MockResponse().setResponseCode(500))
+    server.start()
+
+    try {
+      val base = server.url("").toString().trimEnd('/')
+      val prev = com.framepad.data.omv.OmvOverview(
+        cpuPercent = 10.0,
+        memPercent = 20.0,
+        maxSensorTempC = 45.0,
+        sensors = listOf(com.framepad.data.omv.OmvSensorItem("[威联通] CPU", 45.0, "temperature_core")),
+        filesystems = listOf(com.framepad.data.omv.OmvFsItem("[OMV] 盘3", "2.5T", "3.6T", 69.9)),
+        rxMbps = 1.2,
+        txMbps = 0.5,
+        probeReady = true,
+        workbenchReachable = true
+      )
+      val result = OmvClient().fetchOnce(base, base, previous = prev, previousUpdatedAt = 1000L)
+      assertTrue(result is SourceState.Online)
+      val data = (result as SourceState.Online).data
+      assertEquals(1, data.sensors.size)
+      assertEquals("[威联通] CPU", data.sensors.first().label)
+      assertEquals(1, data.filesystems.size)
+      assertEquals("[OMV] 盘3", data.filesystems.first().mountPoint)
+    } finally {
+      server.shutdown()
+    }
+  }
 }

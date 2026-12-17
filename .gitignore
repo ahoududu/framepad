@@ -22,5 +22,14 @@ captures/
 # .NET pc-agent
 pc-agent/bin/
 pc-agent/obj/
+pc-agent/dist/
 *.user
 *.suo
+
+# Python & FramePad Server runtime state
+**/__pycache__/
+*.py[cod]
+framepad-server/config/config.json
+framepad-server/cache/
+framepad-server/logs/
+framepad-server/venv/

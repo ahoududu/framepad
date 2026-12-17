@@ -23,6 +23,7 @@ class SettingsRepository(private val context: Context) {
     val pcHost = stringPreferencesKey("pc_host")
     val pcPort = intPreferencesKey("pc_port")
     val pcAutoDiscover = booleanPreferencesKey("pc_auto_discover")
+    val pcMacAddress = stringPreferencesKey("pc_mac_address")
     val pveBaseUrl = stringPreferencesKey("pve_base_url")
     val pveNode = stringPreferencesKey("pve_node")
     val pveToken = stringPreferencesKey("pve_token")
@@ -36,6 +37,12 @@ class SettingsRepository(private val context: Context) {
     val photoUsername = stringPreferencesKey("photo_username")
     val photoPassword = stringPreferencesKey("photo_password")
     val photoIntervalSec = intPreferencesKey("photo_interval_sec")
+    val photoIncludeVideos = booleanPreferencesKey("photo_include_videos")
+    val photoVideoMuted = booleanPreferencesKey("photo_video_muted")
+    val photoVideoMaxSec = intPreferencesKey("photo_video_max_sec")
+    val photoHiddenUrlsJson = stringPreferencesKey("photo_hidden_urls_json")
+    val photoFavoritesJson = stringPreferencesKey("photo_favorites_json")
+    val photoFilterText = stringPreferencesKey("photo_filter_text")
     val icsUrl = stringPreferencesKey("ics_url")
     val customEventsJson = stringPreferencesKey("custom_events_json")
     val haosBaseUrl = stringPreferencesKey("haos_base_url")
@@ -52,6 +59,8 @@ class SettingsRepository(private val context: Context) {
     val eveningBrightnessPct = intPreferencesKey("evening_brightness_pct")
     val nightStartHour = intPreferencesKey("night_start_hour")
     val nightBrightnessPct = intPreferencesKey("night_brightness_pct")
+    val autoNightClockMode = booleanPreferencesKey("auto_night_clock_mode")
+    val autoNightUnoccupiedMinutes = intPreferencesKey("auto_night_unoccupied_minutes")
     val batteryProtectionEnabled = booleanPreferencesKey("battery_protection_enabled")
     val batteryMinPct = intPreferencesKey("battery_min_pct")
     val batteryMaxPct = intPreferencesKey("battery_max_pct")
@@ -66,6 +75,20 @@ class SettingsRepository(private val context: Context) {
     val cpuAlertThresholdPct = intPreferencesKey("cpu_alert_threshold_pct")
     val tempAlertThresholdC = intPreferencesKey("temp_alert_threshold_c")
     val diskAlertThresholdPct = intPreferencesKey("disk_alert_threshold_pct")
+    val layoutMode = stringPreferencesKey("layout_mode")
+    val stackedFramePosition = stringPreferencesKey("stacked_frame_position")
+    val stackedWidgetOrderCsv = stringPreferencesKey("stacked_widget_order_csv")
+    val stackedAutoRotateEnabled = booleanPreferencesKey("stacked_auto_rotate_enabled")
+    val stackedPinnedCount = intPreferencesKey("stacked_pinned_count")
+    val stackedRotatePageSize = intPreferencesKey("stacked_rotate_page_size")
+    val widgetRotateIntervalSec = intPreferencesKey("widget_rotate_interval_sec")
+    val floatingTopLeftCsv = stringPreferencesKey("floating_top_left_csv")
+    val floatingTopRightCsv = stringPreferencesKey("floating_top_right_csv")
+    val floatingBottomLeftCsv = stringPreferencesKey("floating_bottom_left_csv")
+    val floatingBottomRightCsv = stringPreferencesKey("floating_bottom_right_csv")
+    val floatingBgAlpha = floatPreferencesKey("floating_bg_alpha")
+    val floatingAutoRotate = booleanPreferencesKey("floating_auto_rotate")
+    val floatingShowPhotoMeta = booleanPreferencesKey("floating_show_photo_meta")
   }
 
   val configFlow: Flow<FramePadConfig> = context.framePadDataStore.data.map { prefs ->
@@ -81,6 +104,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.pcHost] = next.pcHost.trim()
       prefs[Keys.pcPort] = next.pcPort.coerceIn(1, 65535)
       prefs[Keys.pcAutoDiscover] = next.pcAutoDiscover
+      prefs[Keys.pcMacAddress] = next.pcMacAddress.trim()
       prefs[Keys.pveBaseUrl] = next.pveBaseUrl.trim().trimEnd('/')
       prefs[Keys.pveNode] = next.pveNode.trim()
       prefs[Keys.pveToken] = next.pveToken.trim()
@@ -94,6 +118,12 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoUsername] = next.photoUsername.trim()
       prefs[Keys.photoPassword] = next.photoPassword
       prefs[Keys.photoIntervalSec] = next.photoIntervalSec.coerceIn(5, 300)
+      prefs[Keys.photoIncludeVideos] = next.photoIncludeVideos
+      prefs[Keys.photoVideoMuted] = next.photoVideoMuted
+      prefs[Keys.photoVideoMaxSec] = next.photoVideoMaxSec.coerceIn(0, 300)
+      prefs[Keys.photoHiddenUrlsJson] = next.photoHiddenUrlsJson
+      prefs[Keys.photoFavoritesJson] = next.photoFavoritesJson
+      prefs[Keys.photoFilterText] = next.photoFilterText.trim()
       prefs[Keys.icsUrl] = next.icsUrl.trim()
       prefs[Keys.customEventsJson] = next.customEventsJson
       prefs[Keys.haosBaseUrl] = next.haosBaseUrl.trim().trimEnd('/')
@@ -110,6 +140,8 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.eveningBrightnessPct] = next.eveningBrightnessPct.coerceIn(5, 80)
       prefs[Keys.nightStartHour] = next.nightStartHour.coerceIn(21, 23)
       prefs[Keys.nightBrightnessPct] = next.nightBrightnessPct.coerceIn(3, 50)
+      prefs[Keys.autoNightClockMode] = next.autoNightClockMode
+      prefs[Keys.autoNightUnoccupiedMinutes] = next.autoNightUnoccupiedMinutes.coerceIn(0, 240)
       prefs[Keys.batteryProtectionEnabled] = next.batteryProtectionEnabled
       prefs[Keys.batteryMinPct] = minBatt
       prefs[Keys.batteryMaxPct] = maxBatt
@@ -124,6 +156,20 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.cpuAlertThresholdPct] = next.cpuAlertThresholdPct.coerceIn(50, 99)
       prefs[Keys.tempAlertThresholdC] = next.tempAlertThresholdC.coerceIn(45, 105)
       prefs[Keys.diskAlertThresholdPct] = next.diskAlertThresholdPct.coerceIn(50, 98)
+      prefs[Keys.layoutMode] = next.layoutMode.name
+      prefs[Keys.stackedFramePosition] = next.stackedFramePosition.name
+      prefs[Keys.stackedWidgetOrderCsv] = next.stackedWidgetOrderCsv.trim()
+      prefs[Keys.stackedAutoRotateEnabled] = next.stackedAutoRotateEnabled
+      prefs[Keys.stackedPinnedCount] = next.stackedPinnedCount.coerceIn(0, 5)
+      prefs[Keys.stackedRotatePageSize] = next.stackedRotatePageSize.coerceIn(1, 5)
+      prefs[Keys.widgetRotateIntervalSec] = next.widgetRotateIntervalSec.coerceIn(3, 60)
+      prefs[Keys.floatingTopLeftCsv] = next.floatingTopLeftCsv.trim()
+      prefs[Keys.floatingTopRightCsv] = next.floatingTopRightCsv.trim()
+      prefs[Keys.floatingBottomLeftCsv] = next.floatingBottomLeftCsv.trim()
+      prefs[Keys.floatingBottomRightCsv] = next.floatingBottomRightCsv.trim()
+      prefs[Keys.floatingBgAlpha] = next.floatingBgAlpha.coerceIn(0.15f, 0.80f)
+      prefs[Keys.floatingAutoRotate] = next.floatingAutoRotate
+      prefs[Keys.floatingShowPhotoMeta] = next.floatingShowPhotoMeta
     }
   }
 
@@ -138,11 +184,18 @@ class SettingsRepository(private val context: Context) {
     val scaleMode = prefs[Keys.photoScaleMode]?.let { name ->
       runCatching { PhotoScaleMode.valueOf(name) }.getOrNull()
     } ?: defaults.photoScaleMode
+    val savedLayoutMode = prefs[Keys.layoutMode]?.let { name ->
+      runCatching { DashboardLayoutMode.valueOf(name) }.getOrNull()
+    } ?: defaults.layoutMode
+    val savedFramePos = prefs[Keys.stackedFramePosition]?.let { name ->
+      runCatching { StackedFramePosition.valueOf(name) }.getOrNull()
+    } ?: defaults.stackedFramePosition
 
     return FramePadConfig(
       pcHost = prefs[Keys.pcHost] ?: defaults.pcHost,
       pcPort = prefs[Keys.pcPort] ?: defaults.pcPort,
       pcAutoDiscover = prefs[Keys.pcAutoDiscover] ?: defaults.pcAutoDiscover,
+      pcMacAddress = prefs[Keys.pcMacAddress] ?: defaults.pcMacAddress,
       pveBaseUrl = prefs[Keys.pveBaseUrl] ?: defaults.pveBaseUrl,
       pveNode = prefs[Keys.pveNode] ?: defaults.pveNode,
       pveToken = prefs[Keys.pveToken] ?: defaults.pveToken,
@@ -156,6 +209,12 @@ class SettingsRepository(private val context: Context) {
       photoUsername = prefs[Keys.photoUsername] ?: defaults.photoUsername,
       photoPassword = prefs[Keys.photoPassword] ?: defaults.photoPassword,
       photoIntervalSec = (prefs[Keys.photoIntervalSec] ?: defaults.photoIntervalSec).coerceIn(5, 300),
+      photoIncludeVideos = prefs[Keys.photoIncludeVideos] ?: defaults.photoIncludeVideos,
+      photoVideoMuted = prefs[Keys.photoVideoMuted] ?: defaults.photoVideoMuted,
+      photoVideoMaxSec = (prefs[Keys.photoVideoMaxSec] ?: defaults.photoVideoMaxSec).coerceIn(0, 300),
+      photoHiddenUrlsJson = prefs[Keys.photoHiddenUrlsJson] ?: defaults.photoHiddenUrlsJson,
+      photoFavoritesJson = prefs[Keys.photoFavoritesJson] ?: defaults.photoFavoritesJson,
+      photoFilterText = prefs[Keys.photoFilterText] ?: defaults.photoFilterText,
       icsUrl = prefs[Keys.icsUrl] ?: defaults.icsUrl,
       customEventsJson = prefs[Keys.customEventsJson] ?: defaults.customEventsJson,
       haosBaseUrl = prefs[Keys.haosBaseUrl] ?: defaults.haosBaseUrl,
@@ -172,6 +231,8 @@ class SettingsRepository(private val context: Context) {
       eveningBrightnessPct = prefs[Keys.eveningBrightnessPct] ?: defaults.eveningBrightnessPct,
       nightStartHour = prefs[Keys.nightStartHour] ?: defaults.nightStartHour,
       nightBrightnessPct = prefs[Keys.nightBrightnessPct] ?: defaults.nightBrightnessPct,
+      autoNightClockMode = prefs[Keys.autoNightClockMode] ?: defaults.autoNightClockMode,
+      autoNightUnoccupiedMinutes = (prefs[Keys.autoNightUnoccupiedMinutes] ?: defaults.autoNightUnoccupiedMinutes).coerceIn(0, 240),
       batteryProtectionEnabled = prefs[Keys.batteryProtectionEnabled] ?: defaults.batteryProtectionEnabled,
       batteryMinPct = prefs[Keys.batteryMinPct] ?: defaults.batteryMinPct,
       batteryMaxPct = prefs[Keys.batteryMaxPct] ?: defaults.batteryMaxPct,
@@ -185,7 +246,21 @@ class SettingsRepository(private val context: Context) {
       showSparklines = prefs[Keys.showSparklines] ?: defaults.showSparklines,
       cpuAlertThresholdPct = prefs[Keys.cpuAlertThresholdPct] ?: defaults.cpuAlertThresholdPct,
       tempAlertThresholdC = prefs[Keys.tempAlertThresholdC] ?: defaults.tempAlertThresholdC,
-      diskAlertThresholdPct = prefs[Keys.diskAlertThresholdPct] ?: defaults.diskAlertThresholdPct
+      diskAlertThresholdPct = prefs[Keys.diskAlertThresholdPct] ?: defaults.diskAlertThresholdPct,
+      layoutMode = savedLayoutMode,
+      stackedFramePosition = savedFramePos,
+      stackedWidgetOrderCsv = prefs[Keys.stackedWidgetOrderCsv] ?: defaults.stackedWidgetOrderCsv,
+      stackedAutoRotateEnabled = prefs[Keys.stackedAutoRotateEnabled] ?: defaults.stackedAutoRotateEnabled,
+      stackedPinnedCount = (prefs[Keys.stackedPinnedCount] ?: defaults.stackedPinnedCount).coerceIn(0, 5),
+      stackedRotatePageSize = (prefs[Keys.stackedRotatePageSize] ?: defaults.stackedRotatePageSize).coerceIn(1, 5),
+      widgetRotateIntervalSec = (prefs[Keys.widgetRotateIntervalSec] ?: defaults.widgetRotateIntervalSec).coerceIn(3, 60),
+      floatingTopLeftCsv = prefs[Keys.floatingTopLeftCsv] ?: defaults.floatingTopLeftCsv,
+      floatingTopRightCsv = prefs[Keys.floatingTopRightCsv] ?: defaults.floatingTopRightCsv,
+      floatingBottomLeftCsv = prefs[Keys.floatingBottomLeftCsv] ?: defaults.floatingBottomLeftCsv,
+      floatingBottomRightCsv = prefs[Keys.floatingBottomRightCsv] ?: defaults.floatingBottomRightCsv,
+      floatingBgAlpha = (prefs[Keys.floatingBgAlpha] ?: defaults.floatingBgAlpha).coerceIn(0.15f, 0.80f),
+      floatingAutoRotate = prefs[Keys.floatingAutoRotate] ?: defaults.floatingAutoRotate,
+      floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta
     )
   }
 }

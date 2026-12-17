@@ -1,6 +1,13 @@
 package com.framepad.ui.dashboard
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,17 +52,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Pause
@@ -64,9 +77,17 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -86,12 +107,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,6 +123,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -112,17 +137,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.framepad.data.calendar.AgendaEvent
 import com.framepad.data.calendar.CalendarSummary
+import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.SourceState
+import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.pve.PveOverview
+import com.framepad.data.settings.DashboardLayoutMode
+import com.framepad.data.settings.FloatingAnchor
+import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.StackedFramePosition
 import com.framepad.ui.components.BreathingStatusPill
 import com.framepad.ui.components.QrCodeHelper
 import com.framepad.ui.components.SparklineChart
@@ -148,8 +181,6 @@ private val AccentPurple = Color(0xFFA78BFA)
 private val TextPrimary = Color(0xFFF1F5F9)
 private val TextMuted = Color(0xFF94A3B8)
 
-private enum class DetailTarget { PC, PVE, OMV, CALENDAR, HAOS, PHOTO, BRIGHTNESS, WEB_CONFIG }
-
 @Composable
 fun DashboardScreen(
   state: DashboardUiState,
@@ -158,22 +189,59 @@ fun DashboardScreen(
   onRunDiagnostics: () -> Unit,
   onSaveConfig: (com.framepad.data.settings.FramePadConfig) -> Unit,
   onTogglePureFrame: () -> Unit,
+  onToggleFloatingHudHidden: () -> Unit,
+  onAdvanceWidgetRotation: () -> Unit,
   onToggleWebConfig: () -> Unit,
   onNextPhoto: () -> Unit,
   onPrevPhoto: () -> Unit,
+  onPhotoLoadSuccess: () -> Unit,
+  onPhotoLoadError: () -> Unit,
   onTogglePhotoPause: () -> Unit,
-  onSendPcCommand: (String) -> Unit,
+  onToggleVideoMute: () -> Unit,
+  onToggleFavoritePhoto: () -> Unit,
+  onSetPhotoFilter: (String) -> Unit,
+  onHideCurrentPhoto: () -> Unit,
+  onClearHiddenPhotos: () -> Unit,
+  onSendPcCommand: (String, Int?) -> Unit,
+  onSendWol: () -> Unit,
   onToggleHaosEntity: (String) -> Unit,
+  onSetHaosLightBrightness: (String, Int) -> Unit,
+  onSetHaosClimateTemp: (String, Double) -> Unit,
   onTogglePinHaosEntity: (String) -> Unit,
-  onAddCustomEvent: (String, String, String) -> Unit,
+  onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
+  onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteCustomEvent: (String) -> Unit,
   onSetManualBrightness: (Float?) -> Unit,
+  onSetNightClockMode: (Boolean?) -> Unit,
+  onToggleLauncherMode: (Boolean) -> Unit,
   onClearFeedback: () -> Unit
 ) {
   var showSettingsTab by remember { mutableStateOf<Int?>(null) }
-  var detailTarget by remember { mutableStateOf<DetailTarget?>(null) }
+  var detailTarget by remember { mutableStateOf<DashboardDetailTarget?>(null) }
   val snackbarHostState = remember { SnackbarHostState() }
   val haptic = LocalHapticFeedback.current
+  val widgetCallbacks = remember(
+    state.config,
+    onSendPcCommand,
+    onSendWol,
+    onToggleHaosEntity,
+    onAddCustomEvent,
+    onEditCustomEvent,
+    onDeleteCustomEvent,
+    onAdvanceWidgetRotation
+  ) {
+    WidgetCallbacks(
+      onOpenDetail = { detailTarget = it },
+      onOpenSettings = { showSettingsTab = it },
+      onSendPcCommand = onSendPcCommand,
+      onSendWol = onSendWol,
+      onToggleHaosEntity = onToggleHaosEntity,
+      onAddCustomEvent = onAddCustomEvent,
+      onEditCustomEvent = onEditCustomEvent,
+      onDeleteCustomEvent = onDeleteCustomEvent,
+      onAdvanceRotation = onAdvanceWidgetRotation
+    )
+  }
 
   LaunchedEffect(state.feedbackMessage) {
     val msg = state.feedbackMessage
@@ -188,28 +256,114 @@ fun DashboardScreen(
       .fillMaxSize()
       .background(BgDark)
   ) {
+    val isFloatingLayout = state.config.layoutMode == DashboardLayoutMode.FLOATING || state.pureFrameMode
     AnimatedContent(
-      targetState = state.pureFrameMode,
+      targetState = if (state.nightClockMode) 2 else if (isFloatingLayout) 1 else 0,
       transitionSpec = {
         (fadeIn(tween(260)) + scaleIn(initialScale = 0.98f, animationSpec = tween(260))) togetherWith fadeOut(tween(200))
       },
       label = "pure_frame_transition"
-    ) { isPure ->
-      if (isPure) {
-        PhotoFramePanel(
+    ) { mode ->
+      when (mode) {
+        2 -> NightStandbyScreen(
           state = state,
-          modifier = Modifier.fillMaxSize(),
-          onDoubleTap = {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onTogglePureFrame()
-          },
-          onNextPhoto = onNextPhoto,
-          onPrevPhoto = onPrevPhoto,
-          onTogglePause = onTogglePhotoPause,
-          onShowPhotoInfo = { detailTarget = DetailTarget.PHOTO },
-          onOpenPhotoSettings = { showSettingsTab = 2 }
+          onWakeUp = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSetNightClockMode(false)
+          }
         )
-      } else {
+        1 -> {
+          var floatingDockVisible by remember { mutableStateOf(false) }
+          LaunchedEffect(floatingDockVisible) {
+            if (floatingDockVisible) {
+              delay(5000L)
+              floatingDockVisible = false
+            }
+          }
+          Box(modifier = Modifier.fillMaxSize()) {
+            PhotoFramePanel(
+              state = state,
+              isFloatingCanvas = true,
+              modifier = Modifier.fillMaxSize(),
+              onDoubleTap = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onTogglePureFrame()
+              },
+              onFloatingCanvasTap = { floatingDockVisible = !floatingDockVisible },
+              onNextPhoto = onNextPhoto,
+              onPrevPhoto = onPrevPhoto,
+              onPhotoLoadSuccess = onPhotoLoadSuccess,
+              onPhotoLoadError = onPhotoLoadError,
+              onTogglePause = onTogglePhotoPause,
+              onToggleVideoMute = onToggleVideoMute,
+              onToggleFavorite = onToggleFavoritePhoto,
+              onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
+              onOpenPhotoSettings = { showSettingsTab = 2 }
+            )
+            AnimatedVisibility(
+              visible = !state.floatingHudHidden,
+              enter = fadeIn(tween(220)),
+              exit = fadeOut(tween(180))
+            ) {
+              FloatingOverlayLayer(
+                state = state,
+                callbacks = widgetCallbacks
+              )
+            }
+            AnimatedVisibility(
+              visible = floatingDockVisible,
+              enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
+              exit = fadeOut(tween(180)),
+              modifier = Modifier.align(Alignment.Center)
+            ) {
+              FloatingCenterControlDock(
+                state = state,
+                onPrevPhoto = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onPrevPhoto()
+                },
+                onTogglePause = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onTogglePhotoPause()
+                },
+                onToggleVideoMute = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onToggleVideoMute()
+                },
+                onToggleFavorite = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onToggleFavoritePhoto()
+                },
+                onNextPhoto = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onNextPhoto()
+                },
+                onShowPhotoInfo = {
+                  floatingDockVisible = false
+                  detailTarget = DashboardDetailTarget.PHOTO
+                },
+                onToggleHudHidden = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onToggleFloatingHudHidden()
+                },
+                onOpenLayoutSettings = {
+                  floatingDockVisible = false
+                  showSettingsTab = 4
+                },
+                onOpenSettings = {
+                  floatingDockVisible = false
+                  showSettingsTab = 0
+                },
+                onSwitchToStacked = {
+                  floatingDockVisible = false
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  onTogglePureFrame()
+                }
+              )
+            }
+          }
+        }
+        else -> {
         Column(
           modifier = Modifier
             .fillMaxSize()
@@ -218,54 +372,71 @@ fun DashboardScreen(
         ) {
           val splitLeft = state.config.frameSplitRatio.coerceIn(0.45f, 0.70f)
           val splitRight = (1f - splitLeft).coerceAtLeast(0.30f)
+          val frameOnRight = state.config.stackedFramePosition == StackedFramePosition.RIGHT
           Row(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
           ) {
-            PhotoFramePanel(
-              state = state,
-              modifier = Modifier
-                .weight(splitLeft)
-                .fillMaxHeight(),
-              onDoubleTap = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onTogglePureFrame()
-              },
-              onNextPhoto = onNextPhoto,
-              onPrevPhoto = onPrevPhoto,
-              onTogglePause = onTogglePhotoPause,
-              onShowPhotoInfo = { detailTarget = DetailTarget.PHOTO },
-              onOpenPhotoSettings = { showSettingsTab = 2 }
-            )
-
-            Column(
-              modifier = Modifier
-                .weight(splitRight)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              ClockAndEnvironmentCard(state, onClick = { detailTarget = DetailTarget.BRIGHTNESS })
-              if (state.config.showCalendarCard) {
-                CalendarAgendaCard(state.agendaEvents, onClick = { detailTarget = DetailTarget.CALENDAR })
-              }
-              if (state.config.showPcCard) {
-                PcStatusCard(state) {
-                  if (state.pcState is SourceState.Unconfigured) showSettingsTab = 0 else detailTarget = DetailTarget.PC
-                }
-              }
-              if (state.config.showPveCard) {
-                PveStatusCard(state) {
-                  if (state.pveState is SourceState.Unconfigured) showSettingsTab = 1 else detailTarget = DetailTarget.PVE
-                }
-              }
-              if (state.config.showOmvCard) {
-                OmvStatusCard(state) {
-                  if (state.omvState is SourceState.Unconfigured) showSettingsTab = 0 else detailTarget = DetailTarget.OMV
-                }
-              }
+            if (frameOnRight) {
+              StackedWidgetColumn(
+                state = state,
+                callbacks = widgetCallbacks,
+                modifier = Modifier
+                  .weight(splitRight)
+                  .fillMaxHeight()
+              )
+              PhotoFramePanel(
+                state = state,
+                isFloatingCanvas = false,
+                modifier = Modifier
+                  .weight(splitLeft)
+                  .fillMaxHeight(),
+                onDoubleTap = {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  onTogglePureFrame()
+                },
+                onFloatingCanvasTap = null,
+                onNextPhoto = onNextPhoto,
+                onPrevPhoto = onPrevPhoto,
+                onPhotoLoadSuccess = onPhotoLoadSuccess,
+                onPhotoLoadError = onPhotoLoadError,
+                onTogglePause = onTogglePhotoPause,
+                onToggleVideoMute = onToggleVideoMute,
+                onToggleFavorite = onToggleFavoritePhoto,
+                onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
+                onOpenPhotoSettings = { showSettingsTab = 2 }
+              )
+            } else {
+              PhotoFramePanel(
+                state = state,
+                isFloatingCanvas = false,
+                modifier = Modifier
+                  .weight(splitLeft)
+                  .fillMaxHeight(),
+                onDoubleTap = {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  onTogglePureFrame()
+                },
+                onFloatingCanvasTap = null,
+                onNextPhoto = onNextPhoto,
+                onPrevPhoto = onPrevPhoto,
+                onPhotoLoadSuccess = onPhotoLoadSuccess,
+                onPhotoLoadError = onPhotoLoadError,
+                onTogglePause = onTogglePhotoPause,
+                onToggleVideoMute = onToggleVideoMute,
+                onToggleFavorite = onToggleFavoritePhoto,
+                onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
+                onOpenPhotoSettings = { showSettingsTab = 2 }
+              )
+              StackedWidgetColumn(
+                state = state,
+                callbacks = widgetCallbacks,
+                modifier = Modifier
+                  .weight(splitRight)
+                  .fillMaxHeight()
+              )
             }
           }
 
@@ -275,6 +446,10 @@ fun DashboardScreen(
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onRefresh()
             },
+            onEnterNightClock = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onSetNightClockMode(true)
+            },
             onTogglePureFrame = {
               haptic.performHapticFeedback(HapticFeedbackType.LongPress)
               onTogglePureFrame()
@@ -282,17 +457,18 @@ fun DashboardScreen(
             onWebConfigClick = {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               if (state.configServerUrl == null) onToggleWebConfig()
-              detailTarget = DetailTarget.WEB_CONFIG
+              detailTarget = DashboardDetailTarget.WEB_CONFIG
             },
             onOpenSettings = { showSettingsTab = 0 },
             onHaosChipClick = {
-              if (state.haosState is SourceState.Unconfigured) showSettingsTab = 3 else detailTarget = DetailTarget.HAOS
+              if (state.haosState is SourceState.Unconfigured) showSettingsTab = 3 else detailTarget = DashboardDetailTarget.HAOS
             },
             onToggleHaosEntity = { id ->
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onToggleHaosEntity(id)
             }
           )
+        }
         }
       }
     }
@@ -309,10 +485,12 @@ fun DashboardScreen(
         config = state.config,
         initialTab = tabIdx,
         configServerUrl = state.configServerUrl,
+        launcherModeEnabled = state.launcherModeEnabled,
         diagnostics = state.diagnostics,
         isRunningDiagnostics = state.isRunningDiagnostics,
         onRunDiagnostics = onRunDiagnostics,
         onToggleWebConfig = onToggleWebConfig,
+        onToggleLauncherMode = onToggleLauncherMode,
         onRescanPhotos = onRescanPhotos,
         onSave = {
           onSaveConfig(it)
@@ -323,27 +501,30 @@ fun DashboardScreen(
     }
 
     when (detailTarget) {
-      DetailTarget.CALENDAR -> CalendarMonthDialog(
+      DashboardDetailTarget.CALENDAR -> CalendarMonthDialog(
         events = state.agendaEvents,
         onAddEvent = onAddCustomEvent,
+        onEditEvent = onEditCustomEvent,
         onDeleteEvent = onDeleteCustomEvent,
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.PC -> PcDetailModal(
+      DashboardDetailTarget.PC -> PcDetailModal(
         state = state.pcState,
         pcHost = state.config.pcHost,
         pcPort = state.config.pcPort,
-        onSendCommand = { cmd ->
+        pcMacAddress = state.config.pcMacAddress,
+        onSendCommand = { cmd, valInt ->
           haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-          onSendPcCommand(cmd)
+          onSendPcCommand(cmd, valInt)
         },
+        onSendWol = onSendWol,
         onEditConfig = {
           detailTarget = null
           showSettingsTab = 0
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.PVE -> PveDetailModal(
+      DashboardDetailTarget.PVE -> PveDetailModal(
         state = state.pveState,
         config = state.config,
         history = state.pveCpuHistory,
@@ -354,7 +535,7 @@ fun DashboardScreen(
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.OMV -> OmvDetailModal(
+      DashboardDetailTarget.OMV -> OmvDetailModal(
         state = state.omvState,
         config = state.config,
         history = state.omvCpuHistory,
@@ -365,7 +546,7 @@ fun DashboardScreen(
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.HAOS -> HaosDetailModal(
+      DashboardDetailTarget.HAOS -> HaosDetailModal(
         state = state.haosState,
         pinnedIds = state.config.haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
         battery = state.battery,
@@ -373,6 +554,8 @@ fun DashboardScreen(
           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           onToggleHaosEntity(id)
         },
+        onSetLightBrightness = onSetHaosLightBrightness,
+        onSetClimateTemp = onSetHaosClimateTemp,
         onTogglePin = onTogglePinHaosEntity,
         onEditConfig = {
           detailTarget = null
@@ -380,25 +563,33 @@ fun DashboardScreen(
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.PHOTO -> PhotoDetailModal(
+      DashboardDetailTarget.PHOTO -> PhotoDetailModal(
         state = state,
         onRescan = onRescanPhotos,
+        onToggleFavorite = onToggleFavoritePhoto,
+        onSetFilter = onSetPhotoFilter,
+        onHideCurrent = onHideCurrentPhoto,
+        onClearHidden = onClearHiddenPhotos,
         onEditConfig = {
           detailTarget = null
           showSettingsTab = 2
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.BRIGHTNESS -> BrightnessControlModal(
+      DashboardDetailTarget.BRIGHTNESS -> BrightnessControlModal(
         state = state,
         onSetManualBrightness = onSetManualBrightness,
+        onEnterNightClock = {
+          detailTarget = null
+          onSetNightClockMode(true)
+        },
         onEditPowerSettings = {
           detailTarget = null
           showSettingsTab = 3
         },
         onDismiss = { detailTarget = null }
       )
-      DetailTarget.WEB_CONFIG -> WebConfigModal(
+      DashboardDetailTarget.WEB_CONFIG -> WebConfigModal(
         serverUrl = state.configServerUrl,
         onStop = {
           if (state.configServerUrl != null) onToggleWebConfig()
@@ -412,13 +603,62 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun NightStandbyScreen(
+  state: DashboardUiState,
+  onWakeUp: () -> Unit
+) {
+  val haos = (state.haosState as? SourceState.Online)?.data
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(Color(0xFF030508))
+      .clickable(onClick = onWakeUp),
+    contentAlignment = Alignment.Center
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Text(
+        text = state.clock.timeText,
+        color = Color(0xFF64748B),
+        fontSize = 112.sp,
+        fontWeight = FontWeight.Light,
+        letterSpacing = 4.sp
+      )
+      Text(
+        text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText}",
+        color = Color(0xFF475569),
+        fontSize = 18.sp
+      )
+      val env = listOfNotNull(
+        haos?.indoorTempC,
+        haos?.indoorHumidityPct,
+        if (state.battery.levelPercent >= 0) "电量 ${state.battery.levelPercent}%" else null
+      ).joinToString("  ·  ")
+      if (env.isNotEmpty()) {
+        Text(text = env, color = Color(0xFF334155), fontSize = 14.sp)
+      }
+      Spacer(Modifier.height(16.dp))
+      Text("轻触屏幕任意位置退出夜间待机", color = Color(0xFF1E293B), fontSize = 12.sp)
+    }
+  }
+}
+
+@Composable
 private fun PhotoFramePanel(
   state: DashboardUiState,
+  isFloatingCanvas: Boolean,
   modifier: Modifier = Modifier,
   onDoubleTap: () -> Unit,
+  onFloatingCanvasTap: (() -> Unit)? = null,
   onNextPhoto: () -> Unit,
   onPrevPhoto: () -> Unit,
+  onPhotoLoadSuccess: () -> Unit,
+  onPhotoLoadError: () -> Unit,
   onTogglePause: () -> Unit,
+  onToggleVideoMute: () -> Unit,
+  onToggleFavorite: () -> Unit,
   onShowPhotoInfo: () -> Unit,
   onOpenPhotoSettings: () -> Unit
 ) {
@@ -455,7 +695,8 @@ private fun PhotoFramePanel(
         detectTapGestures(
           onTap = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            showControls = !showControls
+            if (onFloatingCanvasTap != null) onFloatingCanvasTap()
+            else showControls = !showControls
           },
           onDoubleTap = { onDoubleTap() },
           onLongPress = {
@@ -490,12 +731,35 @@ private fun PhotoFramePanel(
           }
         )
       },
-    shape = RoundedCornerShape(18.dp),
+    shape = if (isFloatingCanvas) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp),
     color = Color(0xFF0F172A),
-    border = BorderStroke(1.dp, if (showControls) AccentBlue.copy(alpha = 0.55f) else CardBorder)
+    border = if (isFloatingCanvas) null else BorderStroke(1.dp, if (showControls) AccentBlue.copy(alpha = 0.55f) else CardBorder)
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
       val current = state.currentPhoto
+      val isCurrentFav = current != null && current.url in state.favoritePhotoUrls
+      var videoProgress by remember(current?.url) { mutableStateOf(0L to 0L) }
+      val preloadCtx = LocalContext.current
+      LaunchedEffect(state.photoIndex, state.photoLibrary.items, state.config.photoScaleMode) {
+        val items = state.photoLibrary.items
+        if (items.size > 1) {
+          val loader = Coil.imageLoader(preloadCtx)
+          val targetScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) Scale.FILL else Scale.FIT
+          listOf(1, 2, 3, items.size - 1).distinct().forEach { offset ->
+            val nextItem = items[(state.photoIndex + offset) % items.size]
+            if (nextItem.mediaType == MediaType.IMAGE) {
+              val req = ImageRequest.Builder(preloadCtx)
+                .data(nextItem.url)
+                .diskCacheKey(nextItem.url)
+                .apply { nextItem.headers.forEach { (k, v) -> addHeader(k, v) } }
+                .size(1920, 1200)
+                .scale(targetScale)
+                .build()
+              loader.enqueue(req)
+            }
+          }
+        }
+      }
       if (current != null) {
         AnimatedContent(
           targetState = current,
@@ -507,39 +771,72 @@ private fun PhotoFramePanel(
               .fillMaxSize()
               .graphicsLayer {
                 translationX = animatedDragX
-                scaleX = ambientScale
-                scaleY = ambientScale
+                scaleX = if (photo.mediaType == MediaType.VIDEO) 1f else ambientScale
+                scaleY = if (photo.mediaType == MediaType.VIDEO) 1f else ambientScale
               }
           ) {
-            val ctx = LocalContext.current
-            val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-              Modifier.fillMaxSize().blur(26.dp).alpha(0.55f)
+            if (photo.mediaType == MediaType.VIDEO) {
+              VideoMediaPlayer(
+                url = photo.url,
+                headers = photo.headers,
+                scaleMode = state.config.photoScaleMode,
+                paused = state.photoPaused,
+                muted = state.config.photoVideoMuted,
+                onPrepared = { onPhotoLoadSuccess() },
+                onProgress = { pos, dur -> videoProgress = pos to dur },
+                onCompleted = { onNextPhoto() },
+                onError = { onPhotoLoadError() },
+                modifier = Modifier.fillMaxSize()
+              )
             } else {
-              Modifier.fillMaxSize().alpha(0.32f)
+              val ctx = LocalContext.current
+              var imageLoading by remember(photo.url) { mutableStateOf(true) }
+              val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.fillMaxSize().blur(26.dp).alpha(0.55f)
+              } else {
+                Modifier.fillMaxSize().alpha(0.32f)
+              }
+              AsyncImage(
+                model = ImageRequest.Builder(ctx)
+                  .data(photo.url)
+                  .diskCacheKey(photo.url)
+                  .apply { photo.headers.forEach { (k, v) -> addHeader(k, v) } }
+                  .size(160, 100)
+                  .scale(Scale.FILL)
+                  .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = bgModifier
+              )
+              AsyncImage(
+                model = ImageRequest.Builder(ctx)
+                  .data(photo.url)
+                  .diskCacheKey(photo.url)
+                  .apply { photo.headers.forEach { (k, v) -> addHeader(k, v) } }
+                  .size(1920, 1200)
+                  .scale(if (state.config.photoScaleMode == PhotoScaleMode.CROP) Scale.FILL else Scale.FIT)
+                  .crossfade(true)
+                  .build(),
+                contentDescription = photo.title,
+                contentScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) ContentScale.Crop else ContentScale.Fit,
+                onSuccess = {
+                  imageLoading = false
+                  onPhotoLoadSuccess()
+                },
+                onError = {
+                  imageLoading = false
+                  onPhotoLoadError()
+                },
+                modifier = Modifier.fillMaxSize()
+              )
+              if (imageLoading) {
+                CircularProgressIndicator(
+                  color = AccentBlue.copy(alpha = 0.7f),
+                  strokeWidth = 2.dp,
+                  modifier = Modifier.align(Alignment.Center).size(26.dp)
+                )
+              }
             }
-            AsyncImage(
-              model = ImageRequest.Builder(ctx)
-                .data(photo.url)
-                .apply { photo.headers.forEach { (k, v) -> addHeader(k, v) } }
-                .size(160, 100)
-                .scale(Scale.FILL)
-                .build(),
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = bgModifier
-            )
-            AsyncImage(
-              model = ImageRequest.Builder(ctx)
-                .data(photo.url)
-                .apply { photo.headers.forEach { (k, v) -> addHeader(k, v) } }
-                .size(1920, 1200)
-                .scale(if (state.config.photoScaleMode == PhotoScaleMode.CROP) Scale.FILL else Scale.FIT)
-                .crossfade(true)
-                .build(),
-              contentDescription = photo.title,
-              contentScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) ContentScale.Crop else ContentScale.Fit,
-              modifier = Modifier.fillMaxSize()
-            )
           }
         }
       } else {
@@ -567,7 +864,7 @@ private fun PhotoFramePanel(
       }
 
       AnimatedVisibility(
-        visible = showControls,
+        visible = !isFloatingCanvas && showControls,
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
         exit = fadeOut(tween(180)),
         modifier = Modifier
@@ -601,11 +898,61 @@ private fun PhotoFramePanel(
               onNextPhoto()
             }
             OverlayActionChip(Icons.Outlined.Info, "详情", AccentBlue, onShowPhotoInfo)
+            if (current != null) {
+              OverlayActionChip(
+                icon = if (isCurrentFav) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                label = if (isCurrentFav) "已藏" else "收藏",
+                tint = if (isCurrentFav) AccentAmber else TextPrimary
+              ) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleFavorite()
+              }
+            }
+            if (current?.mediaType == MediaType.VIDEO) {
+              OverlayActionChip(
+                icon = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                label = if (state.config.photoVideoMuted) "开声" else "静音",
+                tint = AccentGreen,
+                onClick = onToggleVideoMute
+              )
+            }
             OverlayActionChip(
-              icon = if (state.pureFrameMode) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-              label = if (state.pureFrameMode) "退出" else "全屏",
+              icon = Icons.Outlined.Fullscreen,
+              label = "浮动",
               tint = TextPrimary,
               onClick = onDoubleTap
+            )
+          }
+        }
+      }
+
+      if (!isFloatingCanvas && current?.mediaType == MediaType.VIDEO && !showControls) {
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = Color(0xAA0F172A),
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(14.dp)
+            .clickable(onClick = onToggleVideoMute)
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+          ) {
+            Icon(
+              imageVector = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+              contentDescription = null,
+              tint = AccentBlue,
+              modifier = Modifier.size(16.dp)
+            )
+            val timeTag = if (videoProgress.second > 0L) {
+              " · ${formatDurationMs(videoProgress.first)}/${formatDurationMs(videoProgress.second)}"
+            } else ""
+            Text(
+              text = (if (state.config.photoVideoMuted) "视频·静音" else "视频·有声") + timeTag,
+              color = TextPrimary,
+              fontSize = 11.sp
             )
           }
         }
@@ -630,81 +977,361 @@ private fun PhotoFramePanel(
         }
       }
 
-      Box(
-        modifier = Modifier
-          .align(Alignment.BottomStart)
-          .fillMaxWidth()
-          .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-          .padding(horizontal = 18.dp, vertical = 14.dp)
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              if (current != null) {
-                Text(
-                  text = current.subtitle.ifBlank { state.photoLibrary.sourceLabel },
-                  color = TextPrimary,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                  text = "${current.title} (${state.photoIndex + 1}/${state.photoLibrary.items.size})",
-                  color = Color(0xFFCBD5E1),
-                  fontSize = 12.sp,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
-              } else {
-                Text(
-                  text = "${state.clock.dateText} · ${state.clock.weekdayText}" +
-                    (state.clock.festivalOrTerm?.let { " · $it" } ?: ""),
-                  color = TextPrimary,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium
-                )
-                Text(
-                  text = "${state.clock.lunarText} · ${state.photoLibrary.statusMessage}",
-                  color = Color(0xFFCBD5E1),
-                  fontSize = 12.sp,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
+      val hasBottomLeftHud = isFloatingCanvas &&
+        !state.floatingHudHidden &&
+        LayoutConfigHelper.anchorWidgets(state.config, FloatingAnchor.BOTTOM_LEFT).isNotEmpty()
+      val showCaptionMeta = !isFloatingCanvas || (state.config.floatingShowPhotoMeta && !state.floatingHudHidden && !hasBottomLeftHud)
+
+      if (showCaptionMeta) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.BottomStart)
+            .fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.Bottom
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                if (current != null) {
+                  Text(
+                    text = current.subtitle.ifBlank { state.photoLibrary.sourceLabel },
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  val favMark = if (isCurrentFav) "★ " else ""
+                  Text(
+                    text = "$favMark${current.title} (${state.photoIndex + 1}/${state.photoLibrary.items.size})",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                } else {
+                  Text(
+                    text = "${state.clock.dateText} · ${state.clock.weekdayText}" +
+                      (state.clock.festivalOrTerm?.let { " · $it" } ?: ""),
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                  )
+                  Text(
+                    text = "${state.clock.lunarText} · ${state.photoLibrary.statusMessage}",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
               }
             }
 
-            if (state.pureFrameMode) {
-              val env = (state.haosState as? SourceState.Online)?.data?.let {
-                listOfNotNull(it.indoorTempC, it.indoorHumidityPct).joinToString(" ")
-              }.orEmpty()
-              Column(horizontalAlignment = Alignment.End) {
-                if (env.isNotEmpty()) {
-                  Text(env, color = AccentBlue, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-                Text(
-                  text = state.clock.timeText,
-                  color = TextPrimary,
-                  fontSize = 32.sp,
-                  fontWeight = FontWeight.Bold
-                )
+            val isVideoWithDuration = current?.mediaType == MediaType.VIDEO && videoProgress.second > 0L
+            if (current != null && (isVideoWithDuration || state.photoLibrary.items.size > 1)) {
+              val progress = if (isVideoWithDuration) {
+                (videoProgress.first.toFloat() / videoProgress.second.toFloat()).coerceIn(0f, 1f)
+              } else {
+                (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
               }
+              LinearProgressIndicator(
+                progress = { progress },
+                color = if (state.photoPaused) AccentAmber else if (isVideoWithDuration) AccentGreen else AccentBlue.copy(alpha = 0.7f),
+                trackColor = Color(0x33FFFFFF),
+                modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+              )
             }
           }
-
-          if (current != null && state.photoLibrary.items.size > 1) {
-            val progress = (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
+        }
+      } else {
+        Column(
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          if (current != null && isFloatingCanvas && state.config.floatingShowPhotoMeta && !state.floatingHudHidden) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = Color(0x770A101F),
+              border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
+            ) {
+              val favMark = if (isCurrentFav) "★ " else ""
+              val vidTime = if (current.mediaType == MediaType.VIDEO && videoProgress.second > 0L) {
+                " · ${formatDurationMs(videoProgress.first)}/${formatDurationMs(videoProgress.second)}"
+              } else ""
+              Text(
+                text = "$favMark${current.subtitle.ifBlank { state.photoLibrary.sourceLabel }} · ${current.title}$vidTime",
+                color = Color(0xFFE2E8F0),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+              )
+            }
+          }
+          val isVideoWithDuration = current?.mediaType == MediaType.VIDEO && videoProgress.second > 0L
+          if (current != null && (isVideoWithDuration || state.photoLibrary.items.size > 1)) {
+            val progress = if (isVideoWithDuration) {
+              (videoProgress.first.toFloat() / videoProgress.second.toFloat()).coerceIn(0f, 1f)
+            } else {
+              (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
+            }
             LinearProgressIndicator(
               progress = { progress },
-              color = if (state.photoPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
+              color = if (state.photoPaused) AccentAmber else if (isVideoWithDuration) AccentGreen else AccentBlue.copy(alpha = 0.7f),
               trackColor = Color(0x33FFFFFF),
               modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
             )
           }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VideoMediaPlayer(
+  url: String,
+  headers: Map<String, String>,
+  scaleMode: PhotoScaleMode,
+  paused: Boolean,
+  muted: Boolean,
+  onPrepared: () -> Unit,
+  onProgress: (Long, Long) -> Unit,
+  onCompleted: () -> Unit,
+  onError: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val ctx = LocalContext.current
+  val latestOnPrepared by rememberUpdatedState(onPrepared)
+  val latestOnProgress by rememberUpdatedState(onProgress)
+  val latestOnCompleted by rememberUpdatedState(onCompleted)
+  val latestOnError by rememberUpdatedState(onError)
+  val latestPaused by rememberUpdatedState(paused)
+  val latestMuted by rememberUpdatedState(muted)
+  val latestScale by rememberUpdatedState(scaleMode)
+
+  var buffering by remember(url) { mutableStateOf(true) }
+  var playerRef by remember(url) { mutableStateOf<MediaPlayer?>(null) }
+  var textureRef by remember(url) { mutableStateOf<TextureView?>(null) }
+  var videoSize by remember(url) { mutableStateOf(0 to 0) }
+  var isPrepared by remember(url) { mutableStateOf(false) }
+  var ambientBitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+  val bufA = remember(url) { Bitmap.createBitmap(72, 45, Bitmap.Config.ARGB_8888) }
+  val bufB = remember(url) { Bitmap.createBitmap(72, 45, Bitmap.Config.ARGB_8888) }
+  var useBufA by remember(url) { mutableStateOf(true) }
+  val lastSampleMs = remember(url) { longArrayOf(0L) }
+
+  fun updateTransform(tv: TextureView, vw: Int, vh: Int, mode: PhotoScaleMode) {
+    val viewW = tv.width.toFloat()
+    val viewH = tv.height.toFloat()
+    if (viewW <= 0f || viewH <= 0f || vw <= 0 || vh <= 0) return
+    if (mode == PhotoScaleMode.FIT) {
+      tv.setTransform(Matrix())
+      return
+    }
+    val videoRatio = vw.toFloat() / vh.toFloat()
+    val viewRatio = viewW / viewH
+    val scaleX: Float
+    val scaleY: Float
+    if (videoRatio > viewRatio) {
+      scaleX = videoRatio / viewRatio
+      scaleY = 1f
+    } else {
+      scaleX = 1f
+      scaleY = viewRatio / videoRatio
+    }
+    val matrix = Matrix()
+    matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+    tv.setTransform(matrix)
+  }
+
+  LaunchedEffect(muted, isPrepared, playerRef) {
+    val mp = playerRef ?: return@LaunchedEffect
+    if (!isPrepared) return@LaunchedEffect
+    val v = if (muted) 0f else 1f
+    runCatching { mp.setVolume(v, v) }
+  }
+
+  LaunchedEffect(paused, isPrepared, playerRef) {
+    val mp = playerRef ?: return@LaunchedEffect
+    if (!isPrepared) return@LaunchedEffect
+    runCatching {
+      if (paused && mp.isPlaying) mp.pause()
+      else if (!paused && !mp.isPlaying) mp.start()
+    }
+  }
+
+  LaunchedEffect(isPrepared, paused, playerRef) {
+    val mp = playerRef ?: return@LaunchedEffect
+    if (!isPrepared) return@LaunchedEffect
+    while (true) {
+      val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+      val dur = runCatching { mp.duration.toLong() }.getOrDefault(0L)
+      if (dur > 0L) latestOnProgress(pos, dur)
+      delay(500L)
+    }
+  }
+
+  LaunchedEffect(scaleMode, videoSize, textureRef) {
+    val tv = textureRef ?: return@LaunchedEffect
+    if (videoSize.first > 0 && videoSize.second > 0) {
+      updateTransform(tv, videoSize.first, videoSize.second, scaleMode)
+    }
+  }
+
+  DisposableEffect(url) {
+    onDispose {
+      isPrepared = false
+      ambientBitmap = null
+      val mp = playerRef
+      playerRef = null
+      runCatching {
+        mp?.setSurface(null)
+        mp?.stop()
+        mp?.release()
+      }
+      runCatching {
+        if (!bufA.isRecycled) bufA.recycle()
+        if (!bufB.isRecycled) bufB.recycle()
+      }
+    }
+  }
+
+  Box(
+    modifier = modifier.background(
+      Brush.linearGradient(listOf(Color(0xFF0A1426), Color(0xFF0F1B33), Color(0xFF080D1A)))
+    ),
+    contentAlignment = Alignment.Center
+  ) {
+    ambientBitmap?.let { bmp ->
+      val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.fillMaxSize().blur(28.dp).alpha(0.55f)
+      } else {
+        Modifier.fillMaxSize().alpha(0.38f)
+      }
+      Image(
+        bitmap = bmp,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = bgModifier
+      )
+      Box(modifier = Modifier.fillMaxSize().background(Color(0x33000000)))
+    }
+
+    val aspect = if (videoSize.first > 0 && videoSize.second > 0) {
+      (videoSize.first.toFloat() / videoSize.second.toFloat()).coerceIn(0.25f, 4f)
+    } else {
+      null
+    }
+    val videoModifier = if (scaleMode == PhotoScaleMode.FIT && aspect != null) {
+      Modifier.aspectRatio(aspect)
+    } else {
+      Modifier.fillMaxSize()
+    }
+
+    AndroidView(
+      factory = { context ->
+        TextureView(context).apply {
+          textureRef = this
+          surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+              val surf = Surface(surfaceTexture)
+              val mp = MediaPlayer()
+              playerRef = mp
+              try {
+                mp.setSurface(surf)
+                mp.setDataSource(ctx, Uri.parse(url), headers)
+                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                  videoSize = vw to vh
+                  updateTransform(this@apply, vw, vh, latestScale)
+                }
+                mp.setOnPreparedListener { readyMp ->
+                  isPrepared = true
+                  buffering = false
+                  val v = if (latestMuted) 0f else 1f
+                  readyMp.setVolume(v, v)
+                  videoSize = readyMp.videoWidth to readyMp.videoHeight
+                  updateTransform(this@apply, readyMp.videoWidth, readyMp.videoHeight, latestScale)
+                  latestOnPrepared()
+                  if (!latestPaused) readyMp.start()
+                }
+                mp.setOnCompletionListener {
+                  latestOnCompleted()
+                }
+                mp.setOnErrorListener { _, _, _ ->
+                  buffering = false
+                  latestOnError()
+                  true
+                }
+                mp.prepareAsync()
+              } catch (_: Exception) {
+                buffering = false
+                runCatching { mp.release() }
+                latestOnError()
+              }
+            }
+
+            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+              val (vw, vh) = videoSize
+              if (vw > 0 && vh > 0) updateTransform(this@apply, vw, vh, latestScale)
+            }
+
+            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+              isPrepared = false
+              val mp = playerRef
+              playerRef = null
+              runCatching {
+                mp?.setSurface(null)
+                mp?.release()
+              }
+              return true
+            }
+
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+              if (!isPrepared || latestPaused || !isAvailable || width <= 0 || height <= 0) return
+              val now = System.currentTimeMillis()
+              if (lastSampleMs[0] == 0L || now - lastSampleMs[0] >= 800L) {
+                lastSampleMs[0] = now
+                val target = if (useBufA) bufA else bufB
+                if (!target.isRecycled) {
+                  val captured = runCatching { getBitmap(target) }.getOrNull()
+                  if (captured != null) {
+                    useBufA = !useBufA
+                    ambientBitmap = captured.asImageBitmap()
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      modifier = videoModifier
+    )
+
+    if (buffering) {
+      Column(
+        modifier = Modifier.align(Alignment.Center),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        CircularProgressIndicator(
+          color = AccentBlue,
+          strokeWidth = 2.dp,
+          modifier = Modifier.size(28.dp)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          Icon(Icons.Outlined.Videocam, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(14.dp))
+          Text("视频缓冲中...", color = TextPrimary, fontSize = 11.sp)
         }
       }
     }
@@ -717,6 +1344,79 @@ private fun OverlayActionChip(icon: ImageVector, label: String, tint: Color, onC
     Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
     Spacer(Modifier.width(3.dp))
     Text(label, color = tint, fontSize = 12.sp)
+  }
+}
+
+@Composable
+private fun FloatingCenterControlDock(
+  state: DashboardUiState,
+  onPrevPhoto: () -> Unit,
+  onTogglePause: () -> Unit,
+  onToggleVideoMute: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onNextPhoto: () -> Unit,
+  onShowPhotoInfo: () -> Unit,
+  onToggleHudHidden: () -> Unit,
+  onOpenLayoutSettings: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onSwitchToStacked: () -> Unit
+) {
+  val isCurrentFav = state.currentPhoto?.url in state.favoritePhotoUrls
+  Surface(
+    shape = RoundedCornerShape(22.dp),
+    color = Color(0xEC0B1120),
+    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.55f))
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        OverlayActionChip(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一张", TextPrimary, onPrevPhoto)
+        OverlayActionChip(
+          icon = if (state.photoPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+          label = if (state.photoPaused) "继续" else "暂停",
+          tint = AccentAmber,
+          onClick = onTogglePause
+        )
+        OverlayActionChip(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一张", TextPrimary, onNextPhoto)
+        if (state.currentPhoto != null) {
+          OverlayActionChip(
+            icon = if (isCurrentFav) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+            label = if (isCurrentFav) "已藏" else "收藏",
+            tint = if (isCurrentFav) AccentAmber else TextPrimary,
+            onClick = onToggleFavorite
+          )
+        }
+        if (state.currentPhoto?.mediaType == MediaType.VIDEO) {
+          OverlayActionChip(
+            icon = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+            label = if (state.config.photoVideoMuted) "开声" else "静音",
+            tint = AccentBlue,
+            onClick = onToggleVideoMute
+          )
+        }
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        OverlayActionChip(
+          icon = if (state.floatingHudHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+          label = if (state.floatingHudHidden) "显示浮层" else "纯净赏图",
+          tint = AccentGreen,
+          onClick = onToggleHudHidden
+        )
+        OverlayActionChip(Icons.Outlined.Info, "详情", AccentBlue, onShowPhotoInfo)
+        OverlayActionChip(Icons.Outlined.Layers, "布局编排", AccentPurple, onOpenLayoutSettings)
+        OverlayActionChip(Icons.Outlined.Settings, "全部设置", TextMuted, onOpenSettings)
+        OverlayActionChip(Icons.Outlined.FullscreenExit, "退出全屏", AccentBlue, onSwitchToStacked)
+      }
+    }
   }
 }
 
@@ -760,342 +1460,9 @@ private fun AmbientBackdrop(
           textAlign = TextAlign.Center
         )
         OutlinedButton(onClick = onOpenPhotoSettings) {
-          Text("配置 NAS 照片源 / 平板本机相册", color = accent)
+          Text("配置照片源 / 平板本机相册", color = accent)
         }
       }
-    }
-  }
-}
-
-@Composable
-private fun ClockAndEnvironmentCard(state: DashboardUiState, onClick: () -> Unit) {
-  val haosData = (state.haosState as? SourceState.Online)?.data
-  val brightText = state.manualBrightnessOverride?.let { "手动 ${(it * 100).toInt()}%" }
-    ?: state.brightnessDecision.periodLabel
-
-  TactileCard(
-    backgroundColor = CardBg,
-    borderColor = CardBorder,
-    accentBorderColor = AccentBlue,
-    onClick = onClick
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 13.dp, vertical = 7.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-      Column {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text = state.clock.timeText,
-            color = TextPrimary,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
-          )
-          state.clock.festivalOrTerm?.let { fest ->
-            BreathingStatusPill(fest, AccentAmber)
-          }
-        }
-        Text(
-          text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText}",
-          color = TextMuted,
-          fontSize = 11.sp
-        )
-      }
-      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (haosData?.indoorTempC != null || haosData?.indoorHumidityPct != null) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(15.dp))
-            Text(
-              text = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · "),
-              color = TextPrimary,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Medium
-            )
-          }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-          Icon(
-            Icons.Outlined.BatteryChargingFull,
-            contentDescription = null,
-            tint = if (state.battery.levelPercent in 0..20) AccentRed else AccentGreen,
-            modifier = Modifier.size(13.dp)
-          )
-          val pctTxt = if (state.battery.levelPercent >= 0) "${state.battery.levelPercent}% · " else ""
-          Text(text = "$pctTxt$brightText", color = TextMuted, fontSize = 11.sp)
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun CalendarAgendaCard(events: List<AgendaEvent>, onClick: () -> Unit) {
-  val summaryLine = events.take(2).joinToString("  |  ") { ev ->
-    val dayTxt = when (ev.daysRemaining) {
-      0L -> "今天 ${ev.timeLabel}"
-      1L -> "明天"
-      else -> "${ev.daysRemaining}天后"
-    }
-    "${ev.title} $dayTxt"
-  }
-  TactileCard(
-    backgroundColor = CardBg,
-    borderColor = CardBorder,
-    accentBorderColor = AccentPurple,
-    onClick = onClick
-  ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-      verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = AccentPurple, modifier = Modifier.size(16.dp))
-          Text("日历与日程", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-        BreathingStatusPill("月历 / 记事", AccentPurple)
-      }
-      Text(
-        text = summaryLine.ifBlank { "点击添加自定义日程或倒计时" },
-        color = TextMuted,
-        fontSize = 11.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
-    }
-  }
-}
-
-@Composable
-private fun PcStatusCard(uiState: DashboardUiState, onClick: () -> Unit) {
-  val cfg = uiState.config
-  when (val state = uiState.pcState) {
-    is SourceState.Online -> {
-      val d = state.data
-      val tempText = d.cpu.tempCelsius?.let { " · ${it}°C" }.orEmpty()
-      val gpuText = d.gpu?.let { "GPU ${it.usagePercent}%${it.tempCelsius?.let { t -> " ${t}°C" }.orEmpty()}" }
-        ?: "内存 ${d.memory.usedGb}/${d.memory.totalGb}G"
-      val alert = d.cpu.usagePercent >= cfg.cpuAlertThresholdPct ||
-        (d.cpu.tempCelsius ?: 0.0) >= cfg.tempAlertThresholdC
-      val accent = if (alert) AccentRed else AccentGreen
-      MetricCard(
-        title = "Win PC (${d.hostname.ifBlank { "主机" }})",
-        icon = Icons.Outlined.Computer,
-        accent = accent,
-        badgeText = if (alert) "负载偏高" else (state.detailNote ?: "在线"),
-        primaryLine = "CPU ${d.cpu.usagePercent}%$tempText   |   $gpuText",
-        progress = (d.cpu.usagePercent / 100.0).toFloat().coerceIn(0f, 1f),
-        subLine = "RAM ${d.memory.usedGb}/${d.memory.totalGb} GB (${d.memory.usagePercent}%)",
-        sparklineValues = if (cfg.showSparklines) uiState.pcCpuHistory else emptyList(),
-        pulse = true,
-        onClick = onClick
-      )
-    }
-    is SourceState.Connecting -> CompactStatusCard("Win PC", Icons.Outlined.Computer, AccentAmber, "连接中", "等待 WebSocket :19800", true, onClick)
-    is SourceState.Offline -> CompactStatusCard("Win PC", Icons.Outlined.Computer, TextMuted, "已离线", state.reason, false, onClick)
-    is SourceState.Unconfigured -> CompactStatusCard("Win PC", Icons.Outlined.Computer, TextMuted, "去配置", "点击配置 PC IP 或 USB reverse", false, onClick)
-  }
-}
-
-@Composable
-private fun PveStatusCard(uiState: DashboardUiState, onClick: () -> Unit) {
-  val cfg = uiState.config
-  when (val state = uiState.pveState) {
-    is SourceState.Online -> {
-      val d = state.data
-      val memPct = if (d.totalMemGb > 0) (d.totalMemUsedGb / d.totalMemGb).toFloat().coerceIn(0f, 1f) else 0f
-      val title = if (d.nodes.size == 1) "PVE (${d.nodes.first().node})" else "PVE (${d.nodes.size} 节点)"
-      val primary = if (d.nodes.size == 1) {
-        val n = d.nodes.first()
-        "CPU ${n.cpuPercent}% · Load ${n.load1m}"
-      } else {
-        d.nodes.joinToString("  |  ") { "${it.node} ${it.cpuPercent}%" }
-      }
-      val memUsed = round(d.totalMemUsedGb * 10.0) / 10.0
-      val memTotal = round(d.totalMemGb * 10.0) / 10.0
-      val alert = d.nodes.any { it.cpuPercent >= cfg.cpuAlertThresholdPct }
-      val accent = if (alert) AccentAmber else AccentBlue
-      MetricCard(
-        title = title,
-        icon = Icons.Outlined.Dns,
-        accent = accent,
-        badgeText = "VM ${d.totalRunningVms}/${d.totalVms} · LXC ${d.totalRunningLxcs}/${d.totalLxcs}",
-        primaryLine = primary,
-        progress = memPct,
-        subLine = "总内存 $memUsed/$memTotal GB",
-        sparklineValues = if (cfg.showSparklines) uiState.pveCpuHistory else emptyList(),
-        pulse = true,
-        onClick = onClick
-      )
-    }
-    is SourceState.Connecting -> CompactStatusCard("PVE 物理机", Icons.Outlined.Dns, AccentAmber, "连接中", "正在轮询 :8006", true, onClick)
-    is SourceState.Offline -> CompactStatusCard("PVE 物理机", Icons.Outlined.Dns, AccentRed, "超时", state.reason, false, onClick)
-    is SourceState.Unconfigured -> CompactStatusCard("PVE 物理机", Icons.Outlined.Dns, TextMuted, "去配置", "点击填入 PVE 地址与只读 Token", false, onClick)
-  }
-}
-
-@Composable
-private fun OmvStatusCard(uiState: DashboardUiState, onClick: () -> Unit) {
-  val cfg = uiState.config
-  when (val state = uiState.omvState) {
-    is SourceState.Online -> {
-      val d = state.data
-      if (!d.probeReady) {
-        CompactStatusCard(
-          title = "OMV NAS (10.1.1.8)",
-          icon = Icons.Outlined.Storage,
-          accent = AccentAmber,
-          badge = "网络已通",
-          subtitle = state.detailNote ?: "Workbench 可达，待启 Glances :61208",
-          pulse = true,
-          onClick = onClick
-        )
-      } else {
-        val tempTxt = d.maxSensorTempC?.let { " · 最高 ${it}°C" }.orEmpty()
-        val maxDisk = d.filesystems.maxByOrNull { it.totalTbOrGb }
-        val fsSummary = maxDisk?.let {
-          "${it.mountPoint} ${it.usedTbOrGb}/${it.totalTbOrGb} (${it.percent}%)"
-        } ?: "网络 ↓${d.rxMbps} ↑${d.txMbps} Mbps"
-        val alert = d.cpuPercent >= cfg.cpuAlertThresholdPct ||
-          (d.maxSensorTempC ?: 0.0) >= cfg.tempAlertThresholdC ||
-          (maxDisk?.percent ?: 0.0) >= cfg.diskAlertThresholdPct
-        val accent = if (alert) AccentRed else AccentGreen
-        MetricCard(
-          title = "OMV NAS",
-          icon = Icons.Outlined.Storage,
-          accent = accent,
-          badgeText = if (alert) "资源告警" else "Glances 在线",
-          primaryLine = "CPU ${d.cpuPercent}% · MEM ${d.memPercent}%$tempTxt",
-          progress = (d.memPercent / 100.0).toFloat().coerceIn(0f, 1f),
-          subLine = fsSummary,
-          sparklineValues = if (cfg.showSparklines) uiState.omvCpuHistory else emptyList(),
-          pulse = true,
-          onClick = onClick
-        )
-      }
-    }
-    is SourceState.Connecting -> CompactStatusCard("OMV NAS", Icons.Outlined.Storage, AccentAmber, "探测中", cfg.omvBaseUrl, true, onClick)
-    is SourceState.Offline -> CompactStatusCard("OMV NAS", Icons.Outlined.Storage, AccentRed, "离线", state.reason, false, onClick)
-    is SourceState.Unconfigured -> CompactStatusCard("OMV NAS", Icons.Outlined.Storage, TextMuted, "去配置", "点击配置 OMV 地址", false, onClick)
-  }
-}
-
-@Composable
-private fun MetricCard(
-  title: String,
-  icon: ImageVector,
-  accent: Color,
-  badgeText: String,
-  primaryLine: String,
-  progress: Float,
-  subLine: String,
-  sparklineValues: List<Float>,
-  pulse: Boolean,
-  onClick: () -> Unit
-) {
-  val animatedProgress by animateFloatAsState(
-    targetValue = progress,
-    animationSpec = tween(durationMillis = 550),
-    label = "metric_bar_progress"
-  )
-
-  TactileCard(
-    backgroundColor = CardBg,
-    borderColor = CardBorder,
-    accentBorderColor = accent,
-    onClick = onClick
-  ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
-      verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-          Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BreathingStatusPill(badgeText, accent, pulse = pulse)
-      }
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        Text(
-          text = primaryLine,
-          color = TextPrimary,
-          fontSize = 12.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f)
-        )
-        if (sparklineValues.size >= 2) {
-          SparklineChart(
-            values = sparklineValues,
-            lineColor = accent,
-            height = 14.dp,
-            modifier = Modifier.width(64.dp)
-          )
-        }
-      }
-      LinearProgressIndicator(
-        progress = { animatedProgress },
-        color = accent,
-        trackColor = Color(0xFF1E293B),
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(4.dp)
-          .clip(RoundedCornerShape(2.dp))
-      )
-      Text(subLine, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-  }
-}
-
-@Composable
-private fun CompactStatusCard(
-  title: String,
-  icon: ImageVector,
-  accent: Color,
-  badge: String,
-  subtitle: String,
-  pulse: Boolean,
-  onClick: () -> Unit
-) {
-  TactileCard(
-    backgroundColor = CardBg,
-    borderColor = CardBorder,
-    accentBorderColor = accent,
-    onClick = onClick
-  ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-      verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-          Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-        BreathingStatusPill(badge, accent, pulse = pulse)
-      }
-      Text(subtitle, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
   }
 }
@@ -1104,6 +1471,7 @@ private fun CompactStatusCard(
 private fun BottomSmartControlBar(
   state: DashboardUiState,
   onRefresh: () -> Unit,
+  onEnterNightClock: () -> Unit,
   onTogglePureFrame: () -> Unit,
   onWebConfigClick: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -1193,8 +1561,11 @@ private fun BottomSmartControlBar(
             Icon(Icons.Outlined.Refresh, contentDescription = "刷新", tint = TextPrimary)
           }
         }
+        IconButton(onClick = onEnterNightClock) {
+          Icon(Icons.Outlined.Bedtime, contentDescription = "夜间纯时钟", tint = AccentAmber)
+        }
         IconButton(onClick = onTogglePureFrame) {
-          Icon(Icons.Outlined.Fullscreen, contentDescription = "全屏相框", tint = TextPrimary)
+          Icon(Icons.Outlined.Layers, contentDescription = "浮动排布", tint = AccentBlue)
         }
         IconButton(onClick = onOpenSettings) {
           Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = TextPrimary)
@@ -1207,15 +1578,19 @@ private fun BottomSmartControlBar(
 @Composable
 private fun CalendarMonthDialog(
   events: List<AgendaEvent>,
-  onAddEvent: (String, String, String) -> Unit,
+  onAddEvent: (String, String, String, EventRepeatRule) -> Unit,
+  onEditEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteEvent: (String) -> Unit,
   onDismiss: () -> Unit
 ) {
   var currentMonth by remember { mutableStateOf(YearMonth.now()) }
   var selectedDate by remember { mutableStateOf(LocalDate.now()) }
   var showAddForm by remember { mutableStateOf(false) }
+  var editingEventId by remember { mutableStateOf<String?>(null) }
   var newTitle by remember { mutableStateOf("") }
   var newDate by remember { mutableStateOf(LocalDate.now().toString()) }
+  var newTime by remember { mutableStateOf("全天") }
+  var newRepeatRule by remember { mutableStateOf(EventRepeatRule.NONE) }
   val haptic = LocalHapticFeedback.current
   val cells = remember(currentMonth, events) { CalendarSummary.buildMonthGrid(currentMonth, events) }
   val headers = listOf("一", "二", "三", "四", "五", "六", "日")
@@ -1235,6 +1610,12 @@ private fun CalendarMonthDialog(
         Text("${currentMonth.year} 年 ${currentMonth.monthValue} 月", fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
           IconButton(onClick = {
+            if (showAddForm) {
+              editingEventId = null
+              newTitle = ""
+              newTime = "全天"
+              newRepeatRule = EventRepeatRule.NONE
+            }
             newDate = selectedDate.toString()
             showAddForm = !showAddForm
           }) {
@@ -1257,16 +1638,48 @@ private fun CalendarMonthDialog(
         if (showAddForm) {
           Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF1E293B), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text("日程/倒计时名称（如：过生日）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = newDate, onValueChange = { newDate = it }, label = { Text("日期 YYYY-MM-DD") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { showAddForm = false }) { Text("收起") }
+              OutlinedTextField(
+                value = newTitle,
+                onValueChange = { newTitle = it },
+                label = { Text(if (editingEventId != null) "修改日程名称" else "日程/倒计时名称（如：过生日）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = newDate, onValueChange = { newDate = it }, label = { Text("日期 YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1.3f))
+                OutlinedTextField(value = newTime, onValueChange = { newTime = it }, label = { Text("时间") }, singleLine = true, modifier = Modifier.weight(0.7f))
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                EventRepeatRule.entries.forEach { rule ->
+                  FilterChip(
+                    selected = newRepeatRule == rule,
+                    onClick = { newRepeatRule = rule },
+                    label = { Text(rule.label, fontSize = 11.sp) }
+                  )
+                }
+              }
+              Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = {
+                  editingEventId = null
+                  showAddForm = false
+                }) { Text("收起") }
                 Button(onClick = {
                   haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                  onAddEvent(newTitle, newDate, "全天")
+                  val targetId = editingEventId
+                  if (targetId != null) {
+                    onEditEvent(targetId, newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                  } else {
+                    onAddEvent(newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                  }
+                  editingEventId = null
                   newTitle = ""
+                  newTime = "全天"
+                  newRepeatRule = EventRepeatRule.NONE
                   showAddForm = false
-                }) { Text("保存日程") }
+                }) { Text(if (editingEventId != null) "更新日程" else "保存日程") }
               }
             }
           }
@@ -1357,8 +1770,23 @@ private fun CalendarMonthDialog(
                 modifier = Modifier.weight(1f)
               )
               if (ev.isCustom) {
-                IconButton(onClick = { onDeleteEvent(ev.id) }, modifier = Modifier.size(24.dp)) {
-                  Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AccentRed, modifier = Modifier.size(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  IconButton(
+                    onClick = {
+                      editingEventId = ev.id
+                      newTitle = ev.baseTitle
+                      newDate = ev.date.toString()
+                      newTime = ev.timeLabel
+                      newRepeatRule = ev.repeatRule
+                      showAddForm = true
+                    },
+                    modifier = Modifier.size(24.dp)
+                  ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = AccentBlue, modifier = Modifier.size(15.dp))
+                  }
+                  IconButton(onClick = { onDeleteEvent(ev.id) }, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AccentRed, modifier = Modifier.size(16.dp))
+                  }
                 }
               }
             }
@@ -1377,11 +1805,15 @@ private fun PcDetailModal(
   state: SourceState<PcMetrics>,
   pcHost: String,
   pcPort: Int,
-  onSendCommand: (String) -> Unit,
+  pcMacAddress: String,
+  onSendCommand: (String, Int?) -> Unit,
+  onSendWol: () -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
   val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
+  var pcVolume by remember { mutableFloatStateOf(40f) }
+
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Win PC 详情与远程控制") },
@@ -1399,21 +1831,63 @@ private fun PcDetailModal(
             LinearProgressIndicator(progress = { (d.memory.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("网络：↑${d.network.uploadMbps} Mbps  ↓${d.network.downloadMbps} Mbps   更新：${fmt.format(Date(state.updatedAtMs))}", fontSize = 12.sp, color = TextMuted)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-              OutlinedButton(onClick = { onSendCommand("media_play_pause") }, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("媒体播放/暂停", fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedButton(onClick = { onSendCommand("media_prev", null) }, modifier = Modifier.weight(0.9f)) {
+                Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一曲", modifier = Modifier.size(16.dp))
               }
-              OutlinedButton(onClick = { onSendCommand("lock_screen") }, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("锁屏 PC", fontSize = 12.sp)
+              OutlinedButton(onClick = { onSendCommand("media_play_pause", null) }, modifier = Modifier.weight(1.2f)) {
+                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("播/停", fontSize = 11.sp)
+              }
+              OutlinedButton(onClick = { onSendCommand("media_next", null) }, modifier = Modifier.weight(0.9f)) {
+                Icon(Icons.Outlined.SkipNext, contentDescription = "下一曲", modifier = Modifier.size(16.dp))
+              }
+              OutlinedButton(onClick = { onSendCommand("volume_mute", null) }, modifier = Modifier.weight(1.1f)) {
+                Icon(Icons.AutoMirrored.Outlined.VolumeOff, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("静音", fontSize = 11.sp)
+              }
+              OutlinedButton(onClick = { onSendCommand("lock_screen", null) }, modifier = Modifier.weight(1.1f)) {
+                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("锁屏", fontSize = 11.sp)
+              }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+              Text("音量 ${pcVolume.toInt()}%", fontSize = 12.sp, modifier = Modifier.width(64.dp))
+              Slider(
+                value = pcVolume,
+                onValueChange = { pcVolume = it },
+                onValueChangeFinished = { onSendCommand("volume_set", pcVolume.toInt()) },
+                valueRange = 0f..100f,
+                modifier = Modifier.weight(1f)
+              )
+            }
+          }
+          is SourceState.Offline -> {
+            Text("连接断开：${state.reason}\n请确认 PC 端已启动代理，USB 调试请确认 adb reverse tcp:19800 已建立。")
+            if (pcMacAddress.isNotBlank()) {
+              Text("已配置网卡 MAC：$pcMacAddress", fontSize = 12.sp, color = TextMuted)
+            }
+            Button(onClick = onSendWol, modifier = Modifier.fillMaxWidth()) {
+              Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(if (pcMacAddress.isNotBlank()) "发送 WOL 魔术包远程开机" else "WOL 远程开机（需先配置 MAC）")
+            }
+          }
+          else -> {
+            Text("正在连接 $pcHost:$pcPort")
+            if (pcMacAddress.isNotBlank()) {
+              Button(onClick = onSendWol, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("发送 WOL 开机 ($pcMacAddress)")
               }
             }
           }
-          is SourceState.Offline -> Text("连接断开：${state.reason}\n请确认 PC 端已启动代理，USB 调试请确认 adb reverse tcp:19800 已建立。")
-          else -> Text("正在连接 $pcHost:$pcPort")
         }
       }
     },
@@ -1557,7 +2031,7 @@ private fun OmvDetailModal(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("OMV NAS 运维详情") },
+    title = { Text("存储 NAS 运维详情") },
     text = {
       Column(
         modifier = Modifier
@@ -1568,8 +2042,8 @@ private fun OmvDetailModal(
       ) {
         when (state) {
           is SourceState.Online -> if (!state.data.probeReady) {
-            Text("10.1.1.8 网络与 OMV Workbench 均已连通，但 Glances 探针端口（61208）尚未启动。")
-            Text("请在 OMV 使用仓库内的 server-probes/omv/docker-compose.yml 启动探针容器，即可展示完整磁盘温度、SMART 与空间信息。", color = TextMuted, fontSize = 13.sp)
+            Text("NAS 管理页网络已连通，但探针端口（61208）尚未响应。")
+            Text("请在目标节点确认 Glances 或 SNMP 聚合探针已启动（:61208），即可展示完整 CPU、硬盘温度与存储卷空间信息。", color = TextMuted, fontSize = 13.sp)
             OutlinedButton(onClick = onRetry) { Text("重新探测 :61208") }
           } else {
             val d = state.data
@@ -1580,7 +2054,7 @@ private fun OmvDetailModal(
             Text("实时速率：↓${d.rxMbps} Mbps  ↑${d.txMbps} Mbps", fontSize = 13.sp)
             if (d.sensors.isNotEmpty()) {
               Text("传感器温度", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-              d.sensors.take(8).forEach { s ->
+              d.sensors.take(16).forEach { s ->
                 val tColor = if (s.valueC >= config.tempAlertThresholdC) AccentRed else TextPrimary
                 Text("• ${s.label}: ${s.valueC} °C", fontSize = 12.sp, color = tColor)
               }
@@ -1599,10 +2073,10 @@ private fun OmvDetailModal(
             }
           }
           is SourceState.Offline -> {
-            Text("OMV 连接异常：${state.reason}")
+            Text("NAS 探针连接异常：${state.reason}")
             OutlinedButton(onClick = onRetry) { Text("立即重连") }
           }
-          else -> Text("尚未配置 OMV 地址。")
+          else -> Text("尚未配置 NAS 探针地址。")
         }
       }
     },
@@ -1617,6 +2091,8 @@ private fun HaosDetailModal(
   pinnedIds: Set<String>,
   battery: com.framepad.service.BatteryStatus,
   onToggleEntity: (String) -> Unit,
+  onSetLightBrightness: (String, Int) -> Unit,
+  onSetClimateTemp: (String, Double) -> Unit,
   onTogglePin: (String) -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
@@ -1639,25 +2115,63 @@ private fun HaosDetailModal(
             Text("总实体数：${d.totalEntityCount}  |  温湿度：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}", fontSize = 13.sp)
             Text("存在传感器：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未配置"}  |  充电插座：${d.chargerSwitchState ?: "未配置"}", fontSize = 12.sp, color = TextMuted)
             d.allControllable.take(25).forEach { ent ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(ent.friendlyName, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text("${ent.entityId} (${ent.state})", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(ent.friendlyName, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val extra = ent.extraLabel?.let { " · $it" }.orEmpty()
+                    Text("${ent.entityId} (${ent.state}$extra)", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                  IconButton(onClick = { onTogglePin(ent.entityId) }) {
+                    Icon(
+                      Icons.Outlined.PushPin,
+                      contentDescription = "固定到底部栏",
+                      tint = if (ent.entityId in pinnedIds) AccentBlue else TextMuted,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                  TextButton(onClick = { onToggleEntity(ent.entityId) }) {
+                    Text(if (ent.isActive) "关闭" else "开启", fontSize = 12.sp)
+                  }
                 }
-                IconButton(onClick = { onTogglePin(ent.entityId) }) {
-                  Icon(
-                    Icons.Outlined.PushPin,
-                    contentDescription = "固定到底部栏",
-                    tint = if (ent.entityId in pinnedIds) AccentBlue else TextMuted,
-                    modifier = Modifier.size(18.dp)
-                  )
-                }
-                TextButton(onClick = { onToggleEntity(ent.entityId) }) {
-                  Text(if (ent.isActive) "关闭" else "开启", fontSize = 12.sp)
+                if (ent.domain == "light") {
+                  var sliderPct by remember(ent.entityId, ent.brightnessPct, ent.state) {
+                    mutableFloatStateOf((ent.brightnessPct ?: if (ent.isActive) 100 else 0).toFloat())
+                  }
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+                  ) {
+                    Text("亮度 ${sliderPct.toInt()}%", fontSize = 11.sp, color = TextMuted, modifier = Modifier.width(62.dp))
+                    Slider(
+                      value = sliderPct,
+                      onValueChange = { sliderPct = it },
+                      onValueChangeFinished = { onSetLightBrightness(ent.entityId, sliderPct.toInt()) },
+                      valueRange = 0f..100f,
+                      modifier = Modifier.weight(1f)
+                    )
+                  }
+                } else if (ent.domain == "climate") {
+                  val curTemp = ent.targetTempC ?: 24.0
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)
+                  ) {
+                    Text("目标温度：", fontSize = 11.sp, color = TextMuted)
+                    OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTemp - 1.0) }) {
+                      Icon(Icons.Outlined.Remove, contentDescription = "降温", modifier = Modifier.size(14.dp))
+                    }
+                    Text("${String.format(Locale.US, "%.1f", curTemp)}°C", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                    OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTemp + 1.0) }) {
+                      Icon(Icons.Outlined.Add, contentDescription = "升温", modifier = Modifier.size(14.dp))
+                    }
+                  }
                 }
               }
             }
@@ -1676,27 +2190,78 @@ private fun HaosDetailModal(
 private fun PhotoDetailModal(
   state: DashboardUiState,
   onRescan: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onSetFilter: (String) -> Unit,
+  onHideCurrent: () -> Unit,
+  onClearHidden: () -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
   val cur = state.currentPhoto
+  val isCurrentFav = cur != null && cur.url in state.favoritePhotoUrls
+  var filterDraft by remember(state.config.photoFilterText) { mutableStateOf(state.config.photoFilterText) }
+  val hiddenCount = remember(state.config.photoHiddenUrlsJson) {
+    val raw = state.config.photoHiddenUrlsJson
+    if (raw.length <= 2) 0 else raw.count { it == ',' } + 1
+  }
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("相框信息与图库状态") },
+    title = { Text("相框信息、收藏与过滤") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 380.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
         Text("照片源：${state.photoLibrary.sourceLabel}（${state.photoLibrary.statusMessage}）")
         Text("轮播间隔：${state.config.photoIntervalSec} 秒  |  状态：${if (state.photoPaused) "已暂停" else "自动轮播"}")
+        Text("已收藏媒体：${state.favoritePhotoUrls.size} 项", fontSize = 12.sp, color = AccentAmber)
+        if (hiddenCount > 0) {
+          Text("已本地屏蔽：$hiddenCount 项（不再随机出现）", fontSize = 12.sp, color = AccentRed)
+        }
         if (cur != null) {
-          Text("当前文件：${cur.title}", fontWeight = FontWeight.SemiBold)
+          Text("当前文件：${if (isCurrentFav) "★ " else ""}${cur.title}", fontWeight = FontWeight.SemiBold)
           Text("分组/日期：${cur.subtitle}", fontSize = 13.sp, color = TextMuted)
-          Text("地址：${cur.url}", fontSize = 11.sp, color = TextMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+          Text("地址：${cur.url}", fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          FilterChip(
+            selected = state.config.photoFilterText.isBlank(),
+            onClick = { onSetFilter("") },
+            label = { Text("全部媒体", fontSize = 11.sp) }
+          )
+          FilterChip(
+            selected = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏",
+            onClick = { onSetFilter("★") },
+            label = { Text("★ 只看收藏 (${state.favoritePhotoUrls.size})", fontSize = 11.sp) }
+          )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          OutlinedTextField(
+            value = filterDraft,
+            onValueChange = { filterDraft = it },
+            label = { Text("关键词/目录过滤") },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+          TextButton(onClick = { onSetFilter(filterDraft) }) { Text("过滤") }
         }
       }
     },
     confirmButton = {
       Row {
-        TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫图库") }
+        if (cur != null) {
+          TextButton(onClick = onToggleFavorite) {
+            Text(if (isCurrentFav) "取消收藏" else "★ 收藏", color = AccentAmber)
+          }
+          TextButton(onClick = { onHideCurrent(); onDismiss() }) { Text("屏蔽此图", color = AccentRed) }
+        }
+        if (hiddenCount > 0) {
+          TextButton(onClick = { onClearHidden(); onDismiss() }) { Text("清空屏蔽") }
+        }
+        TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫") }
         TextButton(onClick = onDismiss) { Text("关闭") }
       }
     },
@@ -1706,10 +2271,18 @@ private fun PhotoDetailModal(
   )
 }
 
+private fun formatDurationMs(ms: Long): String {
+  val totalSec = (ms / 1000L).coerceAtLeast(0L)
+  val m = totalSec / 60L
+  val s = totalSec % 60L
+  return String.format(Locale.US, "%02d:%02d", m, s)
+}
+
 @Composable
 private fun BrightnessControlModal(
   state: DashboardUiState,
   onSetManualBrightness: (Float?) -> Unit,
+  onEnterNightClock: () -> Unit,
   onEditPowerSettings: () -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -1752,6 +2325,11 @@ private fun BrightnessControlModal(
           },
           valueRange = 0.05f..1.0f
         )
+        OutlinedButton(onClick = onEnterNightClock, modifier = Modifier.fillMaxWidth()) {
+          Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("立即进入夜间极简纯时钟待机")
+        }
       }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },

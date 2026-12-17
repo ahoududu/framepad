@@ -31,16 +31,17 @@ class OmvClient(
 
     return@withContext try {
       val quicklook = getJson<GlancesQuicklookDto>("$cleanBase/api/4/quicklook")
-      val sensors = runCatching { getJson<List<GlancesSensorDto>>("$cleanBase/api/4/sensors") }
-        .getOrDefault(emptyList())
-        .filter { it.type.contains("temperature", ignoreCase = true) || it.value in 1.0..120.0 }
-        .map { OmvSensorItem(it.label, round1(it.value), it.type) }
+      val fetchedSensors = runCatching { getJson<List<GlancesSensorDto>>("$cleanBase/api/4/sensors") }
+        .getOrNull()
+        ?.filter { it.type.contains("temperature", ignoreCase = true) || it.value in 1.0..120.0 }
+        ?.map { OmvSensorItem(it.label, round1(it.value), it.type) }
+      val sensors = if (!fetchedSensors.isNullOrEmpty()) fetchedSensors else previous?.sensors.orEmpty()
 
-      val fsList = runCatching { getJson<List<GlancesFsDto>>("$cleanBase/api/4/fs") }
-        .getOrDefault(emptyList())
-        .filter { it.size > 0 && !it.mntPoint.startsWith("/boot") }
-        .distinctBy { it.mntPoint }
-        .map {
+      val fetchedFs = runCatching { getJson<List<GlancesFsDto>>("$cleanBase/api/4/fs") }
+        .getOrNull()
+        ?.filter { it.size > 0 && !it.mntPoint.startsWith("/boot") }
+        ?.distinctBy { it.mntPoint }
+        ?.map {
           OmvFsItem(
             mountPoint = it.mntPoint,
             usedTbOrGb = formatBytes(it.used),
@@ -48,13 +49,14 @@ class OmvClient(
             percent = round1(it.percent)
           )
         }
+      val fsList = if (!fetchedFs.isNullOrEmpty()) fetchedFs else previous?.filesystems.orEmpty()
 
       val nets = runCatching { getJson<List<GlancesNetworkDto>>("$cleanBase/api/4/network") }
         .getOrDefault(emptyList())
         .filter { it.interfaceName != "lo" && !it.interfaceName.startsWith("docker") && !it.interfaceName.startsWith("veth") }
 
-      val rxMbps = round1(nets.sumOf { it.bytesRecvRatePerSec } * 8.0 / 1_000_000.0)
-      val txMbps = round1(nets.sumOf { it.bytesSentRatePerSec } * 8.0 / 1_000_000.0)
+      val rxMbps = if (nets.isNotEmpty()) round1(nets.sumOf { it.bytesRecvRatePerSec } * 8.0 / 1_000_000.0) else (previous?.rxMbps ?: 0.0)
+      val txMbps = if (nets.isNotEmpty()) round1(nets.sumOf { it.bytesSentRatePerSec } * 8.0 / 1_000_000.0) else (previous?.txMbps ?: 0.0)
 
       SourceState.Online(
         data = OmvOverview(
@@ -71,6 +73,13 @@ class OmvClient(
         updatedAtMs = System.currentTimeMillis()
       )
     } catch (ex: Exception) {
+      if (previous != null && previous.probeReady) {
+        return@withContext SourceState.Offline(
+          reason = ex.message ?: "连接失败",
+          lastData = previous,
+          lastUpdatedAtMs = previousUpdatedAt
+        )
+      }
       val workbenchOk = checkHttpAlive(workbenchUrl)
       if (workbenchOk) {
         SourceState.Online(
@@ -86,7 +95,7 @@ class OmvClient(
             workbenchReachable = true
           ),
           updatedAtMs = System.currentTimeMillis(),
-          detailNote = "NAS 在线 · 待启 Glances :61208"
+          detailNote = "NAS 在线 · 待启探针 :61208"
         )
       } else {
         SourceState.Offline(

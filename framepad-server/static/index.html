@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FramePad Server 管理控制台</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --panel2: #172033;
+    --border: #263248;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+    padding: 14px 22px; background: rgba(11,17,32,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: .3px; }
+  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(56,189,248,.14); color: var(--accent); border: 1px solid rgba(56,189,248,.3); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+    padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); }
+  button.danger { border-color: rgba(248,113,113,.4); color: var(--red); }
+  button.sm { padding: 4px 9px; font-size: 12px; }
+  nav {
+    display: flex; gap: 6px; overflow-x: auto; padding: 10px 22px 0; border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  nav button {
+    border: 0; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;
+    background: transparent; color: var(--muted); padding: 9px 14px;
+  }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); background: rgba(56,189,248,.07); }
+  main { max-width: 1220px; margin: 18px auto 60px; padding: 0 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  input[type=text], input[type=number], input[type=password], select, textarea {
+    width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-size: 13px;
+  }
+  textarea { font-family: ui-monospace, Consolas, monospace; min-height: 76px; resize: vertical; }
+  .chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .chk input { width: auto; margin: 0; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+  .ok { background: rgba(52,211,153,.16); color: var(--green); }
+  .err { background: rgba(248,113,113,.16); color: var(--red); }
+  .warn { background: rgba(251,191,36,.16); color: var(--amber); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .svc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .svc-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .node-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-top: 12px; }
+  .node-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+  .thumbs img { width: 100%; height: 92px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #000; }
+  pre {
+    background: #070b14; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    overflow: auto; max-height: 440px; font-size: 12px; line-height: 1.45; color: #cbd5e1;
+  }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 50; padding: 11px 16px;
+    border-radius: 10px; background: #0f172a; border: 1px solid var(--accent); color: var(--text);
+    box-shadow: 0 12px 32px rgba(0,0,0,.45); display: none; max-width: 420px; font-size: 13px;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>FramePad Server 控制台</h1>
+    <span class="pill" id="hdrIp">localhost</span>
+    <span id="hdrHost" class="mono" style="color:var(--muted)">加载中...</span>
+  </div>
+  <div class="actions">
+    <button onclick="loadOverview()">刷新状态</button>
+    <button class="primary" onclick="saveAllConfig()">保存全部参数并生效</button>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button class="active" data-tab="overview">总览与服务控制</button>
+  <button data-tab="snmp">NAS SNMP 聚合参数</button>
+  <button data-tab="photo">相框照片服务参数</button>
+  <button data-tab="system">本机 Glances 与安全</button>
+  <button data-tab="debug">接口 JSON 与实时日志</button>
+</nav>
+
+<main>
+  <section id="tab-overview">
+    <div class="grid" id="svcGrid"></div>
+    <div class="grid" style="margin-top:14px">
+      <div class="card">
+        <h3>平板端接入地址速查</h3>
+        <div class="mono" id="urlGuide" style="line-height:1.9"></div>
+      </div>
+      <div class="card">
+        <h3>宿主机 / NFS 挂载容量</h3>
+        <div id="mountList" class="mono" style="line-height:1.7"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-snmp" class="hidden">
+    <div class="card">
+      <h2>全局 SNMP 采集与聚合参数（framepad-nas-snmp）</h2>
+      <div class="row">
+        <div><label>服务监听端口</label><input type="number" id="snmp_port"></div>
+        <div><label>轮询周期（秒）</label><input type="number" id="snmp_poll"></div>
+        <div><label>单次 SNMP 超时（秒）</label><input type="number" id="snmp_timeout"></div>
+        <div><label>失败重试次数</label><input type="number" id="snmp_retries"></div>
+        <div><label>多 NAS CPU 汇总方式</label>
+          <select id="snmp_cpu_agg"><option value="avg">平均值 (avg)</option><option value="max">最大值 (max)</option></select>
+        </div>
+        <div><label>多 NAS 内存汇总方式</label>
+          <select id="snmp_mem_agg"><option value="avg">平均值 (avg)</option><option value="max">最大值 (max)</option></select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <h2 style="margin:0">NAS 节点列表（支持 OMV / 威联通 / 通用 SNMP）</h2>
+        <button onclick="addNode()">+ 新增 NAS 节点</button>
+      </div>
+      <div id="nodeList"></div>
+    </div>
+  </section>
+
+  <section id="tab-photo" class="hidden">
+    <div class="card">
+      <div class="svc-head">
+        <h2 style="margin:0">相框照片索引与静态服务（framepad-photo）</h2>
+        <div class="actions">
+          <button onclick="triggerPhotoScan()">立即全量重建索引</button>
+          <button onclick="loadPhotoSamples()">预览随机照片</button>
+        </div>
+      </div>
+      <div id="photoStats" class="mono" style="margin-bottom:12px;color:var(--muted)"></div>
+      <div class="row">
+        <div><label>独立 HTTP 端口</label><input type="number" id="photo_port"></div>
+        <div><label>80/443 端口子路径前缀</label><input type="text" id="photo_prefix"></div>
+        <div><label>单次默认返回张数（1~500）</label><input type="number" id="photo_limit"></div>
+        <div><label>默认排序方式</label>
+          <select id="photo_sort"><option value="shuffle">随机采样 (shuffle)</option><option value="sequential">按路径顺序 (sequential)</option></select>
+        </div>
+        <div><label>定时重建索引间隔（小时）</label><input type="number" id="photo_scan_hours"></div>
+        <div><label>浏览器图片缓存 max-age（秒）</label><input type="number" id="photo_cache_sec"></div>
+      </div>
+      <label>照片根目录列表（每行一个路径，避免填视频目录）</label>
+      <textarea id="photo_roots"></textarea>
+      <div class="row">
+        <div><label>跳过子目录（逗号分隔）</label><input type="text" id="photo_skip"></div>
+        <div><label>允许图片扩展名（逗号分隔）</label><input type="text" id="photo_exts"></div>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <div><label>缩略图最大边长（px）</label><input type="number" id="photo_thumb_w"></div>
+        <div><label>缩略图 JPEG 质量（50~95）</label><input type="number" id="photo_thumb_q"></div>
+        <div><label>磁盘缓存上限（MB）</label><input type="number" id="photo_thumb_mb"></div>
+        <div><label>每次索引预热张数</label><input type="number" id="photo_preload_n"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="photo_thumb_en"> 启用服务端自动缩放缓存（大幅减少 VPN 流量、秒开轮播）</label>
+      <div class="row" style="margin-top:10px">
+        <div><label>视频目录列表（每行一个路径，用于混播）</label><textarea id="photo_video_roots" style="min-height:52px"></textarea></div>
+        <div>
+          <label>混播视频占比（0=仅照片，100=仅视频，建议 15%）</label><input type="number" id="photo_video_ratio">
+          <label>允许视频扩展名（逗号分隔）</label><input type="text" id="photo_video_exts">
+        </div>
+      </div>
+      <label class="chk"><input type="checkbox" id="photo_video_en"> 启用相框视频混播（默认静音流式播放）</label>
+      <div id="photoThumbs" class="thumbs"></div>
+    </div>
+  </section>
+
+  <section id="tab-system" class="hidden">
+    <div class="grid">
+      <div class="card">
+        <h2>本机 Glances 监控（可选：宿主机自身）</h2>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">注意：61208 端口默认分配给「双 NAS SNMP 聚合服务」，若要同时查看宿主机自身指标请使用独立端口（如 61212）。</p>
+        <label class="chk"><input type="checkbox" id="gl_enabled"> 启用本机 glances.service</label>
+        <div class="row">
+          <div><label>监听端口</label><input type="number" id="gl_port"></div>
+          <div><label>允许挂载类型 ([fs] allow)</label><input type="text" id="gl_allow_fs"></div>
+        </div>
+        <label class="chk"><input type="checkbox" id="gl_disable_webui"> 禁用内置前端（Ubuntu 打包必需，仅保留 /api/4）</label>
+      </div>
+      <div class="card">
+        <h2>管理后台安全认证（Basic Auth）</h2>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">若服务映射到公网或需要口令保护，可开启管理台 Basic 认证；修改后下一次刷新立即生效。</p>
+        <label class="chk"><input type="checkbox" id="adm_auth_enabled"> 启用管理台用户名密码认证</label>
+        <div class="row">
+          <div><label>用户名</label><input type="text" id="adm_user"></div>
+          <div><label>密码（留空则认证不生效）</label><input type="password" id="adm_pass"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-debug" class="hidden">
+    <div class="grid">
+      <div class="card">
+        <div class="svc-head">
+          <h3 style="margin:0">实时接口 JSON 预览</h3>
+          <div class="actions">
+            <select id="probeEp" style="width:auto;margin:0" onchange="loadProbeJson()">
+              <option value="summary">/api/4/summary</option>
+              <option value="quicklook">/api/4/quicklook</option>
+              <option value="sensors">/api/4/sensors</option>
+              <option value="fs">/api/4/fs</option>
+              <option value="network">/api/4/network</option>
+            </select>
+            <button class="sm" onclick="loadProbeJson()">刷新</button>
+          </div>
+        </div>
+        <pre id="probeJsonPre">点击“刷新”查看</pre>
+      </div>
+      <div class="card">
+        <div class="svc-head">
+          <h3 style="margin:0">服务实时日志（journalctl）</h3>
+          <div class="actions">
+            <select id="logUnit" style="width:auto;margin:0" onchange="loadLogs()">
+              <option value="framepad-nas-snmp.service">framepad-nas-snmp</option>
+              <option value="framepad-photo-index.service">framepad-photo-index</option>
+              <option value="framepad-photo-scan.service">framepad-photo-scan</option>
+              <option value="framepad-admin.service">framepad-admin</option>
+              <option value="glances.service">glances</option>
+              <option value="nginx.service">nginx</option>
+            </select>
+            <button class="sm" onclick="loadLogs()">刷新</button>
+          </div>
+        </div>
+        <pre id="logsPre">点击“刷新”查看</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const BASE = location.pathname.replace(/\/+$/, "");
+const CURRENT_HOST = location.hostname || "127.0.0.1";
+document.title = `FramePad Server 管理控制台 · ${CURRENT_HOST}`;
+document.getElementById("hdrIp").textContent = CURRENT_HOST;
+
+let CFG = null;
+let OVERVIEW = null;
+
+function apiUrl(p) { return BASE + p; }
+function toast(msg, isErr=false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.borderColor = isErr ? "var(--red)" : "var(--accent)";
+  el.style.display = "block";
+  clearTimeout(window._tTimer);
+  window._tTimer = setTimeout(() => el.style.display = "none", 3600);
+}
+
+document.querySelectorAll("#tabs button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#tabs button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
+    document.getElementById("tab-" + btn.dataset.tab).classList.remove("hidden");
+    if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
+  };
+});
+
+async function fetchJson(path, opts) {
+  const res = await fetch(apiUrl(path), opts);
+  return await res.json();
+}
+
+async function loadOverview() {
+  try {
+    const data = await fetchJson("/api/overview");
+    OVERVIEW = data;
+    CFG = JSON.parse(JSON.stringify(data.config));
+    renderOverview(data);
+    renderSnmpTab();
+    renderPhotoTab(data.photo_meta);
+    renderSystemTab();
+  } catch (e) {
+    toast("加载状态失败: " + e.message, true);
+  }
+}
+
+function renderOverview(data) {
+  const h = data.host || {};
+  document.getElementById("hdrHost").textContent = `负载 ${h.loadavg || "-"} · 内存 ${h.mem_used_mb || 0}/${h.mem_total_mb || 0} MB`;
+
+  const grid = document.getElementById("svcGrid");
+  grid.innerHTML = (data.services || []).map(s => {
+    const cls = s.active ? "ok" : "err";
+    const statusTxt = s.active ? `运行中 (${s.SubState})` : `${s.ActiveState} (${s.SubState || "-"})`;
+    return `<div class="card">
+      <div class="svc-head">
+        <strong class="mono">${s.unit}</strong>
+        <span class="badge ${cls}">${statusTxt}</span>
+      </div>
+      <div class="svc-meta">PID ${s.MainPID || 0} · 内存 ${s.memory_mb || 0} MB · 开机项 ${s.UnitFileState || "-"}</div>
+      <div class="actions">
+        <button class="sm" onclick="ctlSvc('${s.unit}','start')">启动</button>
+        <button class="sm" onclick="ctlSvc('${s.unit}','restart')">重启</button>
+        <button class="sm danger" onclick="ctlSvc('${s.unit}','stop')">停止</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  const hostIp = CURRENT_HOST;
+  const snmpPort = data.config.snmp.listen_port;
+  const photoPort = data.config.photo.listen_port;
+  const prefix = data.config.photo.web_prefix;
+  document.getElementById("urlGuide").innerHTML = [
+    `<div><b>NAS 探针地址：</b>http://${hostIp}:${snmpPort}</div>`,
+    `<div><b>相框照片源 (80)：</b>http://${hostIp}${prefix}/photos.txt</div>`,
+    `<div><b>相框照片源 (${photoPort})：</b>http://${hostIp}:${photoPort}/photos.txt</div>`,
+    `<div><b>管理控制台：</b>http://${hostIp}/framepad-admin/ 或 :${photoPort}/admin/</div>`,
+  ].join("");
+
+  document.getElementById("mountList").innerHTML = (h.mounts || []).map(m =>
+    `<div><b>${m.mount}</b>：${m.used} / ${m.size} (${m.pct}，可用 ${m.avail})</div>`
+  ).join("");
+}
+
+function renderSnmpTab() {
+  const s = CFG.snmp;
+  document.getElementById("snmp_port").value = s.listen_port;
+  document.getElementById("snmp_poll").value = s.poll_interval_sec;
+  document.getElementById("snmp_timeout").value = s.timeout_sec;
+  document.getElementById("snmp_retries").value = s.retries;
+  document.getElementById("snmp_cpu_agg").value = s.cpu_aggregate || "avg";
+  document.getElementById("snmp_mem_agg").value = s.mem_aggregate || "avg";
+
+  const list = document.getElementById("nodeList");
+  list.innerHTML = s.nodes.map((n, i) => {
+    const st = ((OVERVIEW && OVERVIEW.snmp_summary && OVERVIEW.snmp_summary.nodes) || []).find(x => x.id === n.id);
+    const badge = !n.enabled ? `<span class="badge warn">已禁用</span>` : st ? (st.ok ? `<span class="badge ok">在线 · CPU ${st.cpu}% / MEM ${st.mem}%</span>` : `<span class="badge err">失败</span>`) : `<span class="badge warn">待检测</span>`;
+    const isV3 = (n.version || "v3") === "v3";
+    return `<div class="node-card">
+      <div class="node-head">
+        <div style="display:flex;align-items:center;gap:8px">
+          <b>#${i+1} ${n.name || n.id}</b>
+          ${badge}
+        </div>
+        <div class="actions">
+          <button class="sm" onclick="testNode(${i})">测试 SNMP 采集</button>
+          <button class="sm danger" onclick="delNode(${i})">删除节点</button>
+        </div>
+      </div>
+      <div class="row">
+        <div><label>节点 ID</label><input type="text" value="${n.id||""}" onchange="CFG.snmp.nodes[${i}].id=this.value"></div>
+        <div><label>展示名称前缀</label><input type="text" value="${n.name||""}" onchange="CFG.snmp.nodes[${i}].name=this.value"></div>
+        <div><label>主机 IP</label><input type="text" value="${n.host||""}" onchange="CFG.snmp.nodes[${i}].host=this.value"></div>
+        <div><label>SNMP 端口</label><input type="number" value="${n.port||161}" onchange="CFG.snmp.nodes[${i}].port=Number(this.value)"></div>
+        <div><label>采集模板</label>
+          <select onchange="CFG.snmp.nodes[${i}].template=this.value">
+            <option value="linux_omv" ${n.template==="linux_omv"?"selected":""}>OMV / Linux (UCD+lmSensors)</option>
+            <option value="qnap_qts" ${n.template==="qnap_qts"?"selected":""}>威联通 QTS (24681 MIB)</option>
+            <option value="generic_snmp" ${n.template==="generic_snmp"?"selected":""}>通用 Linux/SNMP</option>
+          </select>
+        </div>
+        <div><label>SNMP 版本</label>
+          <select onchange="CFG.snmp.nodes[${i}].version=this.value; renderSnmpTab()">
+            <option value="v3" ${isV3?"selected":""}>SNMP v3</option>
+            <option value="v2c" ${n.version==="v2c"?"selected":""}>SNMP v2c</option>
+            <option value="v1" ${n.version==="v1"?"selected":""}>SNMP v1</option>
+          </select>
+        </div>
+      </div>
+      ${isV3 ? `<div class="row">
+        <div><label>安全级别</label>
+          <select onchange="CFG.snmp.nodes[${i}].security_level=this.value">
+            <option value="authPriv" ${n.security_level==="authPriv"?"selected":""}>认证并加密 (authPriv)</option>
+            <option value="authNoPriv" ${n.security_level==="authNoPriv"?"selected":""}>仅认证不加密 (authNoPriv)</option>
+            <option value="noAuthNoPriv" ${n.security_level==="noAuthNoPriv"?"selected":""}>不认证不加密</option>
+          </select>
+        </div>
+        <div><label>用户名</label><input type="text" value="${n.username||""}" onchange="CFG.snmp.nodes[${i}].username=this.value"></div>
+        <div><label>认证协议</label>
+          <select onchange="CFG.snmp.nodes[${i}].auth_proto=this.value">
+            <option value="SHA" ${n.auth_proto==="SHA"?"selected":""}>SHA</option>
+            <option value="SHA-256" ${n.auth_proto==="SHA-256"?"selected":""}>SHA-256</option>
+            <option value="MD5" ${n.auth_proto==="MD5"?"selected":""}>MD5</option>
+          </select>
+        </div>
+        <div><label>认证密钥</label><input type="text" value="${n.auth_pass||""}" onchange="CFG.snmp.nodes[${i}].auth_pass=this.value"></div>
+        <div><label>加密协议</label>
+          <select onchange="CFG.snmp.nodes[${i}].priv_proto=this.value">
+            <option value="AES" ${n.priv_proto==="AES"?"selected":""}>AES</option>
+            <option value="DES" ${n.priv_proto==="DES"?"selected":""}>DES (威联通)</option>
+          </select>
+        </div>
+        <div><label>加密密钥</label><input type="text" value="${n.priv_pass||""}" onchange="CFG.snmp.nodes[${i}].priv_pass=this.value"></div>
+      </div>` : `<div class="row">
+        <div><label>只读团体名 (Community)</label><input type="text" value="${n.community||"public"}" onchange="CFG.snmp.nodes[${i}].community=this.value"></div>
+      </div>`}
+      <div style="display:flex;flex-wrap:wrap;gap:18px;margin-top:6px">
+        <label class="chk"><input type="checkbox" ${n.enabled?"checked":""} onchange="CFG.snmp.nodes[${i}].enabled=this.checked"> 启用此节点</label>
+        <label class="chk"><input type="checkbox" ${n.hide_core_temps!==false?"checked":""} onchange="CFG.snmp.nodes[${i}].hide_core_temps=this.checked"> 过滤单核 Core 冗余温度</label>
+        <label class="chk"><input type="checkbox" ${n.skip_export_mounts!==false?"checked":""} onchange="CFG.snmp.nodes[${i}].skip_export_mounts=this.checked"> 过滤 /export 重复挂载点</label>
+      </div>
+      <div id="test-res-${i}" class="mono" style="margin-top:8px;color:var(--accent)"></div>
+    </div>`;
+  }).join("");
+}
+
+function addNode() {
+  const idx = CFG.snmp.nodes.length + 1;
+  CFG.snmp.nodes.push({
+    id: `nas-${idx}`, name: `NAS-${idx}`, enabled: true, host: "", port: 161,
+    template: "linux_omv", version: "v3", security_level: "authPriv",
+    username: "framepad", auth_proto: "SHA", auth_pass: "", priv_proto: "AES", priv_pass: "",
+    community: "public", hide_core_temps: true, skip_export_mounts: true
+  });
+  renderSnmpTab();
+}
+function delNode(i) {
+  CFG.snmp.nodes.splice(i, 1);
+  renderSnmpTab();
+}
+
+async function testNode(i) {
+  const outEl = document.getElementById(`test-res-${i}`);
+  outEl.textContent = "正在执行实时 SNMP 采集测试...";
+  const res = await fetchJson("/api/nas/test", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      node: CFG.snmp.nodes[i],
+      timeout_sec: Number(document.getElementById("snmp_timeout").value || 2),
+      retries: Number(document.getElementById("snmp_retries").value || 1)
+    })
+  });
+  if (res.ok) {
+    const r = res.result;
+    outEl.style.color = "var(--green)";
+    outEl.textContent = `测试成功 (${res.elapsed_ms}ms)：CPU ${r.cpu}% | 内存 ${r.mem}% | 传感器 ${r.sensors.length} 个 | 存储卷 ${r.fs.length} 个 | 网卡 ${r.network.length} 个`;
+  } else {
+    outEl.style.color = "var(--red)";
+    outEl.textContent = "测试失败：" + (res.error || "未知错误");
+  }
+}
+
+function renderPhotoTab(meta) {
+  const p = CFG.photo;
+  document.getElementById("photo_port").value = p.listen_port;
+  document.getElementById("photo_prefix").value = p.web_prefix;
+  document.getElementById("photo_limit").value = p.default_limit;
+  document.getElementById("photo_sort").value = p.default_sort || "shuffle";
+  document.getElementById("photo_scan_hours").value = p.scan_interval_hours;
+  document.getElementById("photo_cache_sec").value = p.cache_max_age_sec;
+  document.getElementById("photo_roots").value = (p.roots || []).join("\n");
+  document.getElementById("photo_skip").value = (p.skip_dirs || []).join(", ");
+  document.getElementById("photo_exts").value = (p.allowed_exts || []).join(", ");
+  document.getElementById("photo_thumb_en").checked = p.thumb_enabled !== false;
+  document.getElementById("photo_thumb_w").value = p.thumb_max_width || 2048;
+  document.getElementById("photo_thumb_q").value = p.thumb_quality || 84;
+  document.getElementById("photo_thumb_mb").value = p.thumb_cache_max_mb || 512;
+  document.getElementById("photo_preload_n").value = p.preload_count ?? 12;
+  document.getElementById("photo_video_en").checked = p.video_enabled !== false;
+  document.getElementById("photo_video_roots").value = (p.video_roots || ["/media/video"]).join("\n");
+  document.getElementById("photo_video_ratio").value = p.video_ratio_pct ?? 15;
+  document.getElementById("photo_video_exts").value = (p.video_exts || [".mp4", ".mov", ".m4v", ".webm"]).join(", ");
+
+  const m = meta || {};
+  const ts = m.last_scan_at ? new Date(m.last_scan_at * 1000).toLocaleString() : "尚未扫描";
+  const scanBadge = m.scanning ? "（正在扫描...）" : "";
+  document.getElementById("photoStats").textContent =
+    `当前已索引照片：${m.total_count || 0} 张 · 视频：${m.video_count || 0} 个 · 缩略图缓存：${m.thumbs_count || 0} 张 (${m.thumbs_mb || 0} MB) · 上次扫描：${ts} (耗时 ${m.duration_sec || 0}s) ${scanBadge}`;
+}
+
+function renderSystemTab() {
+  const lg = CFG.local_glances;
+  document.getElementById("gl_enabled").checked = !!lg.enabled;
+  document.getElementById("gl_port").value = lg.port;
+  document.getElementById("gl_allow_fs").value = lg.allow_fs || "nfs,nfs4,cifs";
+  document.getElementById("gl_disable_webui").checked = lg.disable_webui !== false;
+
+  const adm = CFG.admin;
+  document.getElementById("adm_auth_enabled").checked = !!adm.auth_enabled;
+  document.getElementById("adm_user").value = adm.username || "admin";
+  document.getElementById("adm_pass").value = adm.password || "";
+}
+
+function collectConfig() {
+  CFG.snmp.listen_port = Number(document.getElementById("snmp_port").value || 61208);
+  CFG.snmp.poll_interval_sec = Number(document.getElementById("snmp_poll").value || 5);
+  CFG.snmp.timeout_sec = Number(document.getElementById("snmp_timeout").value || 2);
+  CFG.snmp.retries = Number(document.getElementById("snmp_retries").value || 1);
+  CFG.snmp.cpu_aggregate = document.getElementById("snmp_cpu_agg").value;
+  CFG.snmp.mem_aggregate = document.getElementById("snmp_mem_agg").value;
+
+  CFG.photo.listen_port = Number(document.getElementById("photo_port").value || 61209);
+  CFG.photo.web_prefix = document.getElementById("photo_prefix").value.trim() || "/framepad-photos";
+  CFG.photo.default_limit = Number(document.getElementById("photo_limit").value || 500);
+  CFG.photo.default_sort = document.getElementById("photo_sort").value;
+  CFG.photo.scan_interval_hours = Number(document.getElementById("photo_scan_hours").value || 2);
+  CFG.photo.cache_max_age_sec = Number(document.getElementById("photo_cache_sec").value || 604800);
+  CFG.photo.roots = document.getElementById("photo_roots").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  CFG.photo.skip_dirs = document.getElementById("photo_skip").value.split(",").map(s => s.trim()).filter(Boolean);
+  CFG.photo.allowed_exts = document.getElementById("photo_exts").value.split(",").map(s => s.trim()).filter(Boolean);
+  CFG.photo.thumb_enabled = document.getElementById("photo_thumb_en").checked;
+  CFG.photo.thumb_max_width = Number(document.getElementById("photo_thumb_w").value || 2048);
+  CFG.photo.thumb_quality = Number(document.getElementById("photo_thumb_q").value || 84);
+  CFG.photo.thumb_cache_max_mb = Number(document.getElementById("photo_thumb_mb").value || 512);
+  CFG.photo.preload_count = Number(document.getElementById("photo_preload_n").value || 12);
+  CFG.photo.video_enabled = document.getElementById("photo_video_en").checked;
+  CFG.photo.video_roots = document.getElementById("photo_video_roots").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  CFG.photo.video_ratio_pct = Number(document.getElementById("photo_video_ratio").value || 15);
+  CFG.photo.video_exts = document.getElementById("photo_video_exts").value.split(",").map(s => s.trim()).filter(Boolean);
+
+  CFG.local_glances.enabled = document.getElementById("gl_enabled").checked;
+  CFG.local_glances.port = Number(document.getElementById("gl_port").value || 61212);
+  CFG.local_glances.allow_fs = document.getElementById("gl_allow_fs").value.trim() || "nfs,nfs4,cifs";
+  CFG.local_glances.disable_webui = document.getElementById("gl_disable_webui").checked;
+
+  CFG.admin.auth_enabled = document.getElementById("adm_auth_enabled").checked;
+  CFG.admin.username = document.getElementById("adm_user").value.trim() || "admin";
+  CFG.admin.password = document.getElementById("adm_pass").value;
+}
+
+async function saveAllConfig() {
+  collectConfig();
+  const res = await fetchJson("/api/config", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ config: CFG })
+  });
+  if (res.ok) {
+    const warn = (res.warnings || []).join("；");
+    toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
+    loadOverview();
+  } else {
+    toast("保存失败：" + (res.error || "未知错误"), true);
+  }
+}
+
+async function ctlSvc(unit, action) {
+  const res = await fetchJson("/api/service", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ unit, action })
+  });
+  toast(res.ok ? `${unit} 已执行 ${action}` : `操作失败: ${res.error}`, !res.ok);
+  loadOverview();
+}
+
+async function triggerPhotoScan() {
+  const res = await fetchJson("/api/photos/scan", { method: "POST", body: "{}" });
+  toast(res.message || "已触发扫描");
+  setTimeout(loadOverview, 1200);
+}
+
+async function loadPhotoSamples() {
+  const res = await fetchJson("/api/photos/sample?count=8");
+  const el = document.getElementById("photoThumbs");
+  if (!res.ok) { toast("预览失败: " + res.error, true); return; }
+  el.innerHTML = res.urls.map(u => `<a href="${u}" target="_blank"><img src="${u}" loading="lazy"></a>`).join("");
+}
+
+async function loadProbeJson() {
+  const ep = document.getElementById("probeEp").value;
+  const res = await fetchJson("/api/probe-json?endpoint=" + encodeURIComponent(ep));
+  document.getElementById("probeJsonPre").textContent = JSON.stringify(res.data, null, 2);
+}
+
+async function loadLogs() {
+  const unit = document.getElementById("logUnit").value;
+  const res = await fetchJson("/api/logs?lines=80&unit=" + encodeURIComponent(unit));
+  document.getElementById("logsPre").textContent = res.logs || "(空)";
+}
+
+loadOverview();
+</script>
+</body>
+</html>

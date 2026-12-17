@@ -1,0 +1,1 @@
+# FramePad server configuration package.

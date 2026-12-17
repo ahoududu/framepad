@@ -19,7 +19,8 @@ class HaosAndBrightnessTest {
         {"entity_id":"sensor.room_temp","state":"23.4","attributes":{"device_class":"temperature","unit_of_measurement":"°C"}},
         {"entity_id":"sensor.room_hum","state":"48","attributes":{"device_class":"humidity","unit_of_measurement":"%"}},
         {"entity_id":"binary_sensor.desk_occupancy","state":"on","attributes":{}},
-        {"entity_id":"light.study_lamp","state":"on","attributes":{"friendly_name":"书房台灯"}},
+        {"entity_id":"light.study_lamp","state":"on","attributes":{"friendly_name":"书房台灯","brightness":128}},
+        {"entity_id":"climate.study_ac","state":"cool","attributes":{"friendly_name":"书房空调","temperature":25.5}},
         {"entity_id":"switch.tablet_charger","state":"off","attributes":{"friendly_name":"平板插座"}}
       ]
     """.trimIndent()
@@ -39,8 +40,24 @@ class HaosAndBrightnessTest {
     assertEquals(true, overview.isOccupied)
     assertEquals("off", overview.chargerSwitchState)
     assertEquals(1, overview.controls.size)
-    assertEquals(2, overview.allControllable.size)
+    assertEquals(3, overview.allControllable.size)
     assertEquals("书房台灯", overview.controls.first().friendlyName)
+    assertEquals(50, overview.controls.first().brightnessPct)
+    assertEquals("50%", overview.controls.first().extraLabel)
+    val ac = overview.allControllable.first { it.entityId == "climate.study_ac" }
+    assertEquals(25.5, ac.targetTempC ?: 0.0, 0.01)
+    assertEquals("25.5°C", ac.extraLabel)
+  }
+
+  @Test
+  fun `builds haos service_data payloads for light brightness and climate temp`() {
+    val client = HaosClient()
+    val lightPayload = client.buildCallServicePayload(11, "light.study_lamp", "light", "turn_on", """{"brightness_pct":75}""")
+    assertTrue(lightPayload.contains(""""service_data":{"brightness_pct":75}"""))
+    assertTrue(lightPayload.contains(""""entity_id":"light.study_lamp""""))
+    val acPayload = client.buildCallServicePayload(12, "climate.study_ac", "climate", "set_temperature", """{"temperature":26.0}""")
+    assertTrue(acPayload.contains(""""service":"set_temperature""""))
+    assertTrue(acPayload.contains(""""temperature":26.0"""))
   }
 
   @Test
@@ -52,9 +69,11 @@ class HaosAndBrightnessTest {
     val night = BrightnessScheduler.decide(LocalTime.of(1, 0), true, true, null)
     assertEquals(0.05f, night.brightnessFraction, 0.01f)
     assertFalse(night.keepScreenAwake)
+    assertTrue(night.isNightWindow)
 
     val dayUnoccupied = BrightnessScheduler.decide(LocalTime.of(14, 0), true, true, false)
     assertFalse(dayUnoccupied.keepScreenAwake)
+    assertFalse(dayUnoccupied.isNightWindow)
 
     val customCfg = FramePadConfig(dayStartHour = 9, dayBrightnessPct = 85, eveningStartHour = 19, eveningBrightnessPct = 30)
     val customDay = BrightnessScheduler.decide(LocalTime.of(10, 0), true, true, null, customCfg)

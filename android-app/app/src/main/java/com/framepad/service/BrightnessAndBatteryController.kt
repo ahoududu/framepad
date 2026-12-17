@@ -20,7 +20,8 @@ object BrightnessScheduler {
   data class ScheduleDecision(
     val brightnessFraction: Float,
     val keepScreenAwake: Boolean,
-    val periodLabel: String
+    val periodLabel: String,
+    val isNightWindow: Boolean
   )
 
   fun decide(
@@ -37,6 +38,7 @@ object BrightnessScheduler {
 
     val inDay = hour in dayStart until eveningStart
     val inEvening = hour in eveningStart until nightStart
+    val inNight = !inDay && !inEvening
 
     val (fraction, label) = when {
       !autoScheduleEnabled -> -1f to "系统亮度"
@@ -52,7 +54,7 @@ object BrightnessScheduler {
       !autoScheduleEnabled -> true
       else -> inDay || inEvening
     }
-    return ScheduleDecision(fraction, keepAwake, label)
+    return ScheduleDecision(fraction, keepAwake, label, inNight)
   }
 }
 

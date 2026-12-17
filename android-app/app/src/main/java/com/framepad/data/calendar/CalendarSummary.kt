@@ -38,16 +38,31 @@ data class AgendaEvent(
   val date: LocalDate,
   val timeLabel: String = "全天",
   val daysRemaining: Long,
-  val isCustom: Boolean = false
+  val isCustom: Boolean = false,
+  val repeatRule: EventRepeatRule = EventRepeatRule.NONE,
+  val baseTitle: String = title
 )
+
+@Serializable
+enum class EventRepeatRule(val label: String) {
+  NONE("仅一次"),
+  WEEKLY("每周"),
+  MONTHLY("每月"),
+  YEARLY("每年")
+}
 
 @Serializable
 data class CustomEventRecord(
   val id: String,
   val title: String,
   val isoDate: String,
-  val timeLabel: String = "全天"
-)
+  val timeLabel: String = "全天",
+  val repeatYearly: Boolean = false,
+  val repeatRule: EventRepeatRule = if (repeatYearly) EventRepeatRule.YEARLY else EventRepeatRule.NONE
+) {
+  val effectiveRule: EventRepeatRule
+    get() = if (repeatRule != EventRepeatRule.NONE) repeatRule else if (repeatYearly) EventRepeatRule.YEARLY else EventRepeatRule.NONE
+}
 
 object CalendarSummary {
   private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
@@ -64,11 +79,15 @@ object CalendarSummary {
     "01-01" to "元旦",
     "02-14" to "情人节",
     "03-08" to "妇女节",
+    "03-12" to "植树节",
     "04-04" to "清明",
     "04-05" to "清明",
     "05-01" to "劳动节",
+    "05-04" to "青年节",
     "06-01" to "儿童节",
+    "09-10" to "教师节",
     "10-01" to "国庆节",
+    "12-24" to "平安夜",
     "12-25" to "圣诞节"
   )
 
@@ -99,9 +118,24 @@ object CalendarSummary {
     val firstDay = month.atDay(1)
     val startOffset = firstDay.dayOfWeek.value - 1
     val gridStart = firstDay.minusDays(startOffset.toLong())
-    val eventDates = events.map { it.date }.toSet()
+    return buildGridRange(gridStart, 42, month.monthValue, events, today)
+  }
 
-    return (0 until 42).map { i ->
+  fun buildWeekStrip(referenceDate: LocalDate, events: List<AgendaEvent>, today: LocalDate = LocalDate.now()): List<CalendarDayCell> {
+    val startOffset = referenceDate.dayOfWeek.value - 1
+    val weekStart = referenceDate.minusDays(startOffset.toLong())
+    return buildGridRange(weekStart, 7, referenceDate.monthValue, events, today)
+  }
+
+  private fun buildGridRange(
+    gridStart: LocalDate,
+    count: Int,
+    focusMonthValue: Int,
+    events: List<AgendaEvent>,
+    today: LocalDate
+  ): List<CalendarDayCell> {
+    val eventDates = events.map { it.date }.toSet()
+    return (0 until count).map { i ->
       val d = gridStart.plusDays(i.toLong())
       val (_, fest) = describeLunar(d)
       val shortLunar = runCatching {
@@ -112,7 +146,7 @@ object CalendarSummary {
       }.getOrDefault("")
       CalendarDayCell(
         date = d,
-        inCurrentMonth = d.month == month.month,
+        inCurrentMonth = d.monthValue == focusMonthValue,
         isToday = d == today,
         lunarLabel = fest ?: shortLunar,
         badgeLabel = fest,
@@ -139,20 +173,93 @@ object CalendarSummary {
     return list.sortedBy { it.daysRemaining }
   }
 
+  private val solarTermNames = arrayOf(
+    "小寒", "大寒", "立春", "雨水", "惊蛰", "春分",
+    "清明", "谷雨", "立夏", "小满", "芒种", "夏至",
+    "小暑", "大暑", "立秋", "处暑", "白露", "秋分",
+    "寒露", "霜降", "立冬", "小雪", "大雪", "冬至"
+  )
+
+  private val solarTermMinutes = longArrayOf(
+    0L, 21208L, 42467L, 63836L, 85337L, 107014L,
+    128867L, 150921L, 173149L, 195551L, 218072L, 240693L,
+    263343L, 285989L, 308563L, 331033L, 353350L, 375494L,
+    397447L, 419210L, 440795L, 462224L, 483532L, 504758L
+  )
+
+  // Base instant 1900-01-06T02:05:00Z in epoch millis (-2208549300000L) adjusted to UTC+8
+  private const val SOLAR_TERM_BASE_MS = -2208549300000L
+  private const val TROPICAL_YEAR_MS = 31556925974.7
+  private val chinaOffset = java.time.ZoneOffset.ofHours(8)
+
+  fun solarTermForDate(date: LocalDate): String? {
+    val year = date.year
+    if (year !in 1900..2100) return null
+    val baseOffset = (year - 1900) * TROPICAL_YEAR_MS
+    for (idx in solarTermMinutes.indices) {
+      val instantMs = (SOLAR_TERM_BASE_MS + baseOffset + solarTermMinutes[idx] * 60_000.0).toLong()
+      val termDate = java.time.Instant.ofEpochMilli(instantMs).atOffset(chinaOffset).toLocalDate()
+      if (termDate == date) return solarTermNames[idx]
+    }
+    return null
+  }
+
   fun customRecordsToAgenda(records: List<CustomEventRecord>, today: LocalDate = LocalDate.now()): List<AgendaEvent> {
     return records.mapNotNull { rec ->
       val parsed = runCatching { LocalDate.parse(rec.isoDate) }.getOrNull() ?: return@mapNotNull null
-      val diff = ChronoUnit.DAYS.between(today, parsed)
+      val rule = rec.effectiveRule
+      val targetDate = nextOccurrenceDate(parsed, rule, today)
+      val diff = ChronoUnit.DAYS.between(today, targetDate)
       if (diff < -1) return@mapNotNull null
+      val titleSuffix = when (rule) {
+        EventRepeatRule.NONE -> ""
+        EventRepeatRule.WEEKLY -> " · 每周"
+        EventRepeatRule.MONTHLY -> " · 每月"
+        EventRepeatRule.YEARLY -> " · 周年"
+      }
       AgendaEvent(
         id = rec.id,
-        title = rec.title,
-        date = parsed,
+        title = "${rec.title}$titleSuffix",
+        date = targetDate,
         timeLabel = rec.timeLabel.ifBlank { "全天" },
         daysRemaining = diff.coerceAtLeast(0),
-        isCustom = true
+        isCustom = true,
+        repeatRule = rule,
+        baseTitle = rec.title
       )
-    }.sortedBy { it.daysRemaining }
+    }.sortedWith(compareBy<AgendaEvent> { it.daysRemaining }.thenBy { it.timeLabel })
+  }
+
+  internal fun nextOccurrenceDate(anchor: LocalDate, rule: EventRepeatRule, today: LocalDate): LocalDate {
+    if (!anchor.isBefore(today)) return anchor
+    return when (rule) {
+      EventRepeatRule.NONE -> anchor
+      EventRepeatRule.WEEKLY -> {
+        val daysBetween = ChronoUnit.DAYS.between(anchor, today)
+        val weeks = (daysBetween + 6) / 7
+        anchor.plusWeeks(weeks)
+      }
+      EventRepeatRule.MONTHLY -> {
+        val monthsBetween = ChronoUnit.MONTHS.between(YearMonth.from(anchor), YearMonth.from(today)).coerceAtLeast(0)
+        var cand = clampDayOfMonth(today.year, today.monthValue, anchor.dayOfMonth)
+        if (cand.isBefore(today)) {
+          val nextYm = YearMonth.from(today).plusMonths(1)
+          cand = clampDayOfMonth(nextYm.year, nextYm.monthValue, anchor.dayOfMonth)
+        } else if (monthsBetween == 0L) {
+          cand = anchor
+        }
+        cand
+      }
+      EventRepeatRule.YEARLY -> {
+        val thisYear = clampDayOfMonth(today.year, anchor.monthValue, anchor.dayOfMonth)
+        if (thisYear.isBefore(today)) clampDayOfMonth(today.year + 1, anchor.monthValue, anchor.dayOfMonth) else thisYear
+      }
+    }
+  }
+
+  private fun clampDayOfMonth(year: Int, month: Int, desiredDay: Int): LocalDate {
+    val ym = YearMonth.of(year, month)
+    return LocalDate.of(year, month, desiredDay.coerceIn(1, ym.lengthOfMonth()))
   }
 
   private val springFestivalDates = listOf(
@@ -279,7 +386,8 @@ object CalendarSummary {
     }
     val solarKey = "%02d-%02d".format(date.monthValue, date.dayOfMonth)
     val solarFest = solarFestivals[solarKey]
-    return lunarFull to (lunarFest ?: solarFest)
+    val term = solarTermForDate(date)
+    return lunarFull to (lunarFest ?: solarFest ?: term)
   }
 
   private fun chineseCalendarFor(date: LocalDate): ChineseCalendar? {

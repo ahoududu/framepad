@@ -87,14 +87,42 @@ internal sealed class TrayAppContext : ApplicationContext
         switch (cmd.Cmd)
         {
             case "media_play_pause":
-                keybd_event(0xB3, 0, 0, UIntPtr.Zero); // VK_MEDIA_PLAY_PAUSE
-                keybd_event(0xB3, 0, 2, UIntPtr.Zero);
+                TapVirtualKey(0xB3); // VK_MEDIA_PLAY_PAUSE
+                break;
+            case "media_next":
+                TapVirtualKey(0xB0); // VK_MEDIA_NEXT_TRACK
+                break;
+            case "media_prev":
+                TapVirtualKey(0xB1); // VK_MEDIA_PREV_TRACK
+                break;
+            case "volume_mute":
+                TapVirtualKey(0xAD); // VK_VOLUME_MUTE
+                break;
+            case "volume_set":
+                if (cmd.Value is int target && target is >= 0 and <= 100)
+                {
+                    SetMasterVolumeApprox(target);
+                }
                 break;
             case "lock_screen":
                 LockWorkStation();
                 break;
         }
         return Task.CompletedTask;
+    }
+
+    private static void TapVirtualKey(byte vk)
+    {
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
+    }
+
+    private static void SetMasterVolumeApprox(int targetPercent)
+    {
+        // Step down 50 times (0..100 in increments of 2) then step up to targetPercent
+        for (var i = 0; i < 50; i++) TapVirtualKey(0xAE); // VK_VOLUME_DOWN
+        var steps = (targetPercent + 1) / 2;
+        for (var i = 0; i < steps; i++) TapVirtualKey(0xAF); // VK_VOLUME_UP
     }
 
     [DllImport("user32.dll")]

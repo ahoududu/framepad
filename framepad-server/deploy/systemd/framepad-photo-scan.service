@@ -1,0 +1,12 @@
+[Unit]
+Description=FramePad Photo Catalog Scanner
+After=remote-fs.target network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+WorkingDirectory=__FRAMEPAD_HOME__
+Environment=FRAMEPAD_HOME=__FRAMEPAD_HOME__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__PYTHON_BIN__ __FRAMEPAD_HOME__/services/photo_server.py --scan

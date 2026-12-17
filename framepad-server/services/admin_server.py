@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+import argparse
+import base64
+import importlib.util
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from config.shared_config import CACHE_DIR, SERVICES_DIR, STATIC_DIR, ensure_config, save_config
+
+STATIC_INDEX = os.path.join(STATIC_DIR, "index.html")
+PHOTO_META = os.path.join(CACHE_DIR, "meta.json")
+PHOTO_CATALOG = os.path.join(CACHE_DIR, "catalog.txt")
+THUMBS_DIR = os.path.join(CACHE_DIR, "thumbs")
+SNMP_SCRIPT = os.path.join(SERVICES_DIR, "nas_snmp_bridge.py")
+PHOTO_SCRIPT = os.path.join(SERVICES_DIR, "photo_server.py")
+
+MANAGED_UNITS = [
+    "framepad-nas-snmp.service",
+    "framepad-photo-index.service",
+    "framepad-photo-scan.timer",
+    "framepad-photo-scan.service",
+    "glances.service",
+    "nginx.service",
+]
+
+SCAN_LOCK = threading.Lock()
+SCAN_STATE = {"running": False, "last_error": ""}
+
+_snmp_spec = importlib.util.spec_from_file_location("framepad_nas_snmp", SNMP_SCRIPT)
+_snmp_mod = importlib.util.module_from_spec(_snmp_spec)
+_snmp_spec.loader.exec_module(_snmp_mod)
+
+_photo_spec = importlib.util.spec_from_file_location("framepad_photo_server", PHOTO_SCRIPT)
+_photo_mod = importlib.util.module_from_spec(_photo_spec)
+_photo_spec.loader.exec_module(_photo_mod)
+
+
+def run_cmd(cmd: list[str], timeout: int = 15) -> tuple[int, str, str]:
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def unit_exists(unit: str) -> bool:
+    rc, out, _ = run_cmd(["systemctl", "list-unit-files", unit, "--no-legend"])
+    return rc == 0 and bool(out.strip())
+
+
+def get_unit_status(unit: str) -> dict:
+    rc, out, err = run_cmd([
+        "systemctl",
+        "show",
+        unit,
+        "--property=Id,ActiveState,SubState,UnitFileState,MainPID,MemoryCurrent,ActiveEnterTimestamp",
+    ])
+    info = {
+        "unit": unit,
+        "active": False,
+        "ActiveState": "unknown",
+        "SubState": "",
+        "UnitFileState": "",
+        "MainPID": "0",
+        "memory_mb": 0.0,
+    }
+    if rc != 0:
+        info["error"] = err
+        return info
+    for line in out.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            info[k] = v
+    info["active"] = info.get("ActiveState") == "active"
+    try:
+        mem_b = int(info.get("MemoryCurrent", "0") or 0)
+        if 0 < mem_b < 2**60:
+            info["memory_mb"] = round(mem_b / (1024 * 1024), 1)
+    except ValueError:
+        pass
+    return info
+
+
+def get_host_stats(cfg: dict | None = None) -> dict:
+    photo = (cfg or ensure_config()).get("photo", {})
+    df_targets = ["/"]
+    for p in list(photo.get("roots", [])) + list(photo.get("video_roots", [])):
+        p_str = str(p).strip()
+        if p_str and os.path.exists(p_str) and p_str not in df_targets:
+            df_targets.append(p_str)
+    rc_df, df_out, _ = run_cmd(["df", "-h", *df_targets])
+    mounts = []
+    seen_mounts = set()
+    if rc_df == 0:
+        for line in df_out.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 6:
+                mnt = parts[5]
+                if mnt in seen_mounts:
+                    continue
+                seen_mounts.add(mnt)
+                mounts.append({
+                    "fs": parts[0],
+                    "size": parts[1],
+                    "used": parts[2],
+                    "avail": parts[3],
+                    "pct": parts[4],
+                    "mount": mnt,
+                })
+    with open("/proc/loadavg", "r", encoding="utf-8") as f:
+        load = " ".join(f.read().split()[:3])
+    mem_total_kb = mem_avail_kb = 0
+    with open("/proc/meminfo", "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                mem_total_kb = int(line.split()[1])
+            elif line.startswith("MemAvailable:"):
+                mem_avail_kb = int(line.split()[1])
+    mem_used_mb = round((mem_total_kb - mem_avail_kb) / 1024.0, 1)
+    mem_total_mb = round(mem_total_kb / 1024.0, 1)
+    return {"loadavg": load, "mem_used_mb": mem_used_mb, "mem_total_mb": mem_total_mb, "mounts": mounts}
+
+
+def get_photo_meta() -> dict:
+    meta = {"total_count": 0, "video_count": 0, "per_root_counts": {}, "last_scan_at": 0, "duration_sec": 0, "catalog_bytes": 0}
+    if os.path.exists(PHOTO_META):
+        try:
+            with open(PHOTO_META, "r", encoding="utf-8") as f:
+                meta.update(json.load(f))
+        except Exception:
+            pass
+    elif os.path.exists(PHOTO_CATALOG):
+        with open(PHOTO_CATALOG, "r", encoding="utf-8") as f:
+            meta["total_count"] = sum(1 for line in f if line.strip())
+        meta["catalog_bytes"] = os.path.getsize(PHOTO_CATALOG)
+    meta["scanning"] = SCAN_STATE["running"]
+    meta["scan_error"] = SCAN_STATE["last_error"]
+    t_cnt = 0
+    t_bytes = 0
+    if os.path.isdir(THUMBS_DIR):
+        for r, _, fs in os.walk(THUMBS_DIR):
+            for fn in fs:
+                if not fn.endswith(".tmp"):
+                    t_cnt += 1
+                    try:
+                        t_bytes += os.path.getsize(os.path.join(r, fn))
+                    except OSError:
+                        pass
+    meta["thumbs_count"] = t_cnt
+    meta["thumbs_mb"] = round(t_bytes / (1024 * 1024), 1)
+    return meta
+
+
+def fetch_local_json(port: int, path: str) -> dict | list | None:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=2.5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def render_nginx_files(cfg: dict) -> list[str]:
+    warnings = []
+    photo = cfg.get("photo", {})
+    roots = [str(r).rstrip("/") for r in photo.get("roots", ["/media/photo"]) if str(r).strip()]
+    if not roots:
+        roots = ["/media/photo"]
+    web_prefix = "/" + str(photo.get("web_prefix", "/framepad-photos")).strip("/")
+    if web_prefix == "/":
+        web_prefix = "/framepad-photos"
+    photo_port = int(photo.get("listen_port", 61209) or 61209)
+    max_age = max(0, int(photo.get("cache_max_age_sec", 604800) or 0))
+    video_roots = [str(r).rstrip("/") for r in photo.get("video_roots", ["/media/video"]) if str(r).strip()]
+
+    snippet_path = "/etc/nginx/snippets/framepad-photo-locations.conf"
+    site_path = "/etc/nginx/conf.d/framepad-photo.conf"
+    kodbox_path = "/etc/nginx/conf.d/kodbox.conf"
+
+    os.makedirs(os.path.dirname(snippet_path), exist_ok=True)
+    os.makedirs(os.path.dirname(site_path), exist_ok=True)
+
+    old_snippet = open(snippet_path, "rb").read() if os.path.exists(snippet_path) else None
+    old_site = open(site_path, "rb").read() if os.path.exists(site_path) else None
+
+    media_blocks_prefixed = []
+    media_blocks_root = []
+    for idx, r in enumerate(roots):
+        if not os.path.isdir(r):
+            warnings.append(f"照片目录不存在：{r}")
+        seg = "media" if idx == 0 else f"media-{idx}"
+        cache_p = (
+            f'    expires {max_age}s;\n    add_header Cache-Control "public, max-age={max_age}";'
+            if max_age > 0
+            else '    add_header Cache-Control "no-cache";'
+        )
+        cache_r = (
+            f'        expires {max_age}s;\n        add_header Cache-Control "public, max-age={max_age}";'
+            if max_age > 0
+            else '        add_header Cache-Control "no-cache";'
+        )
+        media_blocks_prefixed.append(
+            f"location {web_prefix}/{seg}/ {{\n"
+            f"    alias {r}/;\n"
+            f"    autoindex off;\n"
+            f"    sendfile on;\n"
+            f"    tcp_nopush on;\n"
+            f"{cache_p}\n"
+            f"}}"
+        )
+        media_blocks_root.append(
+            f"    location /{seg}/ {{\n"
+            f"        alias {r}/;\n"
+            f"        autoindex off;\n"
+            f"        sendfile on;\n"
+            f"        tcp_nopush on;\n"
+            f"{cache_r}\n"
+            f"    }}"
+        )
+
+    for idx, vr in enumerate(video_roots):
+        if not os.path.isdir(vr):
+            warnings.append(f"视频目录不存在：{vr}")
+        seg = "video" if idx == 0 else f"video-{idx}"
+        media_blocks_prefixed.append(
+            f"location {web_prefix}/{seg}/ {{\n"
+            f"    alias {vr}/;\n"
+            f"    autoindex off;\n"
+            f"    sendfile on;\n"
+            f"    tcp_nopush on;\n"
+            f"    expires 7d;\n"
+            f'    add_header Cache-Control "public, max-age=604800";\n'
+            f"}}"
+        )
+        media_blocks_root.append(
+            f"    location /{seg}/ {{\n"
+            f"        alias {vr}/;\n"
+            f"        autoindex off;\n"
+            f"        sendfile on;\n"
+            f"        tcp_nopush on;\n"
+            f"        expires 7d;\n"
+            f'        add_header Cache-Control "public, max-age=604800";\n'
+            f"    }}"
+        )
+
+    snippet_txt = f"""location = {web_prefix}/ {{
+    proxy_pass http://127.0.0.1:61210/photos.txt$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/photos.txt {{
+    proxy_pass http://127.0.0.1:61210/photos.txt$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/health {{
+    proxy_pass http://127.0.0.1:61210/health;
+}}
+
+location {web_prefix}/thumb/ {{
+    proxy_pass http://127.0.0.1:61210;
+    proxy_set_header Host $http_host;
+}}
+
+location = /framepad-admin {{
+    return 301 /framepad-admin/;
+}}
+
+location /framepad-admin/ {{
+    proxy_pass http://127.0.0.1:61211/;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /framepad-admin;
+}}
+
+{chr(10).join(media_blocks_prefixed)}
+"""
+
+    site_txt = f"""server {{
+    listen {photo_port};
+    listen [::]:{photo_port};
+    server_name _;
+    charset utf-8;
+
+    location = / {{
+        proxy_pass http://127.0.0.1:61210/photos.txt$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /photos.txt {{
+        proxy_pass http://127.0.0.1:61210/photos.txt$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /health {{
+        proxy_pass http://127.0.0.1:61210/health;
+    }}
+
+    location /thumb/ {{
+        proxy_pass http://127.0.0.1:61210;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /admin {{
+        return 301 /admin/;
+    }}
+
+    location /admin/ {{
+        proxy_pass http://127.0.0.1:61211/;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix /admin;
+    }}
+
+{chr(10).join(media_blocks_root)}
+}}
+"""
+
+    with open(snippet_path, "w", encoding="utf-8") as f:
+        f.write(snippet_txt)
+    with open(site_path, "w", encoding="utf-8") as f:
+        f.write(site_txt)
+
+    if os.path.exists(kodbox_path):
+        kb = open(kodbox_path, "rb").read()
+        if b"framepad-photo-locations.conf" not in kb:
+            kb2 = kb.replace(b"    location / {", b"    include /etc/nginx/snippets/framepad-photo-locations.conf;\n\n    location / {")
+            open(kodbox_path, "wb").write(kb2)
+
+    rc, _, err = run_cmd(["nginx", "-t"])
+    if rc != 0:
+        if old_snippet is not None:
+            open(snippet_path, "wb").write(old_snippet)
+        if old_site is not None:
+            open(site_path, "wb").write(old_site)
+        raise RuntimeError(f"nginx 配置校验失败，已回滚：{err}")
+    run_cmd(["systemctl", "reload", "nginx"])
+    return warnings
+
+
+def apply_timer_and_glances(old_cfg: dict, new_cfg: dict) -> list[str]:
+    warnings = []
+    scan_hours = max(1, int(new_cfg["photo"].get("scan_interval_hours", 2) or 2))
+    old_hours = int(old_cfg["photo"].get("scan_interval_hours", 2) or 2)
+    if scan_hours != old_hours or not os.path.exists("/etc/systemd/system/framepad-photo-scan.timer.d/override.conf"):
+        os.makedirs("/etc/systemd/system/framepad-photo-scan.timer.d", exist_ok=True)
+        with open("/etc/systemd/system/framepad-photo-scan.timer.d/override.conf", "w", encoding="utf-8") as f:
+            f.write(f"[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec={scan_hours}h\n")
+        run_cmd(["systemctl", "daemon-reload"])
+        run_cmd(["systemctl", "restart", "framepad-photo-scan.timer"])
+
+    snmp_port = int(new_cfg["snmp"].get("listen_port", 61208) or 61208)
+    old_snmp_port = int(old_cfg["snmp"].get("listen_port", 61208) or 61208)
+    if snmp_port != old_snmp_port:
+        run_cmd(["systemctl", "restart", "framepad-nas-snmp.service"])
+
+    lg = new_cfg.get("local_glances", {})
+    lg_enabled = bool(lg.get("enabled", False))
+    lg_port = int(lg.get("port", 61212) or 61212)
+    photo_port = int(new_cfg["photo"].get("listen_port", 61209) or 61209)
+
+    if lg_enabled and lg_port in (snmp_port, photo_port, 61210, 61211, 80, 443):
+        warnings.append(f"本机 Glances 端口 {lg_port} 与其他服务冲突，未自动启动 Glances")
+        return warnings
+
+    if not unit_exists("glances.service"):
+        if lg_enabled:
+            warnings.append("系统未安装 glances.service，请先安装 glances 软件包后再启用本机监控")
+        return warnings
+
+    if os.path.exists("/etc/glances/glances.conf"):
+        allow_fs = str(lg.get("allow_fs", "nfs,nfs4,cifs") or "nfs,nfs4,cifs").strip()
+        gconf = open("/etc/glances/glances.conf", "r", encoding="utf-8").read()
+        gconf2 = re.sub(r"(?m)^allow=.*$", f"allow={allow_fs}", gconf)
+        if gconf2 != gconf:
+            open("/etc/glances/glances.conf", "w", encoding="utf-8").write(gconf2)
+
+    os.makedirs("/etc/systemd/system/glances.service.d", exist_ok=True)
+    web_flag = " --disable-webui" if lg.get("disable_webui", True) else ""
+    with open("/etc/systemd/system/glances.service.d/override.conf", "w", encoding="utf-8") as f:
+        f.write(
+            f"[Service]\nExecStart=\n"
+            f"ExecStart=/usr/bin/glances -w{web_flag} -B 0.0.0.0 -p {lg_port}\n"
+            f"Restart=always\nRestartSec=3\n"
+        )
+    run_cmd(["systemctl", "daemon-reload"])
+    if lg_enabled:
+        run_cmd(["systemctl", "enable", "--now", "glances.service"])
+        run_cmd(["systemctl", "restart", "glances.service"])
+    else:
+        run_cmd(["systemctl", "disable", "--now", "glances.service"])
+    return warnings
+
+
+def trigger_photo_scan_async() -> bool:
+    if SCAN_STATE["running"]:
+        return False
+
+    def _worker():
+        with SCAN_LOCK:
+            SCAN_STATE["running"] = True
+            SCAN_STATE["last_error"] = ""
+            try:
+                _photo_mod.scan_catalog()
+            except Exception as exc:
+                SCAN_STATE["last_error"] = str(exc)
+            finally:
+                SCAN_STATE["running"] = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
+
+
+class AdminHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args) -> None:
+        return
+
+    def _check_auth(self) -> bool:
+        cfg = ensure_config().get("admin", {})
+        if not cfg.get("auth_enabled") or not cfg.get("password"):
+            return True
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode("utf-8")
+                user, pw = decoded.split(":", 1)
+                if user == cfg.get("username", "admin") and pw == cfg.get("password"):
+                    return True
+            except Exception:
+                pass
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="FramePad Server Admin"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Unauthorized")
+        return False
+
+    def _send_json(self, payload: dict | list, status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(min(length, 1024 * 1024))
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self) -> None:
+        if not self._check_auth():
+            return
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+
+        if path in ("/", "/index.html"):
+            with open(STATIC_INDEX, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/overview":
+            cfg = ensure_config()
+            snmp_port = int(cfg["snmp"].get("listen_port", 61208) or 61208)
+            services = [get_unit_status(u) for u in MANAGED_UNITS]
+            snmp_summary = fetch_local_json(snmp_port, "/api/4/summary")
+            self._send_json({
+                "ok": True,
+                "config": cfg,
+                "host": get_host_stats(cfg),
+                "services": services,
+                "snmp_summary": snmp_summary,
+                "photo_meta": get_photo_meta(),
+            })
+            return
+
+        if path == "/api/config":
+            self._send_json({"ok": True, "config": ensure_config()})
+            return
+
+        if path == "/api/probe-json":
+            cfg = ensure_config()
+            snmp_port = int(cfg["snmp"].get("listen_port", 61208) or 61208)
+            ep = qs.get("endpoint", ["summary"])[0]
+            if ep not in ("summary", "quicklook", "sensors", "fs", "network"):
+                self._send_json({"ok": False, "error": "invalid endpoint"}, 400)
+                return
+            data = fetch_local_json(snmp_port, f"/api/4/{ep}")
+            self._send_json({"ok": data is not None, "endpoint": f"/api/4/{ep}", "data": data})
+            return
+
+        if path == "/api/photos/sample":
+            cfg = ensure_config()
+            count = max(1, min(12, int(qs.get("count", ["8"])[0] or 8)))
+            prefix = "/" + str(cfg["photo"].get("web_prefix", "/framepad-photos")).strip("/")
+            host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or socket.gethostname()
+            proto = self.headers.get("X-Forwarded-Proto") or "http"
+            via_prefix = self.headers.get("X-Forwarded-Prefix", "")
+            req_prefix = "" if via_prefix == "/admin" else prefix
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:61210/photos.txt?limit={count}&video=0", timeout=3) as resp:
+                    lines = [ln.strip() for ln in resp.read().decode("utf-8").splitlines() if ln.strip()]
+                urls = []
+                for ln in lines:
+                    p = urlparse(ln).path
+                    urls.append(f"{proto}://{host_hdr}{req_prefix}{p}")
+                self._send_json({"ok": True, "urls": urls})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc), "urls": []})
+            return
+
+        if path == "/api/logs":
+            unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
+            if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
+                self._send_json({"ok": False, "error": "unknown unit"}, 400)
+                return
+            lines = max(10, min(200, int(qs.get("lines", ["60"])[0] or 60)))
+            rc, out, err = run_cmd(["journalctl", "-u", unit, "-n", str(lines), "--no-pager"])
+            self._send_json({"ok": rc == 0, "unit": unit, "logs": out or err})
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        if not self._check_auth():
+            return
+        path = urlparse(self.path).path
+
+        if path == "/api/config":
+            try:
+                old_cfg = ensure_config()
+                body = self._read_json()
+                new_cfg = body.get("config", body)
+                saved = save_config(new_cfg)
+                warnings = []
+                warnings.extend(render_nginx_files(saved))
+                warnings.extend(apply_timer_and_glances(old_cfg, saved))
+                self._send_json({"ok": True, "config": saved, "warnings": warnings})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/nas/test":
+            try:
+                body = self._read_json()
+                node = body.get("node", body)
+                cfg = ensure_config().get("snmp", {})
+                timeout_sec = int(body.get("timeout_sec", cfg.get("timeout_sec", 2)) or 2)
+                retries = int(body.get("retries", cfg.get("retries", 1)) or 1)
+                t0 = time.time()
+                res = _snmp_mod.poll_node(node, timeout_sec, retries)
+                self._send_json({"ok": True, "elapsed_ms": int((time.time() - t0) * 1000), "result": res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 200)
+            return
+
+        if path == "/api/photos/scan":
+            started = trigger_photo_scan_async()
+            self._send_json({
+                "ok": True,
+                "started": started,
+                "message": "已触发后台全量扫描" if started else "扫描任务正在进行中",
+            })
+            return
+
+        if path == "/api/service":
+            try:
+                body = self._read_json()
+                unit = body.get("unit", "")
+                action = body.get("action", "")
+                if unit not in MANAGED_UNITS:
+                    self._send_json({"ok": False, "error": "不允许操作的单元"}, 400)
+                    return
+                if action not in ("start", "stop", "restart", "enable", "disable"):
+                    self._send_json({"ok": False, "error": "不支持的操作"}, 400)
+                    return
+                rc, _, err = run_cmd(["systemctl", action, unit], timeout=20)
+                self._send_json({"ok": rc == 0, "unit": unit, "action": action, "error": err, "status": get_unit_status(unit)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--init-nginx", action="store_true", help="Render nginx config, reload nginx, and exit")
+    args = parser.parse_args()
+
+    cfg = ensure_config()
+    warnings = render_nginx_files(cfg)
+    for w in warnings:
+        print(f"[warn] {w}", flush=True)
+    if args.init_nginx:
+        return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 61211), AdminHandler)
+    print("FramePad Server Admin listening on 127.0.0.1:61211", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

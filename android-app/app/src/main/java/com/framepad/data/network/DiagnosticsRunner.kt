@@ -52,12 +52,12 @@ object DiagnosticsRunner {
     val ms = System.currentTimeMillis() - start
     return when (res) {
       is SourceState.Online -> if (res.data.probeReady) {
-        ProbeDiagnosticResult("OMV NAS", config.omvBaseUrl, true, ms, "Glances 正常 (CPU ${res.data.cpuPercent}%)")
+        ProbeDiagnosticResult("存储 NAS", config.omvBaseUrl, true, ms, "探针正常 (CPU ${res.data.cpuPercent}%)")
       } else {
-        ProbeDiagnosticResult("OMV NAS", config.omvWorkbenchUrl, true, ms, "Workbench 可达，待启 Glances :61208")
+        ProbeDiagnosticResult("存储 NAS", config.omvWorkbenchUrl, true, ms, "管理页可达，待启探针 :61208")
       }
-      is SourceState.Offline -> ProbeDiagnosticResult("OMV NAS", config.omvBaseUrl, false, ms, res.reason)
-      else -> ProbeDiagnosticResult("OMV NAS", "未配置", false, ms, "未配置 OMV 地址")
+      is SourceState.Offline -> ProbeDiagnosticResult("存储 NAS", config.omvBaseUrl, false, ms, res.reason)
+      else -> ProbeDiagnosticResult("存储 NAS", "未配置", false, ms, "未配置 NAS 探针地址")
     }
   }
 

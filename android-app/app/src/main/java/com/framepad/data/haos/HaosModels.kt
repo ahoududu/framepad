@@ -10,7 +10,9 @@ data class HaosControlEntity(
   val friendlyName: String,
   val domain: String,
   val state: String,
-  val extraLabel: String? = null
+  val extraLabel: String? = null,
+  val brightnessPct: Int? = null,
+  val targetTempC: Double? = null
 ) {
   val isActive: Boolean
     get() = state.equals("on", true) || state.equals("heat", true) || state.equals("cool", true) || state.equals("auto", true)

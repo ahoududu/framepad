@@ -143,6 +143,17 @@ function handleClientCommand(raw) {
     const msg = JSON.parse(raw);
     if (msg.cmd === 'media_play_pause') {
       exec('powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]179)"');
+    } else if (msg.cmd === 'media_next') {
+      exec('powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]176)"');
+    } else if (msg.cmd === 'media_prev') {
+      exec('powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]177)"');
+    } else if (msg.cmd === 'volume_mute') {
+      exec('powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]173)"');
+    } else if (msg.cmd === 'volume_set' && typeof msg.value === 'number') {
+      const target = Math.max(0, Math.min(100, Math.round(msg.value)));
+      const steps = Math.round(target / 2);
+      const script = `$w = New-Object -ComObject WScript.Shell; 1..50 | ForEach-Object { $w.SendKeys([char]174) }; if (${steps} -gt 0) { 1..${steps} | ForEach-Object { $w.SendKeys([char]175) } }`;
+      exec(`powershell -NoProfile -Command "${script}"`);
     } else if (msg.cmd === 'lock_screen') {
       exec('rundll32.exe user32.dll,LockWorkStation');
     }
@@ -157,17 +168,6 @@ setInterval(() => {
     }
   }
 }, 1500);
-
-function handleClientCommand(raw) {
-  try {
-    const msg = JSON.parse(raw);
-    if (msg.cmd === 'media_play_pause') {
-      exec('powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]179)"');
-    } else if (msg.cmd === 'lock_screen') {
-      exec('rundll32.exe user32.dll,LockWorkStation');
-    }
-  } catch {}
-}
 
 setInterval(() => {
   const msg = Buffer.from(JSON.stringify({ service: 'framepad-pc', wsPort: PORT, host: os.hostname() }));

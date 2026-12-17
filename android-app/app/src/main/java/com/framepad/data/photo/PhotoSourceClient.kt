@@ -21,6 +21,7 @@ class PhotoSourceClient(
   private val client: OkHttpClient = HttpClientFactory.shared
 ) {
   private val imageExts = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic")
+  private val videoExts = setOf("mp4", "mov", "m4v", "webm", "3gp")
 
   suspend fun loadCatalog(
     protocol: PhotoProtocol,
@@ -28,6 +29,7 @@ class PhotoSourceClient(
     username: String,
     passwordOrApiKey: String,
     sortOrder: PhotoSortOrder = PhotoSortOrder.SHUFFLE,
+    includeVideos: Boolean = true,
     localScanner: (() -> PhotoLibraryState)? = null
   ): PhotoLibraryState = withContext(Dispatchers.IO) {
     if (protocol == PhotoProtocol.LOCAL_DEVICE) {
@@ -50,9 +52,9 @@ class PhotoSourceClient(
 
     return@withContext runCatching {
       val state = when (protocol) {
-        PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey)
+        PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey, includeVideos)
         PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey)
-        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey)
+        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos)
         PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
       }
       applySort(state, sortOrder)
@@ -74,7 +76,7 @@ class PhotoSourceClient(
     return state.copy(items = sorted)
   }
 
-  private fun scanWebDav(baseUrl: String, user: String, pass: String): PhotoLibraryState {
+  private fun scanWebDav(baseUrl: String, user: String, pass: String, includeVideos: Boolean): PhotoLibraryState {
     val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
     val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
     val queue = ArrayDeque<Pair<String, Int>>()
@@ -104,17 +106,21 @@ class PhotoSourceClient(
           if (resolved.trimEnd('/') == dirKey) continue
           if (entry.isCollection) {
             if (depth < 2) queue.add(resolved to (depth + 1))
-          } else if (isImageUrl(resolved, entry.contentType)) {
-            val fileName = decodeLastSegment(resolved)
-            found.add(
-              PhotoItem(
-                id = resolved,
-                url = resolved,
-                title = fileName,
-                subtitle = extractFolderLabel(resolved),
-                headers = headers
+          } else {
+            val mediaType = detectMediaType(resolved, entry.contentType, includeVideos)
+            if (mediaType != null) {
+              val fileName = decodeLastSegment(resolved)
+              found.add(
+                PhotoItem(
+                  id = resolved,
+                  url = resolved,
+                  title = fileName,
+                  subtitle = extractFolderLabel(resolved),
+                  headers = headers,
+                  mediaType = mediaType
+                )
               )
-            )
+            }
           }
         }
       }
@@ -123,7 +129,7 @@ class PhotoSourceClient(
     return PhotoLibraryState(
       items = found.shuffled(),
       sourceLabel = "WebDAV",
-      statusMessage = if (found.isEmpty()) "WebDAV 未扫描到图片文件" else "WebDAV 已索引 ${found.size} 张照片"
+      statusMessage = if (found.isEmpty()) "WebDAV 未扫描到媒体文件" else "WebDAV 已索引 ${found.size} 项媒体"
     )
   }
 
@@ -158,14 +164,14 @@ class PhotoSourceClient(
     }
   }
 
-  private fun loadHttpIndex(url: String, user: String, pass: String): PhotoLibraryState {
+  private fun loadHttpIndex(url: String, user: String, pass: String, includeVideos: Boolean): PhotoLibraryState {
     val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
     val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
-    if (isImageUrl(url, null)) {
+    detectMediaType(url, null, includeVideos)?.let { singleType ->
       return PhotoLibraryState(
-        items = listOf(PhotoItem(url, url, decodeLastSegment(url), "直连图片", headers)),
-        sourceLabel = "HTTP 图片",
-        statusMessage = "已加载单张 HTTP 图片"
+        items = listOf(PhotoItem(url, url, decodeLastSegment(url), if (singleType == MediaType.VIDEO) "直连视频" else "直连图片", headers, singleType)),
+        sourceLabel = if (singleType == MediaType.VIDEO) "HTTP 视频" else "HTTP 图片",
+        statusMessage = "已加载单个 HTTP 媒体"
       )
     }
 
@@ -184,8 +190,9 @@ class PhotoSourceClient(
           val href = match.groupValues[1]
           if (href.startsWith("?") || href == "../") return@forEach
           val resolved = resolveUrl(url.trimEnd('/'), href) ?: return@forEach
-          if (isImageUrl(resolved, null)) {
-            items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers))
+          val mediaType = detectMediaType(resolved, null, includeVideos)
+          if (mediaType != null) {
+            items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers, mediaType))
           }
         }
       } else {
@@ -199,17 +206,25 @@ class PhotoSourceClient(
             } else {
               "$baseDir/${line.trimStart('/')}"
             }
-            if (isImageUrl(resolved, null)) {
-              items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers))
+            val mediaType = detectMediaType(resolved, null, includeVideos)
+            if (mediaType != null) {
+              items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers, mediaType))
             }
           }
       }
 
-      val distinct = items.distinctBy { it.url }.shuffled().take(300)
+      val distinct = items.distinctBy { it.url }.take(300)
+      val vidCnt = distinct.count { it.mediaType == MediaType.VIDEO }
+      val imgCnt = distinct.size - vidCnt
+      val msg = when {
+        distinct.isEmpty() -> "未在 HTTP 索引中发现媒体文件"
+        vidCnt > 0 -> "已索引 $imgCnt 张照片 · $vidCnt 个视频"
+        else -> "HTTP 已索引 $imgCnt 张照片"
+      }
       return PhotoLibraryState(
         items = distinct,
-        sourceLabel = "HTTP 索引",
-        statusMessage = if (distinct.isEmpty()) "未在 HTTP 索引中发现图片" else "HTTP 已索引 ${distinct.size} 张照片"
+        sourceLabel = if (vidCnt > 0) "照片与视频" else "HTTP 索引",
+        statusMessage = msg
       )
     }
   }
@@ -249,11 +264,18 @@ class PhotoSourceClient(
     }.getOrNull()
   }
 
-  private fun isImageUrl(url: String, contentType: String?): Boolean {
-    if (contentType != null && contentType.startsWith("image/", ignoreCase = true)) return true
+  private fun detectMediaType(url: String, contentType: String?, includeVideos: Boolean): MediaType? {
+    if (contentType != null) {
+      if (contentType.startsWith("image/", ignoreCase = true)) return MediaType.IMAGE
+      if (includeVideos && contentType.startsWith("video/", ignoreCase = true)) return MediaType.VIDEO
+    }
     val cleanPath = url.substringBefore('?').substringBefore('#')
     val ext = cleanPath.substringAfterLast('.', "").lowercase()
-    return ext in imageExts
+    return when {
+      ext in imageExts -> MediaType.IMAGE
+      includeVideos && ext in videoExts -> MediaType.VIDEO
+      else -> null
+    }
   }
 
   private fun decodeLastSegment(url: String): String {
@@ -267,7 +289,7 @@ class PhotoSourceClient(
     return if (parts.size >= 2) {
       runCatching { URLDecoder.decode(parts[parts.size - 2], "UTF-8") }.getOrDefault(parts[parts.size - 2])
     } else {
-      "NAS 相册"
+      "网络相册"
     }
   }
 

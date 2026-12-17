@@ -1,0 +1,83 @@
+{
+  "admin": {
+    "auth_enabled": false,
+    "username": "admin",
+    "password": ""
+  },
+  "snmp": {
+    "listen_port": 61208,
+    "poll_interval_sec": 5,
+    "timeout_sec": 2,
+    "retries": 1,
+    "cpu_aggregate": "avg",
+    "mem_aggregate": "avg",
+    "nodes": [
+      {
+        "id": "nas-1",
+        "name": "OMV",
+        "enabled": false,
+        "host": "192.168.1.10",
+        "port": 161,
+        "template": "linux_omv",
+        "version": "v3",
+        "security_level": "authPriv",
+        "username": "framepad",
+        "auth_proto": "SHA",
+        "auth_pass": "CHANGE_ME",
+        "priv_proto": "AES",
+        "priv_pass": "CHANGE_ME",
+        "community": "public",
+        "hide_core_temps": true,
+        "skip_export_mounts": true
+      }
+    ]
+  },
+  "photo": {
+    "listen_port": 61209,
+    "web_prefix": "/framepad-photos",
+    "roots": [
+      "/media/photo"
+    ],
+    "video_roots": [
+      "/media/video"
+    ],
+    "video_enabled": true,
+    "video_ratio_pct": 15,
+    "video_exts": [
+      ".mp4",
+      ".mov",
+      ".m4v",
+      ".webm"
+    ],
+    "skip_dirs": [
+      "@eaDir",
+      ".qsync",
+      ".syncing_db",
+      "#recycle",
+      "无法转码视频"
+    ],
+    "allowed_exts": [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".webp",
+      ".bmp",
+      ".heic"
+    ],
+    "default_limit": 500,
+    "default_sort": "shuffle",
+    "scan_interval_hours": 2,
+    "cache_max_age_sec": 604800,
+    "thumb_enabled": true,
+    "thumb_max_width": 2048,
+    "thumb_quality": 84,
+    "thumb_cache_max_mb": 512,
+    "preload_count": 12
+  },
+  "local_glances": {
+    "enabled": false,
+    "port": 61212,
+    "disable_webui": true,
+    "allow_fs": "nfs,nfs4,cifs"
+  }
+}

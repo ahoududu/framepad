@@ -1,5 +1,6 @@
 package com.framepad
 
+import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoSortOrder
 import com.framepad.data.photo.PhotoSourceClient
@@ -89,6 +90,42 @@ class PhotoSourceClientTest {
       val url = server.url("/album/photos.txt").toString()
       val res = PhotoSourceClient().loadCatalog(PhotoProtocol.HTTP_INDEX, url, "", "", PhotoSortOrder.SEQUENTIAL)
       assertEquals(listOf("a.jpg", "b.jpg", "c.jpg"), res.items.map { it.title })
+    } finally {
+      server.shutdown()
+    }
+  }
+
+  @Test
+  fun `parses mixed photo and video index and honors includeVideos flag`() = runTest {
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setBody("thumb/media/a.jpg\nvideo/clip.mp4\nvideo/mov_clip.mov\n"))
+    server.enqueue(MockResponse().setBody("thumb/media/a.jpg\nvideo/clip.mp4\nvideo/mov_clip.mov\n"))
+    server.start()
+
+    try {
+      val url = server.url("/framepad-photos/photos.txt").toString()
+      val mixed = PhotoSourceClient().loadCatalog(
+        PhotoProtocol.HTTP_INDEX,
+        url,
+        "",
+        "",
+        PhotoSortOrder.SEQUENTIAL,
+        includeVideos = true
+      )
+      assertEquals(3, mixed.items.size)
+      assertEquals(1, mixed.items.count { it.mediaType == MediaType.IMAGE })
+      assertEquals(2, mixed.items.count { it.mediaType == MediaType.VIDEO })
+
+      val photosOnly = PhotoSourceClient().loadCatalog(
+        PhotoProtocol.HTTP_INDEX,
+        url,
+        "",
+        "",
+        PhotoSortOrder.SEQUENTIAL,
+        includeVideos = false
+      )
+      assertEquals(1, photosOnly.items.size)
+      assertEquals(MediaType.IMAGE, photosOnly.items.first().mediaType)
     } finally {
       server.shutdown()
     }

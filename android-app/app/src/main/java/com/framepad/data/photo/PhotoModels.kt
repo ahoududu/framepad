@@ -17,12 +17,18 @@ enum class PhotoScaleMode(val label: String) {
   CROP("铺满屏幕 (裁剪)")
 }
 
+enum class MediaType {
+  IMAGE,
+  VIDEO
+}
+
 data class PhotoItem(
   val id: String,
   val url: String,
   val title: String,
   val subtitle: String = "",
-  val headers: Map<String, String> = emptyMap()
+  val headers: Map<String, String> = emptyMap(),
+  val mediaType: MediaType = MediaType.IMAGE
 )
 
 data class PhotoLibraryState(

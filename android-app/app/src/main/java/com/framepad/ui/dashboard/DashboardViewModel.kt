@@ -7,29 +7,36 @@ import com.framepad.data.calendar.AgendaEvent
 import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.ClockCalendarInfo
 import com.framepad.data.calendar.CustomEventRecord
+import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosWatchConfig
 import com.framepad.data.network.DiagnosticsRunner
 import com.framepad.data.network.ProbeDiagnosticResult
+import com.framepad.data.network.WolSender
 import com.framepad.data.omv.OmvClient
 import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.PcMetricsClient
 import com.framepad.data.pc.SourceState
 import com.framepad.data.photo.LocalPhotoScanner
+import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoItem
 import com.framepad.data.photo.PhotoLibraryState
 import com.framepad.data.photo.PhotoSourceClient
 import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.ConfigWebServer
+import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.SettingsRepository
 import com.framepad.service.BatteryMonitor
 import com.framepad.service.BatteryStatus
 import com.framepad.service.BrightnessScheduler
+import com.framepad.service.LauncherModeHelper
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +61,7 @@ data class DashboardUiState(
   val omvCpuHistory: List<Float> = emptyList(),
   val photoLibrary: PhotoLibraryState = PhotoLibraryState(),
   val photoIndex: Int = 0,
+  val favoritePhotoUrls: Set<String> = emptySet(),
   val ambientThemeIndex: Int = 0,
   val photoPaused: Boolean = false,
   val showPhotoExifOverlay: Boolean = false,
@@ -65,6 +73,10 @@ data class DashboardUiState(
     haosOccupied = null
   ),
   val pureFrameMode: Boolean = false,
+  val floatingHudHidden: Boolean = false,
+  val widgetRotateTick: Int = 0,
+  val nightClockMode: Boolean = false,
+  val launcherModeEnabled: Boolean = false,
   val isRefreshing: Boolean = false,
   val diagnostics: List<ProbeDiagnosticResult> = emptyList(),
   val isRunningDiagnostics: Boolean = false,
@@ -103,10 +115,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var pollJob: Job? = null
   private var photoJob: Job? = null
   private var icsJob: Job? = null
+  private var widgetRotateJob: Job? = null
   private var lastBatteryActionMs = 0L
   private var cachedIcsEvents: List<AgendaEvent> = emptyList()
+  private var consecutivePhotoErrors = 0
+  private var manualNightClockOverride: Boolean? = null
+  private var unoccupiedSinceMs: Long? = null
+  private var autoNightByUnoccupied: Boolean = false
+  private var lastPcKey: String? = null
+  private var lastHaosKey: String? = null
+  private var lastPollKey: String? = null
+  private var lastPhotoKey: String? = null
+  private var lastPhotoSourceKey: String? = null
+  private var lastIcsKey: String? = null
 
   init {
+    _uiState.update { it.copy(launcherModeEnabled = LauncherModeHelper.isEnabled(application)) }
     batteryMonitor.start()
     startClockTicker()
     observePcMetrics()
@@ -125,7 +149,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           haosOccupied = occ,
           config = st.config
         )
-        _uiState.update { it.copy(clock = CalendarSummary.now(), brightnessDecision = decision) }
+        val nightActive = evaluateNightMode(st.config, decision, occ)
+        _uiState.update { it.copy(clock = CalendarSummary.now(), brightnessDecision = decision, nightClockMode = nightActive) }
         delay(10_000L)
       }
     }
@@ -157,7 +182,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           haosOccupied = occ,
           config = cfg
         )
-        _uiState.update { it.copy(haosState = st, brightnessDecision = decision) }
+        val nightActive = evaluateNightMode(cfg, decision, occ)
+        _uiState.update { it.copy(haosState = st, brightnessDecision = decision, nightClockMode = nightActive) }
         evaluateBatteryProtection()
       }
     }
@@ -173,24 +199,75 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           haosOccupied = occ,
           config = cfg
         )
-        _uiState.update { it.copy(config = cfg, brightnessDecision = decision) }
-        rebuildAgenda(cfg, cachedIcsEvents)
-        pcClient.start(viewModelScope, cfg.pcHost, cfg.pcPort, cfg.pcAutoDiscover)
-        haosClient.start(
-          viewModelScope,
-          HaosWatchConfig(
-            baseUrl = cfg.haosBaseUrl,
-            token = cfg.haosToken,
-            controlEntityIds = cfg.haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() },
-            tempEntityId = cfg.haosTempEntityId,
-            humidityEntityId = cfg.haosHumidityEntityId,
-            occupancyEntityId = cfg.haosOccupancyEntityId,
-            chargerSwitchId = cfg.haosChargerSwitchId
+        val nightActive = evaluateNightMode(cfg, decision, occ)
+        val favSet = decodeUrlSet(cfg.photoFavoritesJson)
+        _uiState.update {
+          it.copy(
+            config = cfg,
+            brightnessDecision = decision,
+            nightClockMode = nightActive,
+            favoritePhotoUrls = favSet
           )
-        )
-        restartPolling(cfg)
-        restartPhotoLoop(cfg)
-        restartIcsSync(cfg)
+        }
+        rebuildAgenda(cfg, cachedIcsEvents)
+
+        val pcKey = "${cfg.pcHost}|${cfg.pcPort}|${cfg.pcAutoDiscover}"
+        if (pcKey != lastPcKey) {
+          lastPcKey = pcKey
+          pcClient.start(viewModelScope, cfg.pcHost, cfg.pcPort, cfg.pcAutoDiscover)
+        }
+
+        val haosKey = "${cfg.haosBaseUrl}|${cfg.haosToken}|${cfg.haosEntityIds}|${cfg.haosTempEntityId}|${cfg.haosHumidityEntityId}|${cfg.haosOccupancyEntityId}|${cfg.haosChargerSwitchId}"
+        if (haosKey != lastHaosKey) {
+          lastHaosKey = haosKey
+          haosClient.start(
+            viewModelScope,
+            HaosWatchConfig(
+              baseUrl = cfg.haosBaseUrl,
+              token = cfg.haosToken,
+              controlEntityIds = cfg.haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() },
+              tempEntityId = cfg.haosTempEntityId,
+              humidityEntityId = cfg.haosHumidityEntityId,
+              occupancyEntityId = cfg.haosOccupancyEntityId,
+              chargerSwitchId = cfg.haosChargerSwitchId
+            )
+          )
+        }
+
+        val pollKey = "${cfg.omvBaseUrl}|${cfg.omvWorkbenchUrl}|${cfg.pveBaseUrl}|${cfg.pveNode}|${cfg.pveToken}|${cfg.pveTrustSelfSigned}|${cfg.pollIntervalSec}"
+        if (pollKey != lastPollKey) {
+          lastPollKey = pollKey
+          restartPolling(cfg)
+        }
+
+        val filterNorm = cfg.photoFilterText.trim()
+        val favKey = if (isFavoritesFilter(filterNorm)) cfg.photoFavoritesJson else ""
+        val photoKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIntervalSec}|${cfg.photoIncludeVideos}|${cfg.photoVideoMaxSec}|$filterNorm|$favKey"
+        if (photoKey != lastPhotoKey) {
+          lastPhotoKey = photoKey
+          restartPhotoLoop(cfg)
+        }
+
+        val icsKey = cfg.icsUrl
+        if (icsKey != lastIcsKey) {
+          lastIcsKey = icsKey
+          restartIcsSync(cfg)
+        }
+
+        restartWidgetRotation(cfg)
+      }
+    }
+  }
+
+  private fun restartWidgetRotation(cfg: FramePadConfig) {
+    widgetRotateJob?.cancel()
+    val needsRotate = cfg.stackedAutoRotateEnabled || (cfg.layoutMode == DashboardLayoutMode.FLOATING && cfg.floatingAutoRotate)
+    if (!needsRotate) return
+    val intervalMs = cfg.widgetRotateIntervalSec.coerceIn(3, 60) * 1000L
+    widgetRotateJob = viewModelScope.launch {
+      while (isActive) {
+        delay(intervalMs)
+        _uiState.update { it.copy(widgetRotateTick = it.widgetRotateTick + 1) }
       }
     }
   }
@@ -207,20 +284,91 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private fun restartPhotoLoop(cfg: FramePadConfig) {
     photoJob?.cancel()
+    val filterText = cfg.photoFilterText.trim()
+    val sourceKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIncludeVideos}|$filterText"
     photoJob = viewModelScope.launch {
-      val lib = photoClient.loadCatalog(
+      var lib = photoClient.loadCatalog(
         protocol = cfg.photoProtocol,
         baseUrl = cfg.photoSourceUrl,
         username = cfg.photoUsername,
         passwordOrApiKey = cfg.photoPassword,
         sortOrder = cfg.photoSortOrder,
+        includeVideos = cfg.photoIncludeVideos,
         localScanner = { LocalPhotoScanner.scan(getApplication()) }
       )
-      _uiState.update { it.copy(photoLibrary = lib, photoIndex = 0) }
+      if (lib.items.isEmpty() && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE) {
+        if (_uiState.value.photoLibrary.items.isNotEmpty() && lastPhotoSourceKey == sourceKey) {
+          lib = _uiState.value.photoLibrary
+        } else {
+          _uiState.update { it.copy(photoLibrary = lib, photoIndex = 0) }
+          delay(5_000L)
+          if (isActive) {
+            lib = photoClient.loadCatalog(
+              protocol = cfg.photoProtocol,
+              baseUrl = cfg.photoSourceUrl,
+              username = cfg.photoUsername,
+              passwordOrApiKey = cfg.photoPassword,
+              sortOrder = cfg.photoSortOrder,
+              includeVideos = cfg.photoIncludeVideos,
+              localScanner = { LocalPhotoScanner.scan(getApplication()) }
+            )
+          }
+        }
+      }
+      val hiddenSet = decodeUrlSet(cfg.photoHiddenUrlsJson)
+      val favSet = decodeUrlSet(cfg.photoFavoritesJson)
+      var items = lib.items
+      var emptyMsg = lib.statusMessage
+      if (hiddenSet.isNotEmpty() && items.isNotEmpty()) {
+        items = items.filterNot { it.url in hiddenSet }
+        if (items.isEmpty()) emptyMsg = "媒体均已被本地屏蔽"
+      }
+      if (items.isNotEmpty() && filterText.isNotEmpty()) {
+        items = if (isFavoritesFilter(filterText)) {
+          val matched = items.filter { it.url in favSet }
+          if (matched.isEmpty()) emptyMsg = "收藏夹为空，点击照片上的 ★ 即可收藏"
+          matched
+        } else {
+          val matched = items.filter {
+            it.title.contains(filterText, ignoreCase = true) ||
+              it.subtitle.contains(filterText, ignoreCase = true) ||
+              it.url.contains(filterText, ignoreCase = true)
+          }
+          if (matched.isEmpty()) emptyMsg = "未找到匹配「$filterText」的媒体"
+          matched
+        }
+      }
+      lib = lib.copy(items = items, statusMessage = emptyMsg)
+      if (lib.items.isNotEmpty() || lastPhotoSourceKey != sourceKey) {
+        lastPhotoSourceKey = sourceKey
+        _uiState.update { cur ->
+          val keepIndex = if (lib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
+            cur.photoIndex.coerceIn(0, lib.items.size - 1)
+          } else 0
+          cur.copy(photoLibrary = lib, photoIndex = keepIndex)
+        }
+      }
+      consecutivePhotoErrors = 0
+      var lastObservedIdx = -1
+      var elapsedMs = 0L
       while (isActive) {
-        delay(cfg.photoIntervalSec.coerceIn(5, 300) * 1000L)
+        delay(1_000L)
         val cur = _uiState.value
-        if (!cur.photoPaused && cur.photoLibrary.items.size > 1) {
+        if (cur.photoLibrary.items.size <= 1 || cur.photoPaused) continue
+        if (cur.photoIndex != lastObservedIdx) {
+          lastObservedIdx = cur.photoIndex
+          elapsedMs = 0L
+          continue
+        }
+        elapsedMs += 1_000L
+        val isVideo = cur.currentPhoto?.mediaType == MediaType.VIDEO
+        val limitMs = if (isVideo) {
+          if (cfg.photoVideoMaxSec <= 0) Long.MAX_VALUE else cfg.photoVideoMaxSec.coerceIn(10, 300) * 1000L
+        } else {
+          cfg.photoIntervalSec.coerceIn(5, 300) * 1000L
+        }
+        if (elapsedMs >= limitMs) {
+          elapsedMs = 0L
           _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % it.photoLibrary.items.size) }
         }
       }
@@ -307,10 +455,15 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val prevPveAt = (_uiState.value.pveState as? SourceState.Online)?.updatedAtMs
       ?: (_uiState.value.pveState as? SourceState.Offline)?.lastUpdatedAtMs
 
-    val omvRes = omvClient.fetchOnce(cfg.omvBaseUrl, cfg.omvWorkbenchUrl, prevOmv, prevOmvAt)
-    val pveRes = pveClient.fetchOnce(
-      cfg.pveBaseUrl, cfg.pveNode, cfg.pveToken, cfg.pveTrustSelfSigned, prevPve, prevPveAt
-    )
+    val (omvRes, pveRes) = coroutineScope {
+      val omvDeferred = async { omvClient.fetchOnce(cfg.omvBaseUrl, cfg.omvWorkbenchUrl, prevOmv, prevOmvAt) }
+      val pveDeferred = async {
+        pveClient.fetchOnce(
+          cfg.pveBaseUrl, cfg.pveNode, cfg.pveToken, cfg.pveTrustSelfSigned, prevPve, prevPveAt
+        )
+      }
+      omvDeferred.await() to pveDeferred.await()
+    }
 
     _uiState.update { cur ->
       val nextOmvHist = if (omvRes is SourceState.Online && omvRes.data.probeReady) {
@@ -338,6 +491,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun nextPhoto() {
+    consecutivePhotoErrors = 0
     val size = _uiState.value.photoLibrary.items.size
     if (size > 0) {
       _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % size) }
@@ -347,6 +501,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun prevPhoto() {
+    consecutivePhotoErrors = 0
     val size = _uiState.value.photoLibrary.items.size
     if (size > 0) {
       _uiState.update { it.copy(photoIndex = (it.photoIndex - 1 + size) % size) }
@@ -355,17 +510,162 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun onPhotoLoadSuccess() {
+    consecutivePhotoErrors = 0
+  }
+
+  fun onPhotoLoadError() {
+    val size = _uiState.value.photoLibrary.items.size
+    if (size <= 1) return
+    consecutivePhotoErrors++
+    if (consecutivePhotoErrors <= size.coerceAtMost(5)) {
+      _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % size) }
+    } else {
+      showFeedback("多张照片加载失败，请检查网络或照片源配置")
+    }
+  }
+
   fun togglePhotoPause() {
     _uiState.update { it.copy(photoPaused = !it.photoPaused, showPhotoExifOverlay = !it.photoPaused) }
   }
 
-  fun sendPcCommand(cmd: String) {
-    val sent = pcClient.sendCommand(cmd)
-    showFeedback(if (sent) "已向 PC 发送指令：$cmd" else "PC 未连接，指令发送失败")
+  private fun isFavoritesFilter(raw: String): Boolean {
+    val norm = raw.trim()
+    return norm == "★" || norm == "⭐" || norm == "收藏" || norm.equals("fav", ignoreCase = true)
+  }
+
+  private fun evaluateNightMode(
+    cfg: FramePadConfig,
+    decision: BrightnessScheduler.ScheduleDecision,
+    haosOccupied: Boolean?,
+    nowMs: Long = System.currentTimeMillis()
+  ): Boolean {
+    val timeoutMin = cfg.autoNightUnoccupiedMinutes.coerceIn(0, 240)
+    if (timeoutMin <= 0 || haosOccupied == null) {
+      unoccupiedSinceMs = null
+      autoNightByUnoccupied = false
+    } else if (haosOccupied) {
+      unoccupiedSinceMs = null
+      if (autoNightByUnoccupied) {
+        autoNightByUnoccupied = false
+      }
+    } else {
+      val since = unoccupiedSinceMs ?: nowMs.also { unoccupiedSinceMs = it }
+      if (nowMs - since >= timeoutMin * 60_000L) {
+        autoNightByUnoccupied = true
+      }
+    }
+    return manualNightClockOverride ?: ((cfg.autoNightClockMode && decision.isNightWindow) || autoNightByUnoccupied)
+  }
+
+  private fun decodeUrlSet(rawJson: String): Set<String> {
+    return runCatching { json.decodeFromString<List<String>>(rawJson).toSet() }.getOrDefault(emptySet())
+  }
+
+  fun hideCurrentPhoto() {
+    val st = _uiState.value
+    val cur = st.currentPhoto ?: return
+    val hidden = decodeUrlSet(st.config.photoHiddenUrlsJson).toMutableList()
+    if (cur.url !in hidden) hidden.add(cur.url)
+    val encoded = json.encodeToString(hidden)
+    val remaining = st.photoLibrary.items.filterNot { it.url == cur.url }
+    val nextIndex = if (remaining.isEmpty()) 0 else st.photoIndex.coerceIn(0, remaining.size - 1)
+    _uiState.update {
+      it.copy(
+        photoLibrary = it.photoLibrary.copy(items = remaining),
+        photoIndex = nextIndex
+      )
+    }
+    updateConfig(st.config.copy(photoHiddenUrlsJson = encoded))
+    showFeedback("已屏蔽：${cur.title}（共屏蔽 ${hidden.size} 项）")
+  }
+
+  fun clearHiddenPhotos() {
+    updateConfig(_uiState.value.config.copy(photoHiddenUrlsJson = "[]"))
+    refreshPhotosOnly()
+    showFeedback("已清空照片屏蔽列表，正在重新加载")
+  }
+
+  fun toggleFavoritePhoto(targetUrl: String? = null) {
+    val st = _uiState.value
+    val url = targetUrl ?: st.currentPhoto?.url ?: return
+    val curTitle = st.photoLibrary.items.firstOrNull { it.url == url }?.title ?: st.currentPhoto?.title ?: "当前媒体"
+    val favs = decodeUrlSet(st.config.photoFavoritesJson).toMutableList()
+    val added = if (url in favs) {
+      favs.remove(url)
+      false
+    } else {
+      favs.add(url)
+      true
+    }
+    val encoded = json.encodeToString(favs)
+    _uiState.update { it.copy(favoritePhotoUrls = favs.toSet()) }
+    updateConfig(st.config.copy(photoFavoritesJson = encoded))
+    showFeedback(if (added) "已收藏：$curTitle（共 ${favs.size} 项）" else "已取消收藏：$curTitle")
+  }
+
+  fun setPhotoFilter(filter: String) {
+    val trimmed = filter.trim()
+    updateConfig(_uiState.value.config.copy(photoFilterText = trimmed))
+    showFeedback(if (trimmed.isEmpty()) "已清除相册过滤，显示全部媒体" else "相册过滤：$trimmed")
+  }
+
+  fun toggleVideoMute() {
+    val cur = _uiState.value.config
+    val nextMuted = !cur.photoVideoMuted
+    updateConfig(cur.copy(photoVideoMuted = nextMuted))
+    showFeedback(if (nextMuted) "视频已静音播放" else "已开启视频声音")
+  }
+
+  fun sendPcCommand(cmd: String, value: Int? = null) {
+    val sent = pcClient.sendCommand(cmd, value)
+    val label = if (value != null) "$cmd($value%)" else cmd
+    showFeedback(if (sent) "已向 PC 发送指令：$label" else "PC 未连接，指令发送失败")
+  }
+
+  fun sendWol() {
+    val mac = _uiState.value.config.pcMacAddress.trim()
+    if (mac.isEmpty()) {
+      showFeedback("请先在设置 → PC/NAS 中填写电脑 MAC 地址")
+      return
+    }
+    viewModelScope.launch {
+      WolSender.send(mac)
+        .onSuccess { msg -> showFeedback(msg) }
+        .onFailure { err -> showFeedback("WOL 发送失败：${err.message ?: "请检查 MAC 格式与网络"}") }
+    }
+  }
+
+  fun setNightClockMode(enabled: Boolean?) {
+    manualNightClockOverride = enabled
+    val st = _uiState.value
+    val active = enabled ?: (st.config.autoNightClockMode && st.brightnessDecision.isNightWindow)
+    _uiState.update { it.copy(nightClockMode = active) }
+  }
+
+  fun toggleLauncherMode(enabled: Boolean) {
+    val ok = LauncherModeHelper.setEnabled(getApplication(), enabled)
+    if (ok) {
+      _uiState.update { it.copy(launcherModeEnabled = enabled) }
+      showFeedback(
+        if (enabled) "已开启独立桌面模式，按 Home 键可选择设为默认主屏幕"
+        else "已关闭独立桌面模式"
+      )
+    } else {
+      showFeedback("切换桌面模式失败")
+    }
   }
 
   fun toggleHaosEntity(entityId: String) {
     haosClient.toggleEntity(entityId)
+  }
+
+  fun setHaosLightBrightness(entityId: String, brightnessPct: Int) {
+    haosClient.setLightBrightness(entityId, brightnessPct)
+  }
+
+  fun setHaosClimateTemp(entityId: String, targetTempC: Double) {
+    haosClient.setClimateTemperature(entityId, targetTempC)
   }
 
   fun togglePinHaosEntity(entityId: String) {
@@ -385,7 +685,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     showFeedback(if (added) "已固定到底部快捷栏：$entityId" else "已从底部快捷栏移除：$entityId")
   }
 
-  fun addCustomEvent(title: String, isoDate: String, timeLabel: String = "全天") {
+  fun addCustomEvent(
+    title: String,
+    isoDate: String,
+    timeLabel: String = "全天",
+    repeatRule: EventRepeatRule = EventRepeatRule.NONE
+  ) {
     val cleanTitle = title.trim()
     val cleanDate = isoDate.trim()
     if (cleanTitle.isEmpty()) {
@@ -398,10 +703,53 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       return
     }
     val list = decodeCustomEvents(_uiState.value.config.customEventsJson).toMutableList()
-    list.add(CustomEventRecord(UUID.randomUUID().toString(), cleanTitle, validDate.toString(), timeLabel.ifBlank { "全天" }))
+    list.add(
+      CustomEventRecord(
+        id = UUID.randomUUID().toString(),
+        title = cleanTitle,
+        isoDate = validDate.toString(),
+        timeLabel = timeLabel.ifBlank { "全天" },
+        repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
+        repeatRule = repeatRule
+      )
+    )
     val encoded = json.encodeToString(list)
     updateConfig(_uiState.value.config.copy(customEventsJson = encoded))
     showFeedback("已添加日程：$cleanTitle")
+  }
+
+  fun editCustomEvent(
+    id: String,
+    title: String,
+    isoDate: String,
+    timeLabel: String = "全天",
+    repeatRule: EventRepeatRule = EventRepeatRule.NONE
+  ) {
+    val cleanTitle = title.trim()
+    val cleanDate = isoDate.trim()
+    if (cleanTitle.isEmpty()) {
+      showFeedback("请输入日程名称")
+      return
+    }
+    val validDate = runCatching { java.time.LocalDate.parse(cleanDate) }.getOrNull()
+    if (validDate == null) {
+      showFeedback("日期格式需为 YYYY-MM-DD（如 2026-12-31）")
+      return
+    }
+    val list = decodeCustomEvents(_uiState.value.config.customEventsJson).map { rec ->
+      if (rec.id == id) {
+        rec.copy(
+          title = cleanTitle,
+          isoDate = validDate.toString(),
+          timeLabel = timeLabel.ifBlank { "全天" },
+          repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
+          repeatRule = repeatRule
+        )
+      } else rec
+    }
+    val encoded = json.encodeToString(list)
+    updateConfig(_uiState.value.config.copy(customEventsJson = encoded))
+    showFeedback("已更新日程：$cleanTitle")
   }
 
   fun deleteCustomEvent(id: String) {
@@ -423,7 +771,27 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun togglePureFrameMode() {
-    _uiState.update { it.copy(pureFrameMode = !it.pureFrameMode) }
+    val cur = _uiState.value
+    val nextMode = if (cur.config.layoutMode == DashboardLayoutMode.STACKED) {
+      DashboardLayoutMode.FLOATING
+    } else {
+      DashboardLayoutMode.STACKED
+    }
+    _uiState.update { it.copy(pureFrameMode = false, floatingHudHidden = false) }
+    updateConfig(cur.config.copy(layoutMode = nextMode))
+  }
+
+  fun setLayoutMode(mode: DashboardLayoutMode) {
+    _uiState.update { it.copy(pureFrameMode = false, floatingHudHidden = false) }
+    updateConfig(_uiState.value.config.copy(layoutMode = mode))
+  }
+
+  fun toggleFloatingHudHidden() {
+    _uiState.update { it.copy(floatingHudHidden = !it.floatingHudHidden) }
+  }
+
+  fun advanceWidgetRotation() {
+    _uiState.update { it.copy(widgetRotateTick = it.widgetRotateTick + 1) }
   }
 
   fun toggleConfigWebServer() {
@@ -450,6 +818,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     pollJob?.cancel()
     photoJob?.cancel()
     icsJob?.cancel()
+    widgetRotateJob?.cancel()
     pcClient.stop()
     haosClient.stop()
     configWebServer.stop()

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh FramePad Photo Catalog periodically
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

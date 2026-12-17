@@ -97,10 +97,13 @@ class ConfigWebServer(
         val proto = params["photoProtocol"]?.let { runCatching { PhotoProtocol.valueOf(it) }.getOrNull() } ?: cur.photoProtocol
         val sort = params["photoSortOrder"]?.let { runCatching { PhotoSortOrder.valueOf(it) }.getOrNull() } ?: cur.photoSortOrder
         val scale = params["photoScaleMode"]?.let { runCatching { PhotoScaleMode.valueOf(it) }.getOrNull() } ?: cur.photoScaleMode
+        val mode = params["layoutMode"]?.let { runCatching { DashboardLayoutMode.valueOf(it) }.getOrNull() } ?: cur.layoutMode
+        val framePos = params["stackedFramePosition"]?.let { runCatching { StackedFramePosition.valueOf(it) }.getOrNull() } ?: cur.stackedFramePosition
 
         val updated = cur.copy(
           pcHost = params["pcHost"] ?: cur.pcHost,
           pcPort = params["pcPort"]?.toIntOrNull() ?: cur.pcPort,
+          pcMacAddress = params["pcMacAddress"] ?: cur.pcMacAddress,
           omvBaseUrl = params["omvBaseUrl"] ?: cur.omvBaseUrl,
           omvWorkbenchUrl = params["omvWorkbenchUrl"] ?: cur.omvWorkbenchUrl,
           pveBaseUrl = params["pveBaseUrl"] ?: cur.pveBaseUrl,
@@ -114,6 +117,10 @@ class ConfigWebServer(
           photoUsername = params["photoUsername"] ?: cur.photoUsername,
           photoPassword = params["photoPassword"] ?: cur.photoPassword,
           photoIntervalSec = params["photoIntervalSec"]?.toIntOrNull() ?: cur.photoIntervalSec,
+          photoIncludeVideos = params["photoIncludeVideos"] == "on",
+          photoVideoMuted = params["photoVideoMuted"] == "on",
+          photoVideoMaxSec = params["photoVideoMaxSec"]?.toIntOrNull() ?: cur.photoVideoMaxSec,
+          photoFilterText = params["photoFilterText"] ?: cur.photoFilterText,
           icsUrl = params["icsUrl"] ?: cur.icsUrl,
           haosBaseUrl = params["haosBaseUrl"] ?: cur.haosBaseUrl,
           haosToken = params["haosToken"] ?: cur.haosToken,
@@ -123,13 +130,29 @@ class ConfigWebServer(
           haosOccupancyEntityId = params["haosOccupancyEntityId"] ?: cur.haosOccupancyEntityId,
           haosChargerSwitchId = params["haosChargerSwitchId"] ?: cur.haosChargerSwitchId,
           autoBrightnessSchedule = params["autoBrightnessSchedule"] == "on",
+          autoNightUnoccupiedMinutes = params["autoNightUnoccupiedMinutes"]?.toIntOrNull() ?: cur.autoNightUnoccupiedMinutes,
           batteryProtectionEnabled = params["batteryProtectionEnabled"] == "on",
           batteryMinPct = params["batteryMinPct"]?.toIntOrNull() ?: cur.batteryMinPct,
           batteryMaxPct = params["batteryMaxPct"]?.toIntOrNull() ?: cur.batteryMaxPct,
           pollIntervalSec = params["pollIntervalSec"]?.toIntOrNull() ?: cur.pollIntervalSec,
           cpuAlertThresholdPct = params["cpuAlertThresholdPct"]?.toIntOrNull() ?: cur.cpuAlertThresholdPct,
           tempAlertThresholdC = params["tempAlertThresholdC"]?.toIntOrNull() ?: cur.tempAlertThresholdC,
-          diskAlertThresholdPct = params["diskAlertThresholdPct"]?.toIntOrNull() ?: cur.diskAlertThresholdPct
+          diskAlertThresholdPct = params["diskAlertThresholdPct"]?.toIntOrNull() ?: cur.diskAlertThresholdPct,
+          layoutMode = mode,
+          stackedFramePosition = framePos,
+          frameSplitRatio = params["frameSplitRatio"]?.toFloatOrNull() ?: cur.frameSplitRatio,
+          stackedWidgetOrderCsv = params["stackedWidgetOrderCsv"] ?: cur.stackedWidgetOrderCsv,
+          stackedAutoRotateEnabled = params["stackedAutoRotateEnabled"] == "on",
+          stackedPinnedCount = params["stackedPinnedCount"]?.toIntOrNull() ?: cur.stackedPinnedCount,
+          stackedRotatePageSize = params["stackedRotatePageSize"]?.toIntOrNull() ?: cur.stackedRotatePageSize,
+          widgetRotateIntervalSec = params["widgetRotateIntervalSec"]?.toIntOrNull() ?: cur.widgetRotateIntervalSec,
+          floatingTopLeftCsv = params["floatingTopLeftCsv"] ?: cur.floatingTopLeftCsv,
+          floatingTopRightCsv = params["floatingTopRightCsv"] ?: cur.floatingTopRightCsv,
+          floatingBottomLeftCsv = params["floatingBottomLeftCsv"] ?: cur.floatingBottomLeftCsv,
+          floatingBottomRightCsv = params["floatingBottomRightCsv"] ?: cur.floatingBottomRightCsv,
+          floatingBgAlpha = params["floatingBgAlpha"]?.toFloatOrNull() ?: cur.floatingBgAlpha,
+          floatingAutoRotate = params["floatingAutoRotate"] == "on",
+          floatingShowPhotoMeta = params["floatingShowPhotoMeta"] == "on"
         )
         saveConfig(updated)
         writeHtmlResponse(sock, renderPage(updated, saved = true))
@@ -224,6 +247,18 @@ class ConfigWebServer(
     val scaleOptions = PhotoScaleMode.entries.joinToString("") {
       "<option value='${it.name}' ${if (it == cfg.photoScaleMode) "selected" else ""}>${esc(it.label)}</option>"
     }
+    val modeOptions = DashboardLayoutMode.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.layoutMode) "selected" else ""}>${esc(it.label)}</option>"
+    }
+    val framePosOptions = StackedFramePosition.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.stackedFramePosition) "selected" else ""}>${esc(it.label)}</option>"
+    }
+    val stackRotChecked = if (cfg.stackedAutoRotateEnabled) "checked" else ""
+    val floatRotChecked = if (cfg.floatingAutoRotate) "checked" else ""
+    val floatMetaChecked = if (cfg.floatingShowPhotoMeta) "checked" else ""
+    val vidChecked = if (cfg.photoIncludeVideos) "checked" else ""
+    val vidMuteChecked = if (cfg.photoVideoMuted) "checked" else ""
+    val widgetHints = DashboardWidgetType.entries.joinToString(" | ") { "${it.name}(${it.label})" }
 
     return """
       <!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>FramePad 专业配置台</title>
@@ -238,15 +273,30 @@ class ConfigWebServer(
         .sec{background:#1e293b;color:#e2e8f0;border:1px solid #475569}
       </style></head><body>
       <h2>FramePad 局域网专业配参台</h2>$banner
-      <div>
+      <div style='display:flex;gap:10px;align-items:center;flex-wrap:wrap'>
         <a href='/api/config' download='framepad-config.json'><button type='button' class='sec'>导出 JSON 备份</button></a>
+        <label style='margin:0'><input type='file' id='jsonFile' accept='.json,application/json' style='display:none' onchange='importJsonFile(this.files[0])'><button type='button' class='sec' onclick="document.getElementById('jsonFile').click()">导入 JSON 备份</button></label>
+        <span id='impMsg' style='font-size:12px;color:#34d399'></span>
       </div>
+      <script>
+      async function importJsonFile(file){
+        if(!file) return;
+        try{
+          const text = await file.text();
+          JSON.parse(text);
+          const res = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:text});
+          const data = await res.json();
+          if(data.ok){ location.reload(); } else { document.getElementById('impMsg').textContent = '导入失败: ' + (data.error||''); }
+        }catch(e){ document.getElementById('impMsg').textContent = 'JSON 无效: ' + e.message; }
+      }
+      </script>
       <form method='POST' action='/save'>
-        <fieldset><legend>1. Win PC 与 OMV NAS</legend>
+        <fieldset><legend>1. Win PC 与 存储 NAS</legend>
           <div class='row'><div><label>Win PC 主机</label><input type='text' name='pcHost' value='${esc(cfg.pcHost)}'></div>
           <div><label>Win PC 端口</label><input type='number' name='pcPort' value='${cfg.pcPort}'></div></div>
-          <div class='row'><div><label>OMV Glances 地址</label><input type='text' name='omvBaseUrl' value='${esc(cfg.omvBaseUrl)}'></div>
-          <div><label>OMV Workbench 地址</label><input type='text' name='omvWorkbenchUrl' value='${esc(cfg.omvWorkbenchUrl)}'></div></div>
+          <label>Win PC MAC 地址（WOL 远程开机，如 AA:BB:CC:DD:EE:FF）</label><input type='text' name='pcMacAddress' value='${esc(cfg.pcMacAddress)}'>
+          <div class='row'><div><label>NAS 探针地址 (Glances/SNMP)</label><input type='text' name='omvBaseUrl' value='${esc(cfg.omvBaseUrl)}'></div>
+          <div><label>NAS 管理页地址</label><input type='text' name='omvWorkbenchUrl' value='${esc(cfg.omvWorkbenchUrl)}'></div></div>
           <label>状态轮询周期（秒）</label><input type='number' name='pollIntervalSec' value='${cfg.pollIntervalSec}'>
         </fieldset>
         <fieldset><legend>2. Proxmox VE（多节点）</legend>
@@ -264,8 +314,12 @@ class ConfigWebServer(
           <label>照片源 URL</label><input type='text' name='photoSourceUrl' value='${esc(cfg.photoSourceUrl)}'>
           <div class='row'><div><label>用户名</label><input type='text' name='photoUsername' value='${esc(cfg.photoUsername)}'></div>
           <div><label>密码 / API Key</label><input type='password' name='photoPassword' value='${esc(cfg.photoPassword)}'></div></div>
-          <div class='row'><div><label>轮播间隔（秒）</label><input type='number' name='photoIntervalSec' value='${cfg.photoIntervalSec}'></div>
-          <div><label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'></div></div>
+          <div class='row'><div><label>照片轮播间隔（秒）</label><input type='number' name='photoIntervalSec' value='${cfg.photoIntervalSec}'></div>
+          <div><label>视频单段上限（秒，0=播完）</label><input type='number' name='photoVideoMaxSec' value='${cfg.photoVideoMaxSec}'></div></div>
+          <label><input type='checkbox' name='photoIncludeVideos' $vidChecked> 启用相框视频混播</label>
+          <label><input type='checkbox' name='photoVideoMuted' $vidMuteChecked> 视频默认静音播放</label>
+          <label>相册过滤关键词（留空显示全部，填 ★ 只看收藏）</label><input type='text' name='photoFilterText' value='${esc(cfg.photoFilterText)}'>
+          <label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'>
         </fieldset>
         <fieldset><legend>4. HAOS、电源与告警阈值</legend>
           <label>HAOS 地址</label><input type='text' name='haosBaseUrl' value='${esc(cfg.haosBaseUrl)}'>
@@ -281,7 +335,34 @@ class ConfigWebServer(
           <div class='row'><div><label>电池下限 %</label><input type='number' name='batteryMinPct' value='${cfg.batteryMinPct}'></div>
           <div><label>电池上限 %</label><input type='number' name='batteryMaxPct' value='${cfg.batteryMaxPct}'></div></div>
           <label><input type='checkbox' name='autoBrightnessSchedule' $brightChecked> 分时段自动调光</label>
+          <label>无人持续自动待机分钟数（0=关闭，需人体传感器）</label><input type='number' name='autoNightUnoccupiedMinutes' value='${cfg.autoNightUnoccupiedMinutes}'>
           <label><input type='checkbox' name='batteryProtectionEnabled' $battChecked> 电池防鼓包联动</label>
+        </fieldset>
+        <fieldset><legend>5. 排布模式与小组件编排</legend>
+          <div class='row'>
+            <div><label>排布模式</label><select name='layoutMode'>$modeOptions</select></div>
+            <div><label>堆叠相框位置</label><select name='stackedFramePosition'>$framePosOptions</select></div>
+            <div><label>相框占比 (0.45~0.70)</label><input type='text' name='frameSplitRatio' value='${cfg.frameSplitRatio}'></div>
+          </div>
+          <label>可选组件 ID：${esc(widgetHints)}</label>
+          <label>堆叠组件顺序（逗号分隔）</label><input type='text' name='stackedWidgetOrderCsv' value='${esc(cfg.stackedWidgetOrderCsv)}'>
+          <div class='row'>
+            <div><label>顶部固定数</label><input type='number' name='stackedPinnedCount' value='${cfg.stackedPinnedCount}'></div>
+            <div><label>每组轮换数</label><input type='number' name='stackedRotatePageSize' value='${cfg.stackedRotatePageSize}'></div>
+            <div><label>轮换秒数</label><input type='number' name='widgetRotateIntervalSec' value='${cfg.widgetRotateIntervalSec}'></div>
+          </div>
+          <label><input type='checkbox' name='stackedAutoRotateEnabled' $stackRotChecked> 堆叠模式启用下部自动轮换</label>
+          <div class='row'>
+            <div><label>浮动左上角组件</label><input type='text' name='floatingTopLeftCsv' value='${esc(cfg.floatingTopLeftCsv)}'></div>
+            <div><label>浮动右上角组件</label><input type='text' name='floatingTopRightCsv' value='${esc(cfg.floatingTopRightCsv)}'></div>
+          </div>
+          <div class='row'>
+            <div><label>浮动左下角组件</label><input type='text' name='floatingBottomLeftCsv' value='${esc(cfg.floatingBottomLeftCsv)}'></div>
+            <div><label>浮动右下角组件</label><input type='text' name='floatingBottomRightCsv' value='${esc(cfg.floatingBottomRightCsv)}'></div>
+          </div>
+          <label>浮动背景透明度 (0.15~0.80)</label><input type='text' name='floatingBgAlpha' value='${cfg.floatingBgAlpha}'>
+          <label><input type='checkbox' name='floatingAutoRotate' $floatRotChecked> 浮动多组件角落自动轮换</label>
+          <label><input type='checkbox' name='floatingShowPhotoMeta' $floatMetaChecked> 浮动模式显示照片标题与进度</label>
         </fieldset>
         <button type='submit'>保存并应用到平板</button>
       </form></body></html>

@@ -1,5 +1,6 @@
 package com.framepad.data.network
 
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -12,10 +13,19 @@ object HttpClientFactory {
 
   val shared: OkHttpClient by lazy {
     OkHttpClient.Builder()
+      .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
       .connectTimeout(4, TimeUnit.SECONDS)
       .readTimeout(6, TimeUnit.SECONDS)
       .writeTimeout(6, TimeUnit.SECONDS)
       .pingInterval(15, TimeUnit.SECONDS)
+      .build()
+  }
+
+  val imageClient: OkHttpClient by lazy {
+    shared.newBuilder()
+      .connectTimeout(8, TimeUnit.SECONDS)
+      .readTimeout(20, TimeUnit.SECONDS)
+      .writeTimeout(10, TimeUnit.SECONDS)
       .build()
   }
 

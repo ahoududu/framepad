@@ -21,8 +21,10 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 data class HaosWatchConfig(
   val baseUrl: String,
@@ -105,10 +107,39 @@ class HaosClient(
   }
 
   fun callService(entityId: String, domain: String, service: String) {
+    callServiceWithData(entityId, domain, service, null)
+  }
+
+  fun setLightBrightness(entityId: String, brightnessPct: Int) {
+    val pct = brightnessPct.coerceIn(0, 100)
+    if (pct <= 0) {
+      callService(entityId, "light", "turn_off")
+    } else {
+      callServiceWithData(entityId, "light", "turn_on", """{"brightness_pct":$pct}""")
+    }
+  }
+
+  fun setClimateTemperature(entityId: String, targetTempC: Double) {
+    val clamped = targetTempC.coerceIn(10.0, 35.0)
+    val formatted = String.format(Locale.US, "%.1f", clamped)
+    callServiceWithData(entityId, "climate", "set_temperature", """{"temperature":$formatted}""")
+  }
+
+  internal fun buildCallServicePayload(
+    id: Int,
+    entityId: String,
+    domain: String,
+    service: String,
+    serviceDataJson: String? = null
+  ): String {
+    val dataSegment = if (!serviceDataJson.isNullOrBlank()) ""","service_data":$serviceDataJson""" else ""
+    return """{"id":$id,"type":"call_service","domain":"$domain","service":"$service"$dataSegment,"target":{"entity_id":"$entityId"}}"""
+  }
+
+  fun callServiceWithData(entityId: String, domain: String, service: String, serviceDataJson: String?) {
     val ws = activeSocket ?: return
     val id = cmdId.incrementAndGet()
-    val payload = """{"id":$id,"type":"call_service","domain":"$domain","service":"$service","target":{"entity_id":"$entityId"}}"""
-    ws.send(payload)
+    ws.send(buildCallServicePayload(id, entityId, domain, service, serviceDataJson))
   }
 
   internal fun handleIncoming(webSocket: WebSocket, text: String, config: HaosWatchConfig, onAuthed: () -> Unit) {
@@ -184,22 +215,11 @@ class HaosClient(
         domain in setOf("light", "switch", "climate", "scene", "fan", "script")
       }
       .sortedBy { it.entityId }
-      .map { dto ->
-        val domain = dto.entityId.substringBefore('.')
-        val friendly = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
-        val extra = if (domain == "climate") dto.attributes.str("temperature")?.let { "${it}°C" } else null
-        HaosControlEntity(dto.entityId, friendly, domain, dto.state, extra)
-      }
+      .map { dto -> toControlEntity(dto) }
 
     val controls = targetIds.mapNotNull { id ->
       val dto = stateMap[id] ?: return@mapNotNull null
-      val domain = id.substringBefore('.')
-      val friendly = dto.attributes.str("friendly_name") ?: id.substringAfter('.')
-      val extra = when (domain) {
-        "climate" -> dto.attributes.str("temperature")?.let { "${it}°C" }
-        else -> null
-      }
-      HaosControlEntity(id, friendly, domain, dto.state, extra)
+      toControlEntity(dto)
     }
 
     return HaosOverview(
@@ -227,6 +247,39 @@ class HaosClient(
     if (dto.state == "unavailable" || dto.state == "unknown") return null
     val unit = dto.attributes.str("unit_of_measurement") ?: unitFallback
     return "${dto.state}$unit"
+  }
+
+  internal fun toControlEntity(dto: HaosStateDto): HaosControlEntity {
+    val domain = dto.entityId.substringBefore('.')
+    val friendly = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
+    val brightnessPct = if (domain == "light") {
+      dto.attributes.str("brightness")?.toDoubleOrNull()?.let { raw ->
+        (raw / 255.0 * 100.0).roundToInt().coerceIn(0, 100)
+      }
+    } else {
+      null
+    }
+    val targetTempC = if (domain == "climate") {
+      dto.attributes.str("temperature")?.toDoubleOrNull()
+    } else {
+      null
+    }
+    val extra = when (domain) {
+      "climate" -> targetTempC?.let {
+        if (it % 1.0 == 0.0) "${it.toInt()}°C" else String.format(Locale.US, "%.1f°C", it)
+      } ?: dto.attributes.str("temperature")?.let { "${it}°C" }
+      "light" -> brightnessPct?.takeIf { dto.state.equals("on", true) }?.let { "$it%" }
+      else -> null
+    }
+    return HaosControlEntity(
+      entityId = dto.entityId,
+      friendlyName = friendly,
+      domain = domain,
+      state = dto.state,
+      extraLabel = extra,
+      brightnessPct = brightnessPct,
+      targetTempC = targetTempC
+    )
   }
 
   private fun JsonObject?.str(key: String): String? =
