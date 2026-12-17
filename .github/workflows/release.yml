@@ -267,10 +267,11 @@ jobs:
             EXTRA_ARGS+=(--prerelease)
           fi
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" * --clobber
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "$TAG" * \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "FramePad ${TAG}" \
               --notes-file "${RUNNER_TEMP}/release_notes.md" \
               --target "${GITHUB_SHA}" \
