@@ -23,6 +23,7 @@ import com.framepad.data.photo.LocalPhotoScanner
 import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoItem
 import com.framepad.data.photo.PhotoLibraryState
+import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoSourceClient
 import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
@@ -47,6 +48,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class DashboardUiState(
   val config: FramePadConfig = FramePadConfig(),
@@ -61,7 +63,13 @@ data class DashboardUiState(
   val omvCpuHistory: List<Float> = emptyList(),
   val photoLibrary: PhotoLibraryState = PhotoLibraryState(),
   val photoIndex: Int = 0,
+  val availablePhotoGroups: List<String> = emptyList(),
+  val videoCount: Int = 0,
   val favoritePhotoUrls: Set<String> = emptySet(),
+  val timerRemainingSec: Int = 0,
+  val timerTotalSec: Int = 0,
+  val timerLabel: String = "",
+  val timerRunning: Boolean = false,
   val ambientThemeIndex: Int = 0,
   val photoPaused: Boolean = false,
   val showPhotoExifOverlay: Boolean = false,
@@ -76,6 +84,7 @@ data class DashboardUiState(
   val floatingHudHidden: Boolean = false,
   val widgetRotateTick: Int = 0,
   val nightClockMode: Boolean = false,
+  val cleanLockSecondsLeft: Int = 0,
   val launcherModeEnabled: Boolean = false,
   val isRefreshing: Boolean = false,
   val diagnostics: List<ProbeDiagnosticResult> = emptyList(),
@@ -104,7 +113,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private val configWebServer = ConfigWebServer(
     getConfig = { _uiState.value.config },
-    saveConfig = { newCfg -> settingsRepo.updateConfig { newCfg } }
+    saveConfig = { newCfg -> settingsRepo.updateConfig { newCfg } },
+    getHaosOverview = { (_uiState.value.haosState as? SourceState.Online)?.data }
   )
 
   private val batteryMonitor = BatteryMonitor(application) { status ->
@@ -114,8 +124,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private var pollJob: Job? = null
   private var photoJob: Job? = null
+  private var photoMetaPrefetchJob: Job? = null
   private var icsJob: Job? = null
+  private val photoMetaCache = ConcurrentHashMap<String, PhotoSourceClient.PhotoMetaDto>()
   private var widgetRotateJob: Job? = null
+  private var timerJob: Job? = null
+  private var cleanLockJob: Job? = null
   private var lastBatteryActionMs = 0L
   private var cachedIcsEvents: List<AgendaEvent> = emptyList()
   private var consecutivePhotoErrors = 0
@@ -217,7 +231,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           pcClient.start(viewModelScope, cfg.pcHost, cfg.pcPort, cfg.pcAutoDiscover)
         }
 
-        val haosKey = "${cfg.haosBaseUrl}|${cfg.haosToken}|${cfg.haosEntityIds}|${cfg.haosTempEntityId}|${cfg.haosHumidityEntityId}|${cfg.haosOccupancyEntityId}|${cfg.haosChargerSwitchId}"
+        val haosKey = "${cfg.haosBaseUrl}|${cfg.haosToken}|${cfg.haosEntityIds}|${cfg.haosTempEntityId}|${cfg.haosHumidityEntityId}|${cfg.haosOutdoorTempEntityId}|${cfg.haosWeatherEntityId}|${cfg.haosOccupancyEntityId}|${cfg.haosChargerSwitchId}"
         if (haosKey != lastHaosKey) {
           lastHaosKey = haosKey
           haosClient.start(
@@ -228,6 +242,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               controlEntityIds = cfg.haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() },
               tempEntityId = cfg.haosTempEntityId,
               humidityEntityId = cfg.haosHumidityEntityId,
+              outdoorTempEntityId = cfg.haosOutdoorTempEntityId,
+              weatherEntityId = cfg.haosWeatherEntityId,
               occupancyEntityId = cfg.haosOccupancyEntityId,
               chargerSwitchId = cfg.haosChargerSwitchId
             )
@@ -323,10 +339,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         items = items.filterNot { it.url in hiddenSet }
         if (items.isEmpty()) emptyMsg = "媒体均已被本地屏蔽"
       }
+      val groups = items
+        .map { it.subtitle.trim() }
+        .filter { it.isNotEmpty() }
+        .groupingBy { it }
+        .eachCount()
+        .entries
+        .sortedByDescending { it.value }
+        .map { it.key }
+        .take(12)
+      val totalVideoCount = items.count { it.mediaType == MediaType.VIDEO }
+
       if (items.isNotEmpty() && filterText.isNotEmpty()) {
         items = if (isFavoritesFilter(filterText)) {
           val matched = items.filter { it.url in favSet }
           if (matched.isEmpty()) emptyMsg = "收藏夹为空，点击照片上的 ★ 即可收藏"
+          matched
+        } else if (filterText.equals("type:video", ignoreCase = true) || filterText == "仅视频") {
+          val matched = items.filter { it.mediaType == MediaType.VIDEO }
+          if (matched.isEmpty()) emptyMsg = "当前媒体库中暂无视频文件"
           matched
         } else {
           val matched = items.filter {
@@ -338,15 +369,23 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           matched
         }
       }
-      lib = lib.copy(items = items, statusMessage = emptyMsg)
+      lib = lib.copy(items = enrichFromMetaCache(items), statusMessage = emptyMsg)
       if (lib.items.isNotEmpty() || lastPhotoSourceKey != sourceKey) {
         lastPhotoSourceKey = sourceKey
         _uiState.update { cur ->
           val keepIndex = if (lib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
             cur.photoIndex.coerceIn(0, lib.items.size - 1)
           } else 0
-          cur.copy(photoLibrary = lib, photoIndex = keepIndex)
+          cur.copy(
+            photoLibrary = lib,
+            photoIndex = keepIndex,
+            availablePhotoGroups = groups,
+            videoCount = totalVideoCount
+          )
         }
+        scheduleMetaPrefetch()
+      } else {
+        _uiState.update { it.copy(availablePhotoGroups = groups, videoCount = totalVideoCount) }
       }
       consecutivePhotoErrors = 0
       var lastObservedIdx = -1
@@ -358,6 +397,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         if (cur.photoIndex != lastObservedIdx) {
           lastObservedIdx = cur.photoIndex
           elapsedMs = 0L
+          scheduleMetaPrefetch()
           continue
         }
         elapsedMs += 1_000L
@@ -495,6 +535,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val size = _uiState.value.photoLibrary.items.size
     if (size > 0) {
       _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % size) }
+      scheduleMetaPrefetch()
     } else {
       _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + 1) % 4) }
     }
@@ -505,8 +546,65 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val size = _uiState.value.photoLibrary.items.size
     if (size > 0) {
       _uiState.update { it.copy(photoIndex = (it.photoIndex - 1 + size) % size) }
+      scheduleMetaPrefetch()
     } else {
       _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + 3) % 4) }
+    }
+  }
+
+  private fun enrichFromMetaCache(items: List<PhotoItem>): List<PhotoItem> {
+    if (photoMetaCache.isEmpty()) return items
+    return items.map { item ->
+      val cached = photoMetaCache[item.url] ?: return@map item
+      item.copy(
+        capturedAt = cached.capturedAt.ifBlank { item.capturedAt },
+        locationName = cached.locationName.ifBlank { item.locationName },
+        cameraModel = cached.cameraModel.ifBlank { item.cameraModel }
+      )
+    }
+  }
+
+  private fun scheduleMetaPrefetch() {
+    val st = _uiState.value
+    val cfg = st.config
+    if (cfg.photoProtocol == PhotoProtocol.LOCAL_DEVICE || cfg.photoProtocol == PhotoProtocol.IMMICH) return
+    val items = st.photoLibrary.items
+    if (items.isEmpty()) return
+    val idx = st.photoIndex.coerceIn(0, items.lastIndex)
+    val targets = (0 until minOf(3, items.size))
+      .map { offset -> items[(idx + offset) % items.size] }
+      .filter { it.url.startsWith("http", ignoreCase = true) && !photoMetaCache.containsKey(it.url) }
+    if (targets.isEmpty()) return
+
+    photoMetaPrefetchJob?.cancel()
+    photoMetaPrefetchJob = viewModelScope.launch {
+      val fetched = coroutineScope {
+        targets.map { item ->
+          async {
+            val dto = photoClient.fetchMediaMeta(cfg.photoSourceUrl, item.url, item.headers)
+            item.url to dto
+          }
+        }.mapNotNull { def ->
+          val (url, dto) = def.await()
+          if (dto != null) url to dto else null
+        }
+      }
+      if (fetched.isEmpty()) return@launch
+      fetched.forEach { (url, dto) -> photoMetaCache[url] = dto }
+      val fetchedMap = fetched.toMap()
+      _uiState.update { cur ->
+        val curItems = cur.photoLibrary.items
+        if (curItems.none { it.url in fetchedMap }) return@update cur
+        val updated = curItems.map { item ->
+          val dto = fetchedMap[item.url] ?: return@map item
+          item.copy(
+            capturedAt = dto.capturedAt.ifBlank { item.capturedAt },
+            locationName = dto.locationName.ifBlank { item.locationName },
+            cameraModel = dto.cameraModel.ifBlank { item.cameraModel }
+          )
+        }
+        cur.copy(photoLibrary = cur.photoLibrary.copy(items = updated))
+      }
     }
   }
 
@@ -666,6 +764,96 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setHaosClimateTemp(entityId: String, targetTempC: Double) {
     haosClient.setClimateTemperature(entityId, targetTempC)
+  }
+
+  fun setHaosClimateMode(entityId: String, hvacMode: String) {
+    haosClient.setClimateHvacMode(entityId, hvacMode)
+  }
+
+  fun setHaosFanPercentage(entityId: String, percentage: Int) {
+    haosClient.setFanPercentage(entityId, percentage)
+  }
+
+  fun broadcastXiaoAiText(entityIds: List<String>, text: String) {
+    val clean = text.trim()
+    if (clean.isEmpty()) {
+      showFeedback("请输入要播报的语音内容")
+      return
+    }
+    val count = haosClient.speakText(entityIds, clean)
+    showFeedback(if (count > 0) "已向 $count 台小爱音箱播报：$clean" else "未找到可用的小爱音箱播报实体")
+  }
+
+  fun turnOffHaosEntities(entityIds: List<String>, label: String) {
+    val count = haosClient.turnOffEntities(entityIds)
+    showFeedback(if (count > 0) "已关闭 $label（$count 个设备）" else "$label 暂无可关闭设备")
+  }
+
+  fun refreshHaosWeatherForecasts() {
+    haosClient.requestWeatherForecasts(_uiState.value.config.haosWeatherEntityId)
+  }
+
+  fun startCleanLock(seconds: Int = 15) {
+    cleanLockJob?.cancel()
+    val dur = seconds.coerceIn(5, 60)
+    _uiState.update { it.copy(cleanLockSecondsLeft = dur) }
+    cleanLockJob = viewModelScope.launch {
+      var rem = dur
+      while (isActive && rem > 0) {
+        delay(1_000L)
+        rem--
+        _uiState.update { it.copy(cleanLockSecondsLeft = rem) }
+      }
+      _uiState.update { it.copy(cleanLockSecondsLeft = 0) }
+    }
+  }
+
+  fun unlockCleanLock() {
+    cleanLockJob?.cancel()
+    cleanLockJob = null
+    _uiState.update { it.copy(cleanLockSecondsLeft = 0) }
+    showFeedback("已解除擦屏锁定")
+  }
+
+  fun toggleGuestLock(enabled: Boolean) {
+    updateConfig(_uiState.value.config.copy(guestLockEnabled = enabled))
+    showFeedback(if (enabled) "已开启壁挂访客只读锁（隐藏高级设置与删除操作）" else "已解除壁挂访客只读锁")
+  }
+
+  fun startQuickTimer(minutes: Int, label: String) {
+    timerJob?.cancel()
+    val totalSec = (minutes.coerceIn(1, 240)) * 60
+    val cleanLabel = label.ifBlank { "${minutes}分钟" }
+    _uiState.update {
+      it.copy(
+        timerTotalSec = totalSec,
+        timerRemainingSec = totalSec,
+        timerLabel = cleanLabel,
+        timerRunning = true
+      )
+    }
+    showFeedback("已启动桌面计时：$cleanLabel（$minutes 分钟）")
+    timerJob = viewModelScope.launch {
+      var rem = totalSec
+      while (isActive && rem > 0) {
+        delay(1_000L)
+        rem--
+        _uiState.update { it.copy(timerRemainingSec = rem) }
+      }
+      if (rem == 0) {
+        _uiState.update { it.copy(timerRunning = false) }
+        showFeedback("⏰ 计时结束：$cleanLabel（$minutes 分钟已到）")
+      }
+    }
+  }
+
+  fun cancelQuickTimer() {
+    timerJob?.cancel()
+    timerJob = null
+    _uiState.update {
+      it.copy(timerRunning = false, timerRemainingSec = 0, timerTotalSec = 0, timerLabel = "")
+    }
+    showFeedback("已结束桌面计时")
   }
 
   fun togglePinHaosEntity(entityId: String) {

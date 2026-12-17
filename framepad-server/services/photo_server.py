@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 import argparse
 import concurrent.futures
+import datetime
 import hashlib
 import json
 import mimetypes
 import os
 import random
+import re
 import socket
+import sqlite3
+import struct
 import sys
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -25,12 +30,278 @@ CATALOG_PATH = os.path.join(CACHE_DIR, "catalog.txt")
 VIDEO_CATALOG_PATH = os.path.join(CACHE_DIR, "video_catalog.txt")
 META_PATH = os.path.join(CACHE_DIR, "meta.json")
 THUMB_DIR = os.path.join(CACHE_DIR, "thumbs")
+GEO_DB_PATH = os.path.join(CACHE_DIR, "geo_cache.db")
 
 _KEY_LOCKS_GUARD = threading.Lock()
 _KEY_LOCKS: dict[str, threading.Lock] = {}
 _EVICT_LOCK = threading.Lock()
+_GEO_LOCK = threading.Lock()
 _LAST_EVICT_AT = 0.0
 _WARM_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+
+
+def _geo_db() -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(GEO_DB_PATH), exist_ok=True)
+    conn = sqlite3.connect(GEO_DB_PATH, timeout=5)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS geo_cache (grid_key TEXT PRIMARY KEY, location_name TEXT, updated_at REAL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS file_meta_cache (file_key TEXT PRIMARY KEY, meta_json TEXT, updated_at REAL)"
+    )
+    return conn
+
+
+def _dms_to_deg(dms, ref: str | None) -> float | None:
+    try:
+        vals = []
+        for x in dms:
+            if hasattr(x, "numerator") and hasattr(x, "denominator"):
+                vals.append(float(x.numerator) / float(x.denominator or 1))
+            elif isinstance(x, (tuple, list)) and len(x) == 2:
+                vals.append(float(x[0]) / float(x[1] or 1))
+            else:
+                vals.append(float(x))
+        if len(vals) != 3:
+            return None
+        deg = vals[0] + vals[1] / 60.0 + vals[2] / 3600.0
+        if ref and str(ref).upper().startswith(("S", "W")):
+            deg = -deg
+        return deg
+    except Exception:
+        return None
+
+
+def _parse_filename_time(name: str) -> str:
+    # IMG_20221001_103442 or MVIMG_20231203_090551 or VID_20210726_131730
+    m = re.search(r"(20\d{2})[-_]?(\d{2})[-_]?(\d{2})[_-](\d{2})(\d{2})(\d{2})?", name)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}"
+    # mmexport1688274497710.jpg -> epoch ms
+    m_ms = re.search(r"(?:mmexport|wx_camera_)(\d{13})", name)
+    if m_ms:
+        try:
+            dt = datetime.datetime.fromtimestamp(int(m_ms.group(1)) / 1000.0)
+            if 2005 <= dt.year <= 2035:
+                return dt.strftime("%Y-%m-%d %H:%M")
+        except Exception:
+            pass
+    # P40927-114827.jpg -> 2014-09-27 11:48
+    m_p = re.match(r"P(\d)(\d{2})(\d{2})-(\d{2})(\d{2})", name)
+    if m_p:
+        return f"201{m_p.group(1)}-{m_p.group(2)}-{m_p.group(3)} {m_p.group(4)}:{m_p.group(5)}"
+    return ""
+
+
+def _parse_mp4_meta(file_path: str) -> tuple[str, float | None, float | None]:
+    captured = ""
+    lat = None
+    lon = None
+    try:
+        sz = os.path.getsize(file_path)
+        with open(file_path, "rb") as f:
+            pos = 0
+            while pos + 8 <= sz:
+                f.seek(pos)
+                hdr = f.read(8)
+                if len(hdr) < 8:
+                    break
+                atom_size, atom_type = struct.unpack(">I4s", hdr)
+                if atom_size == 1:
+                    ext = f.read(8)
+                    if len(ext) < 8:
+                        break
+                    atom_size = struct.unpack(">Q", ext)[0]
+                if atom_size < 8:
+                    break
+                if atom_type == b"moov":
+                    moov_bytes = f.read(min(atom_size - 8, 2 * 1024 * 1024))
+                    mvhd_idx = moov_bytes.find(b"mvhd")
+                    if mvhd_idx >= 4 and mvhd_idx + 20 < len(moov_bytes):
+                        ver = moov_bytes[mvhd_idx + 4]
+                        if ver == 0:
+                            ctime = struct.unpack(">I", moov_bytes[mvhd_idx + 8:mvhd_idx + 12])[0]
+                        elif ver == 1 and mvhd_idx + 28 < len(moov_bytes):
+                            ctime = struct.unpack(">Q", moov_bytes[mvhd_idx + 8:mvhd_idx + 16])[0]
+                        else:
+                            ctime = 0
+                        if ctime > 2082844800:
+                            unix_ts = ctime - 2082844800
+                            dt = datetime.datetime.fromtimestamp(unix_ts)
+                            if 2005 <= dt.year <= 2035:
+                                captured = dt.strftime("%Y-%m-%d %H:%M")
+                    # ISO6709 GPS string in QuickTime/Android metadata: e.g. +32.1826+119.5061/
+                    m_xyz = re.search(rb"([+-]\d{1,2}\.\d{3,})([+-]\d{1,3}\.\d{3,})", moov_bytes)
+                    if m_xyz:
+                        lat_v = float(m_xyz.group(1).decode("ascii"))
+                        lon_v = float(m_xyz.group(2).decode("ascii"))
+                        if -90.0 <= lat_v <= 90.0 and -180.0 <= lon_v <= 180.0:
+                            lat, lon = lat_v, lon_v
+                    break
+                pos += atom_size
+    except Exception:
+        pass
+    return captured, lat, lon
+
+
+def _reverse_geocode(lat: float, lon: float) -> str:
+    grid_key = f"{round(lat / 0.003) * 0.003:.3f},{round(lon / 0.003) * 0.003:.3f}"
+    with _GEO_LOCK:
+        try:
+            with _geo_db() as conn:
+                row = conn.execute("SELECT location_name FROM geo_cache WHERE grid_key = ?", (grid_key,)).fetchone()
+                if row and row[0]:
+                    return str(row[0])
+        except Exception:
+            pass
+
+    location_name = ""
+    try:
+        url = f"https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={lat:.5f}&longitude={lon:.5f}&localityLanguage=zh-hans"
+        req = urllib.request.Request(url, headers={"User-Agent": "FramePad/0.3"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        sub = str(d.get("principalSubdivision") or "").strip()
+        city = str(d.get("city") or "").strip()
+        loc = str(d.get("locality") or "").strip()
+        parts = []
+        for p in (sub, city, loc):
+            if p and p not in parts and p != "中华人民共和国":
+                parts.append(p)
+        # Drop redundant province when city == municipality (e.g. 上海市) or keep concise 2-part city + district
+        if len(parts) >= 3 and parts[0].endswith(("省", "自治区")):
+            location_name = f"{parts[1]} · {parts[2]}"
+        elif len(parts) >= 2:
+            location_name = f"{parts[0]} · {parts[1]}"
+        elif parts:
+            location_name = parts[0]
+    except Exception:
+        pass
+
+    if not location_name:
+        location_name = f"{lat:.2f}°N, {lon:.2f}°E"
+    else:
+        with _GEO_LOCK:
+            try:
+                with _geo_db() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO geo_cache(grid_key, location_name, updated_at) VALUES (?, ?, ?)",
+                        (grid_key, location_name, time.time()),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+    return location_name
+
+
+def resolve_any_media_file(rel_or_url: str, pcfg: dict) -> tuple[str | None, bool]:
+    raw = rel_or_url.strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urlparse(raw).path
+    raw = raw.lstrip("/")
+    web_prefix = str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+    if web_prefix and raw.startswith(web_prefix + "/"):
+        raw = raw[len(web_prefix) + 1:]
+    if raw.startswith("thumb/"):
+        raw = raw[len("thumb/"):]
+
+    parts = raw.split("/", 1)
+    if len(parts) != 2:
+        return None, False
+    seg, sub_encoded = parts
+    is_video = seg.startswith("video")
+    cfg_key = "video_roots" if is_video else "roots"
+    default_roots = ["/media/video"] if is_video else ["/media/photo"]
+    roots = [str(r).rstrip("/") for r in pcfg.get(cfg_key, default_roots) if str(r).strip()]
+    base_name = "video" if is_video else "media"
+    if seg == base_name:
+        idx = 0
+    elif seg.startswith(base_name + "-") and seg[len(base_name) + 1:].isdigit():
+        idx = int(seg[len(base_name) + 1:])
+    else:
+        return None, is_video
+    if idx < 0 or idx >= len(roots):
+        return None, is_video
+    root_real = os.path.realpath(roots[idx])
+    sub_rel = unquote(sub_encoded).lstrip("/")
+    cand_real = os.path.realpath(os.path.join(root_real, sub_rel))
+    if not cand_real.startswith(root_real + os.sep) or not os.path.isfile(cand_real):
+        return None, is_video
+    return cand_real, is_video
+
+
+def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
+    src, is_video = resolve_any_media_file(rel_or_url, pcfg)
+    if not src:
+        return None
+    st = os.stat(src)
+    file_key = hashlib.sha1(f"{src}|{st.st_mtime_ns}".encode("utf-8")).hexdigest()
+    with _GEO_LOCK:
+        try:
+            with _geo_db() as conn:
+                row = conn.execute("SELECT meta_json FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
+                if row and row[0]:
+                    return json.loads(row[0])
+        except Exception:
+            pass
+
+    captured_at = ""
+    camera = ""
+    lat = None
+    lon = None
+
+    if is_video:
+        captured_at, lat, lon = _parse_mp4_meta(src)
+    else:
+        try:
+            with Image.open(src) as img:
+                ex = img.getexif()
+                raw_dt = ex.get(36867) or ex.get(36868) or ex.get(306)
+                exif_ifd = ex.get_ifd(34665) if 34665 in ex else None
+                if not raw_dt and exif_ifd:
+                    raw_dt = exif_ifd.get(36867) or exif_ifd.get(36868)
+                if raw_dt:
+                    dt_str = str(raw_dt).strip().replace("\x00", "")
+                    if len(dt_str) >= 16:
+                        captured_at = dt_str[:10].replace(":", "-") + " " + dt_str[11:16]
+                    elif len(dt_str) >= 10:
+                        captured_at = dt_str[:10].replace(":", "-")
+                make = str(ex.get(271) or "").strip().replace("\x00", "")
+                model = str(ex.get(272) or "").strip().replace("\x00", "")
+                if model:
+                    camera = model if (not make or make.lower() in model.lower()) else f"{make} {model}"
+                gps = ex.get_ifd(34853) if 34853 in ex else None
+                if gps and 2 in gps and 4 in gps:
+                    lat = _dms_to_deg(gps.get(2), gps.get(1))
+                    lon = _dms_to_deg(gps.get(4), gps.get(3))
+        except Exception:
+            pass
+
+    if not captured_at:
+        captured_at = _parse_filename_time(os.path.basename(src))
+    if not captured_at:
+        captured_at = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
+
+    location_name = _reverse_geocode(lat, lon) if (lat is not None and lon is not None) else ""
+    meta = {
+        "capturedAt": captured_at,
+        "locationName": location_name,
+        "cameraModel": camera,
+        "lat": round(lat, 5) if lat is not None else None,
+        "lon": round(lon, 5) if lon is not None else None,
+    }
+    if location_name or captured_at:
+        with _GEO_LOCK:
+            try:
+                with _geo_db() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at) VALUES (?, ?, ?)",
+                        (file_key, json.dumps(meta, ensure_ascii=False), time.time()),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+    return meta
 
 
 def get_key_lock(key: str) -> threading.Lock:
@@ -332,6 +603,19 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", f"public, max-age={max_age}" if max_age > 0 else "no-cache")
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path == "/meta" or path == f"{web_prefix}/meta":
+            qs = parse_qs(parsed.query)
+            target = (qs.get("url") or qs.get("path") or [""])[0]
+            meta = extract_media_metadata(target, pcfg) if target else None
+            payload = json.dumps(meta or {}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200 if meta else 404)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(payload)
             return
 
         if path not in ("/", "/photos.txt"):

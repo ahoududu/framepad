@@ -1,5 +1,7 @@
 package com.framepad.data.settings
 
+import com.framepad.data.haos.HaosOverview
+import com.framepad.data.haos.HaosPickerCategory
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
@@ -20,7 +22,8 @@ import java.net.URLDecoder
 class ConfigWebServer(
   private val port: Int = 18080,
   private val getConfig: () -> FramePadConfig,
-  private val saveConfig: suspend (FramePadConfig) -> Unit
+  private val saveConfig: suspend (FramePadConfig) -> Unit,
+  private val getHaosOverview: () -> HaosOverview? = { null }
 ) {
   private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true }
   private var serverSocket: ServerSocket? = null
@@ -127,8 +130,11 @@ class ConfigWebServer(
           haosEntityIds = params["haosEntityIds"] ?: cur.haosEntityIds,
           haosTempEntityId = params["haosTempEntityId"] ?: cur.haosTempEntityId,
           haosHumidityEntityId = params["haosHumidityEntityId"] ?: cur.haosHumidityEntityId,
+          haosOutdoorTempEntityId = params["haosOutdoorTempEntityId"] ?: cur.haosOutdoorTempEntityId,
+          haosWeatherEntityId = params["haosWeatherEntityId"] ?: cur.haosWeatherEntityId,
           haosOccupancyEntityId = params["haosOccupancyEntityId"] ?: cur.haosOccupancyEntityId,
           haosChargerSwitchId = params["haosChargerSwitchId"] ?: cur.haosChargerSwitchId,
+          haosFloorplanYaml = params["haosFloorplanYaml"] ?: cur.haosFloorplanYaml,
           autoBrightnessSchedule = params["autoBrightnessSchedule"] == "on",
           autoNightUnoccupiedMinutes = params["autoNightUnoccupiedMinutes"]?.toIntOrNull() ?: cur.autoNightUnoccupiedMinutes,
           batteryProtectionEnabled = params["batteryProtectionEnabled"] == "on",
@@ -152,7 +158,8 @@ class ConfigWebServer(
           floatingBottomRightCsv = params["floatingBottomRightCsv"] ?: cur.floatingBottomRightCsv,
           floatingBgAlpha = params["floatingBgAlpha"]?.toFloatOrNull() ?: cur.floatingBgAlpha,
           floatingAutoRotate = params["floatingAutoRotate"] == "on",
-          floatingShowPhotoMeta = params["floatingShowPhotoMeta"] == "on"
+          floatingShowPhotoMeta = params["floatingShowPhotoMeta"] == "on",
+          guestLockEnabled = params["guestLockEnabled"] == "on"
         )
         saveConfig(updated)
         writeHtmlResponse(sock, renderPage(updated, saved = true))
@@ -256,6 +263,22 @@ class ConfigWebServer(
     val stackRotChecked = if (cfg.stackedAutoRotateEnabled) "checked" else ""
     val floatRotChecked = if (cfg.floatingAutoRotate) "checked" else ""
     val floatMetaChecked = if (cfg.floatingShowPhotoMeta) "checked" else ""
+    val guestChecked = if (cfg.guestLockEnabled) "checked" else ""
+    val haos = getHaosOverview()
+    fun buildDatalist(id: String, cat: HaosPickerCategory): String {
+      val list = haos?.candidatesFor(cat).orEmpty()
+      val opts = list.joinToString("") { ent ->
+        val area = ent.areaName?.let { "[$it] " }.orEmpty()
+        "<option value='${esc(ent.entityId)}'>${esc(area + ent.friendlyName + " (" + ent.state + ent.unit + ")")}</option>"
+      }
+      return "<datalist id='$id'>$opts</datalist>"
+    }
+    val haosDatalists = buildDatalist("dl_temp", HaosPickerCategory.TEMPERATURE) +
+      buildDatalist("dl_hum", HaosPickerCategory.HUMIDITY) +
+      buildDatalist("dl_weather", HaosPickerCategory.WEATHER) +
+      buildDatalist("dl_occ", HaosPickerCategory.OCCUPANCY) +
+      buildDatalist("dl_sw", HaosPickerCategory.CHARGER_SWITCH) +
+      buildDatalist("dl_ctl", HaosPickerCategory.CONTROLLABLE)
     val vidChecked = if (cfg.photoIncludeVideos) "checked" else ""
     val vidMuteChecked = if (cfg.photoVideoMuted) "checked" else ""
     val widgetHints = DashboardWidgetType.entries.joinToString(" | ") { "${it.name}(${it.label})" }
@@ -322,13 +345,17 @@ class ConfigWebServer(
           <label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'>
         </fieldset>
         <fieldset><legend>4. HAOS、电源与告警阈值</legend>
+          $haosDatalists
           <label>HAOS 地址</label><input type='text' name='haosBaseUrl' value='${esc(cfg.haosBaseUrl)}'>
           <label>HAOS Long-Lived Token</label><input type='text' name='haosToken' value='${esc(cfg.haosToken)}'>
-          <label>快捷控制实体 ID（逗号分隔）</label><input type='text' name='haosEntityIds' value='${esc(cfg.haosEntityIds)}'>
-          <div class='row'><div><label>温度实体</label><input type='text' name='haosTempEntityId' value='${esc(cfg.haosTempEntityId)}'></div>
-          <div><label>湿度实体</label><input type='text' name='haosHumidityEntityId' value='${esc(cfg.haosHumidityEntityId)}'></div></div>
-          <div class='row'><div><label>人体传感器</label><input type='text' name='haosOccupancyEntityId' value='${esc(cfg.haosOccupancyEntityId)}'></div>
-          <div><label>充电插座实体</label><input type='text' name='haosChargerSwitchId' value='${esc(cfg.haosChargerSwitchId)}'></div></div>
+          <label>快捷控制实体 ID（逗号分隔；支持下拉联想搜索）</label><input type='text' list='dl_ctl' name='haosEntityIds' value='${esc(cfg.haosEntityIds)}'>
+          <div class='row'><div><label>室内温度实体</label><input type='text' list='dl_temp' name='haosTempEntityId' value='${esc(cfg.haosTempEntityId)}'></div>
+          <div><label>湿度实体</label><input type='text' list='dl_hum' name='haosHumidityEntityId' value='${esc(cfg.haosHumidityEntityId)}'></div></div>
+          <div class='row'><div><label>室外温度实体</label><input type='text' list='dl_temp' name='haosOutdoorTempEntityId' value='${esc(cfg.haosOutdoorTempEntityId)}'></div>
+          <div><label>天气预报实体</label><input type='text' list='dl_weather' name='haosWeatherEntityId' value='${esc(cfg.haosWeatherEntityId)}'></div></div>
+          <div class='row'><div><label>人体传感器</label><input type='text' list='dl_occ' name='haosOccupancyEntityId' value='${esc(cfg.haosOccupancyEntityId)}'></div>
+          <div><label>充电插座实体</label><input type='text' list='dl_sw' name='haosChargerSwitchId' value='${esc(cfg.haosChargerSwitchId)}'></div></div>
+          <label>全屋灯光户型图 YAML（HA picture-elements）</label><textarea name='haosFloorplanYaml' rows='4' style='width:100%;padding:8px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;box-sizing:border-box;margin-top:4px'>${esc(cfg.haosFloorplanYaml)}</textarea>
           <div class='row'><div><label>CPU 告警 %</label><input type='number' name='cpuAlertThresholdPct' value='${cfg.cpuAlertThresholdPct}'></div>
           <div><label>温度告警 °C</label><input type='number' name='tempAlertThresholdC' value='${cfg.tempAlertThresholdC}'></div>
           <div><label>磁盘告警 %</label><input type='number' name='diskAlertThresholdPct' value='${cfg.diskAlertThresholdPct}'></div></div>
@@ -363,6 +390,7 @@ class ConfigWebServer(
           <label>浮动背景透明度 (0.15~0.80)</label><input type='text' name='floatingBgAlpha' value='${cfg.floatingBgAlpha}'>
           <label><input type='checkbox' name='floatingAutoRotate' $floatRotChecked> 浮动多组件角落自动轮换</label>
           <label><input type='checkbox' name='floatingShowPhotoMeta' $floatMetaChecked> 浮动模式显示照片标题与进度</label>
+          <label><input type='checkbox' name='guestLockEnabled' $guestChecked> 壁挂访客只读锁（防误删与误改设置）</label>
         </fieldset>
         <button type='submit'>保存并应用到平板</button>
       </form></body></html>

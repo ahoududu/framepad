@@ -28,7 +28,10 @@ data class PhotoItem(
   val title: String,
   val subtitle: String = "",
   val headers: Map<String, String> = emptyMap(),
-  val mediaType: MediaType = MediaType.IMAGE
+  val mediaType: MediaType = MediaType.IMAGE,
+  val capturedAt: String = "",
+  val locationName: String = "",
+  val cameraModel: String = ""
 )
 
 data class PhotoLibraryState(

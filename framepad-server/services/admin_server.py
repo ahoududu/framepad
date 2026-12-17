@@ -272,6 +272,11 @@ location = {web_prefix}/health {{
     proxy_pass http://127.0.0.1:61210/health;
 }}
 
+location = {web_prefix}/meta {{
+    proxy_pass http://127.0.0.1:61210/meta$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
 location {web_prefix}/thumb/ {{
     proxy_pass http://127.0.0.1:61210;
     proxy_set_header Host $http_host;
@@ -316,6 +321,11 @@ location /framepad-admin/ {{
 
     location = /health {{
         proxy_pass http://127.0.0.1:61210/health;
+    }}
+
+    location = /meta {{
+        proxy_pass http://127.0.0.1:61210/meta$is_args$args;
+        proxy_set_header Host $http_host;
     }}
 
     location /thumb/ {{

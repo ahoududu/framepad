@@ -130,4 +130,35 @@ class PhotoSourceClientTest {
       server.shutdown()
     }
   }
+
+  @Test
+  fun `parses capture time from filename and fetches server meta endpoint`() = runTest {
+    assertEquals(
+      "2019-09-27 22:15",
+      PhotoSourceClient.parseFilenameCaptureTime("http://10.1.1.31/framepad-photos/media/2019/09/IMG_20190927_221535.jpg")
+    )
+    assertEquals(
+      "2025-06-28 06:46",
+      PhotoSourceClient.parseFilenameCaptureTime("VID_20250628_064630.mp4")
+    )
+
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse().setBody(
+        """{"capturedAt":"2019-09-27 22:15","locationName":"镇江市 · 京口区","cameraModel":"vivo iQOO Neo","lat":32.18262,"lon":119.50611}"""
+      )
+    )
+    server.start()
+
+    try {
+      val indexUrl = server.url("/framepad-photos/photos.txt").toString()
+      val mediaUrl = server.url("/framepad-photos/media/2019/09/IMG_20190927_221535.jpg").toString()
+      val meta = PhotoSourceClient().fetchMediaMeta(indexUrl, mediaUrl)
+      assertEquals("2019-09-27 22:15", meta?.capturedAt)
+      assertEquals("镇江市 · 京口区", meta?.locationName)
+      assertEquals("vivo iQOO Neo", meta?.cameraModel)
+    } finally {
+      server.shutdown()
+    }
+  }
 }

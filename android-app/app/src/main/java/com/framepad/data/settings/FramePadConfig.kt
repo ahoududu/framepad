@@ -37,8 +37,11 @@ data class FramePadConfig(
   val haosEntityIds: String = "",
   val haosTempEntityId: String = "",
   val haosHumidityEntityId: String = "",
+  val haosOutdoorTempEntityId: String = "",
+  val haosWeatherEntityId: String = "",
   val haosOccupancyEntityId: String = "",
   val haosChargerSwitchId: String = "",
+  val haosFloorplanYaml: String = "",
   val autoBrightnessSchedule: Boolean = true,
   val dayStartHour: Int = 8,
   val dayBrightnessPct: Int = 70,
@@ -75,5 +78,6 @@ data class FramePadConfig(
   val floatingBottomRightCsv: String = LayoutConfigHelper.DEFAULT_FLOATING_BOTTOM_RIGHT,
   val floatingBgAlpha: Float = 0.45f,
   val floatingAutoRotate: Boolean = true,
-  val floatingShowPhotoMeta: Boolean = true
+  val floatingShowPhotoMeta: Boolean = true,
+  val guestLockEnabled: Boolean = false
 )

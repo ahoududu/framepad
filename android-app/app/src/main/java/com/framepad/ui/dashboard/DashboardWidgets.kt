@@ -99,6 +99,7 @@ import com.framepad.ui.components.SparklineChart
 import com.framepad.ui.components.TactileCard
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 import kotlin.math.round
 
 internal val FrameBgDark = Color(0xFF0B1120)
@@ -113,7 +114,7 @@ internal val FrameTextPrimary = Color(0xFFF1F5F9)
 internal val FrameTextMuted = Color(0xFF94A3B8)
 
 internal enum class DashboardDetailTarget {
-  PC, PVE, OMV, CALENDAR, HAOS, PHOTO, BRIGHTNESS, WEB_CONFIG
+  PC, PVE, OMV, CALENDAR, HAOS, FLOORPLAN_LIGHTS, WEATHER, ENERGY, PHOTO, BRIGHTNESS, WEB_CONFIG
 }
 
 internal data class WidgetCallbacks(
@@ -374,6 +375,7 @@ private fun DashboardWidgetCard(
     DashboardWidgetType.CLOCK_ENV -> ClockAndEnvironmentWidget(
       state = state,
       floatingStyle = floatingStyle,
+      onOpenWeather = { callbacks.onOpenDetail(DashboardDetailTarget.WEATHER) },
       onClick = { callbacks.onOpenDetail(DashboardDetailTarget.BRIGHTNESS) }
     )
     DashboardWidgetType.CALENDAR_AGENDA -> CalendarAgendaWidget(
@@ -443,6 +445,14 @@ private fun DashboardWidgetCard(
         else callbacks.onOpenDetail(DashboardDetailTarget.HAOS)
       }
     )
+    DashboardWidgetType.ENERGY_POWER -> EnergyPowerWidget(
+      uiState = state,
+      floatingStyle = floatingStyle,
+      onClick = {
+        if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
+        else callbacks.onOpenDetail(DashboardDetailTarget.ENERGY)
+      }
+    )
   }
 }
 
@@ -468,6 +478,7 @@ private fun WidgetShell(
 private fun ClockAndEnvironmentWidget(
   state: DashboardUiState,
   floatingStyle: FloatingStyle?,
+  onOpenWeather: () -> Unit,
   onClick: () -> Unit
 ) {
   val haosData = (state.haosState as? SourceState.Online)?.data
@@ -502,19 +513,60 @@ private fun ClockAndEnvironmentWidget(
         state.clock.festivalOrTerm?.let { fest ->
           Text(fest, color = FrameAccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
+        haosData?.weatherSummary?.let { w ->
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = FrameAccentBlue.copy(alpha = 0.14f),
+            border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.35f)),
+            modifier = Modifier.clickable(onClick = onOpenWeather)
+          ) {
+            Text(
+              text = "$w ›",
+              color = FrameAccentBlue,
+              fontSize = 10.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+          }
+        }
       }
 
       Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null)) {
+        if (state.timerRunning && state.timerRemainingSec > 0) {
+          val m = state.timerRemainingSec / 60
+          val s = state.timerRemainingSec % 60
+          val urgent = state.timerRemainingSec <= 10
+          BreathingStatusPill(
+            text = String.format(Locale.US, "⏰ %s %02d:%02d", state.timerLabel.ifBlank { "计时" }, m, s),
+            color = if (urgent) FrameAccentRed else FrameAccentAmber,
+            pulse = true
+          )
+        }
+        if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null || haosData.outdoorTempC != null)) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = FrameAccentBlue, modifier = Modifier.size(14.dp))
+            val indoorPart = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · ")
+            val outdoorPart = haosData.outdoorTempC?.let { "室外 $it" }
             Text(
-              text = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · "),
+              text = listOfNotNull(indoorPart.ifBlank { null }, outdoorPart).joinToString("  |  "),
               color = FrameTextPrimary,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Medium
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
+        }
+        if (haosData != null && haosData.securityAlerts.isNotEmpty()) {
+          Text(
+            text = "⚠ ${haosData.securityAlerts.first()}",
+            color = FrameAccentAmber,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           Icon(
@@ -948,10 +1000,12 @@ private fun PcStatusWidget(
   when (val state = uiState.pcState) {
     is SourceState.Online -> {
       val d = state.data
-      val tempText = d.cpu.tempCelsius?.let { " · ${it}°C" }.orEmpty()
-      val gpuText = d.gpu?.let { "GPU ${it.usagePercent}%${it.tempCelsius?.let { t -> " ${t}°C" }.orEmpty()}" }
+      val validCpuTemp = d.cpu.tempCelsius?.takeIf { it > 0.0 }
+      val validGpuTemp = d.gpu?.tempCelsius?.takeIf { it > 0.0 }
+      val tempText = validCpuTemp?.let { " · ${it}°C" }.orEmpty()
+      val gpuText = d.gpu?.let { "GPU ${it.usagePercent}%${validGpuTemp?.let { t -> " ${t}°C" }.orEmpty()}" }
         ?: "内存 ${d.memory.usedGb}/${d.memory.totalGb}G"
-      val alert = d.cpu.usagePercent >= cfg.cpuAlertThresholdPct || (d.cpu.tempCelsius ?: 0.0) >= cfg.tempAlertThresholdC
+      val alert = d.cpu.usagePercent >= cfg.cpuAlertThresholdPct || (validCpuTemp ?: 0.0) >= cfg.tempAlertThresholdC
       val accent = if (alert) FrameAccentRed else FrameAccentGreen
 
       MetricCardWidget(
@@ -1363,19 +1417,33 @@ private fun HaosWidget(
             }
             BreathingStatusPill(occTxt, if (d.isOccupied == true) FrameAccentGreen else FrameAccentBlue)
           }
-          val envLine = listOfNotNull(d.indoorTempC, d.indoorHumidityPct).joinToString("  ·  ")
+          val envLine = listOfNotNull(
+            d.indoorTempC?.let { "室内 $it" },
+            d.indoorHumidityPct,
+            d.outdoorTempC?.let { "室外 $it" }
+          ).joinToString("  ·  ")
           if (envLine.isNotEmpty()) {
             Text(envLine, color = FrameTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
           }
+          if (d.securityAlerts.isNotEmpty()) {
+            Text(
+              text = "⚠ 安防提醒：${d.securityAlerts.joinToString(" · ")}",
+              color = FrameAccentAmber,
+              fontSize = 10.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
           if (d.controls.isNotEmpty()) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              d.controls.take(4).forEach { entity ->
+              d.controls.take(6).forEach { entity ->
                 val icon = if (entity.domain == "light") Icons.Outlined.Lightbulb else Icons.Outlined.PowerSettingsNew
+                val extra = entity.extraLabel?.let { " ($it)" }.orEmpty()
                 FilterChip(
                   selected = entity.isActive,
                   onClick = { onToggleEntity(entity.entityId) },
                   leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                  label = { Text(entity.friendlyName, fontSize = 11.sp, maxLines = 1) },
+                  label = { Text("${entity.friendlyName}$extra", fontSize = 11.sp, maxLines = 1) },
                   colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = FrameAccentBlue.copy(alpha = 0.24f),
                     selectedLabelColor = FrameAccentBlue,
@@ -1392,6 +1460,49 @@ private fun HaosWidget(
     is SourceState.Offline -> CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameAccentRed, "离线", state.reason, false, floatingStyle, onClick)
     is SourceState.Unconfigured -> CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameTextMuted, "去配置", "点击接入 Home Assistant 温湿度与插座", false, floatingStyle, onClick)
   }
+}
+
+@Composable
+private fun EnergyPowerWidget(
+  uiState: DashboardUiState,
+  floatingStyle: FloatingStyle?,
+  onClick: () -> Unit
+) {
+  val energy = (uiState.haosState as? SourceState.Online)?.data?.energySummary
+  if (energy == null) {
+    CompactStatusCardWidget(
+      title = "全屋用电与功率",
+      icon = Icons.Outlined.BatteryChargingFull,
+      accent = FrameAccentAmber,
+      badge = "等待数据",
+      subtitle = "接入 HAOS 国网/智能插座后自动汇总实时功率",
+      pulse = false,
+      floatingStyle = floatingStyle,
+      onClick = onClick
+    )
+    return
+  }
+  val topLine = buildString {
+    append("实时 ${energy.totalPowerWatts.toInt()} W")
+    energy.lastDayKwh?.let { append("  ·  昨日 ${it} kWh") }
+    energy.monthChargeCny?.let { append("  ·  本月 ¥${it.toInt()}") }
+  }
+  val sub = energy.powerDevices.filter { it.powerWatts > 0.0 }.take(3)
+    .joinToString(" · ") { "${it.name} ${it.powerWatts.toInt()}W" }
+    .ifBlank { "点击查看全屋分项电量与国网阶梯详情" }
+  MetricCardWidget(
+    title = "全屋用电 (${energy.currentTier ?: "国网"})",
+    icon = Icons.Outlined.BatteryChargingFull,
+    accent = FrameAccentAmber,
+    badgeText = "${energy.totalPowerWatts.toInt()} W",
+    primaryLine = topLine,
+    progress = (energy.totalPowerWatts / 3000.0).toFloat().coerceIn(0.02f, 1f),
+    subLine = sub,
+    sparklineValues = emptyList(),
+    pulse = energy.totalPowerWatts > 0.0,
+    floatingStyle = floatingStyle,
+    onClick = onClick
+  )
 }
 
 @Composable

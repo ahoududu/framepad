@@ -50,8 +50,11 @@ class SettingsRepository(private val context: Context) {
     val haosEntityIds = stringPreferencesKey("haos_entity_ids")
     val haosTempEntityId = stringPreferencesKey("haos_temp_entity_id")
     val haosHumidityEntityId = stringPreferencesKey("haos_humidity_entity_id")
+    val haosOutdoorTempEntityId = stringPreferencesKey("haos_outdoor_temp_entity_id")
+    val haosWeatherEntityId = stringPreferencesKey("haos_weather_entity_id")
     val haosOccupancyEntityId = stringPreferencesKey("haos_occupancy_entity_id")
     val haosChargerSwitchId = stringPreferencesKey("haos_charger_switch_id")
+    val haosFloorplanYaml = stringPreferencesKey("haos_floorplan_yaml")
     val autoBrightnessSchedule = booleanPreferencesKey("auto_brightness_schedule")
     val dayStartHour = intPreferencesKey("day_start_hour")
     val dayBrightnessPct = intPreferencesKey("day_brightness_pct")
@@ -89,6 +92,7 @@ class SettingsRepository(private val context: Context) {
     val floatingBgAlpha = floatPreferencesKey("floating_bg_alpha")
     val floatingAutoRotate = booleanPreferencesKey("floating_auto_rotate")
     val floatingShowPhotoMeta = booleanPreferencesKey("floating_show_photo_meta")
+    val guestLockEnabled = booleanPreferencesKey("guest_lock_enabled")
   }
 
   val configFlow: Flow<FramePadConfig> = context.framePadDataStore.data.map { prefs ->
@@ -131,8 +135,11 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.haosEntityIds] = next.haosEntityIds.trim()
       prefs[Keys.haosTempEntityId] = next.haosTempEntityId.trim()
       prefs[Keys.haosHumidityEntityId] = next.haosHumidityEntityId.trim()
+      prefs[Keys.haosOutdoorTempEntityId] = next.haosOutdoorTempEntityId.trim()
+      prefs[Keys.haosWeatherEntityId] = next.haosWeatherEntityId.trim()
       prefs[Keys.haosOccupancyEntityId] = next.haosOccupancyEntityId.trim()
       prefs[Keys.haosChargerSwitchId] = next.haosChargerSwitchId.trim()
+      prefs[Keys.haosFloorplanYaml] = next.haosFloorplanYaml.trim()
       prefs[Keys.autoBrightnessSchedule] = next.autoBrightnessSchedule
       prefs[Keys.dayStartHour] = next.dayStartHour.coerceIn(5, 11)
       prefs[Keys.dayBrightnessPct] = next.dayBrightnessPct.coerceIn(10, 100)
@@ -170,6 +177,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.floatingBgAlpha] = next.floatingBgAlpha.coerceIn(0.15f, 0.80f)
       prefs[Keys.floatingAutoRotate] = next.floatingAutoRotate
       prefs[Keys.floatingShowPhotoMeta] = next.floatingShowPhotoMeta
+      prefs[Keys.guestLockEnabled] = next.guestLockEnabled
     }
   }
 
@@ -222,8 +230,11 @@ class SettingsRepository(private val context: Context) {
       haosEntityIds = prefs[Keys.haosEntityIds] ?: defaults.haosEntityIds,
       haosTempEntityId = prefs[Keys.haosTempEntityId] ?: defaults.haosTempEntityId,
       haosHumidityEntityId = prefs[Keys.haosHumidityEntityId] ?: defaults.haosHumidityEntityId,
+      haosOutdoorTempEntityId = prefs[Keys.haosOutdoorTempEntityId] ?: defaults.haosOutdoorTempEntityId,
+      haosWeatherEntityId = prefs[Keys.haosWeatherEntityId] ?: defaults.haosWeatherEntityId,
       haosOccupancyEntityId = prefs[Keys.haosOccupancyEntityId] ?: defaults.haosOccupancyEntityId,
       haosChargerSwitchId = prefs[Keys.haosChargerSwitchId] ?: defaults.haosChargerSwitchId,
+      haosFloorplanYaml = prefs[Keys.haosFloorplanYaml] ?: defaults.haosFloorplanYaml,
       autoBrightnessSchedule = prefs[Keys.autoBrightnessSchedule] ?: defaults.autoBrightnessSchedule,
       dayStartHour = prefs[Keys.dayStartHour] ?: defaults.dayStartHour,
       dayBrightnessPct = prefs[Keys.dayBrightnessPct] ?: defaults.dayBrightnessPct,
@@ -260,7 +271,8 @@ class SettingsRepository(private val context: Context) {
       floatingBottomRightCsv = prefs[Keys.floatingBottomRightCsv] ?: defaults.floatingBottomRightCsv,
       floatingBgAlpha = (prefs[Keys.floatingBgAlpha] ?: defaults.floatingBgAlpha).coerceIn(0.15f, 0.80f),
       floatingAutoRotate = prefs[Keys.floatingAutoRotate] ?: defaults.floatingAutoRotate,
-      floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta
+      floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta,
+      guestLockEnabled = prefs[Keys.guestLockEnabled] ?: defaults.guestLockEnabled
     )
   }
 }

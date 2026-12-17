@@ -1,6 +1,7 @@
 package com.framepad
 
 import com.framepad.data.haos.HaosClient
+import com.framepad.data.haos.HaosPickerCategory
 import com.framepad.data.haos.HaosWatchConfig
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.service.BrightnessScheduler
@@ -18,12 +19,29 @@ class HaosAndBrightnessTest {
       [
         {"entity_id":"sensor.room_temp","state":"23.4","attributes":{"device_class":"temperature","unit_of_measurement":"°C"}},
         {"entity_id":"sensor.room_hum","state":"48","attributes":{"device_class":"humidity","unit_of_measurement":"%"}},
+        {"entity_id":"sensor.outdoor_north_temp","state":"6.2","attributes":{"friendly_name":"室外温湿度北 温度","device_class":"temperature","unit_of_measurement":"°C"}},
+        {"entity_id":"weather.pizhou","state":"cloudy","attributes":{"friendly_name":"邳州天气 邳州","condition_desc":"多云","temperature":3.8,"temperature_unit":"°C","wind_bearing":"西南风"}},
+        {"entity_id":"weather.zhenjiang","state":"sunny","attributes":{"friendly_name":"镇江天气 镇江","condition_desc":"晴","temperature":4.4,"humidity":63,"pressure":1026.0,"visibility":6.0,"wind_speed":3.0,"aqi":"80","forecast_minutely":"未来2小时不会下雨","temperature_unit":"°C","wind_bearing":"东北风","forecast":[{"datetime":"2026-12-17T00:00:00+08:00","condition":"partlycloudy","native_temperature":5.0,"native_templow":0.0,"native_precipitation":0.0}]}},
+        {"entity_id":"sun.sun","state":"below_horizon","attributes":{"next_rising":"2026-12-17T22:56:29+00:00","next_setting":"2026-12-18T09:00:16+00:00"}},
+        {"entity_id":"text.xiaomi_cn_keting_play_text_a_5_1","state":"","attributes":{"friendly_name":"小爱客厅 播放文本"}},
+        {"entity_id":"camera.living_c700","state":"idle","attributes":{"friendly_name":"小米C700"}},
         {"entity_id":"binary_sensor.desk_occupancy","state":"on","attributes":{}},
+        {"entity_id":"binary_sensor.balcony_window","state":"on","attributes":{"friendly_name":"主卧阳台窗","device_class":"window"}},
         {"entity_id":"light.study_lamp","state":"on","attributes":{"friendly_name":"书房台灯","brightness":128}},
         {"entity_id":"light.plug_indicator_light","state":"on","attributes":{"friendly_name":"插座 指示灯"}},
-        {"entity_id":"climate.study_ac","state":"cool","attributes":{"friendly_name":"书房空调","temperature":25.5}},
+        {"entity_id":"climate.study_ac","state":"cool","attributes":{"friendly_name":"书房空调","temperature":25.5,"current_temperature":18.2,"hvac_modes":["off","cool","heat","dry"]}},
+        {"entity_id":"fan.air_purifier","state":"on","attributes":{"friendly_name":"空气净化器","percentage":60}},
         {"entity_id":"switch.tablet_charger","state":"off","attributes":{"friendly_name":"平板插座"}},
-        {"entity_id":"switch.tablet_physical_control_locked","state":"off","attributes":{"friendly_name":"物理控制锁"}}
+        {"entity_id":"switch.tablet_physical_control_locked","state":"off","attributes":{"friendly_name":"物理控制锁"}},
+        {"entity_id":"sensor.last_electricity_usage_7657","state":"10.65","attributes":{"device_class":"energy","unit_of_measurement":"kWh"}},
+        {"entity_id":"sensor.month_electricity_usage_7657","state":"560","attributes":{"device_class":"energy","unit_of_measurement":"kWh"}},
+        {"entity_id":"sensor.month_electricity_charge_7657","state":"274","attributes":{"device_class":"monetary","unit_of_measurement":"CNY"}},
+        {"entity_id":"sensor.template_state_grid_7657_dangqian_jieti","state":"第一阶梯","attributes":{}},
+        {"entity_id":"sensor.cuco_cn_958201458_v3_electric_power_p_11_2","state":"57","attributes":{"friendly_name":"pve12  功耗参数 电功率（单位：1W）","device_class":"power","unit_of_measurement":"W"}},
+        {"entity_id":"sensor.cuco_v3_3eb1_electric_power","state":"63.0","attributes":{"friendly_name":"pve12 电功率（单位：1W）","device_class":"power","unit_of_measurement":"W"}},
+        {"entity_id":"sensor.cuco_v3_3eb1_power_cost_today","state":"1.02","attributes":{"friendly_name":"pve12 日电量","device_class":"energy","unit_of_measurement":"kWh"}},
+        {"entity_id":"sensor.zimi_zncz01_13f5_electric_power","state":"150.0","attributes":{"friendly_name":"小阳台供电 电功率","device_class":"power","unit_of_measurement":"W"}},
+        {"entity_id":"sensor.zimi_zncz01_13f5_electric_power_2","state":"1.5","attributes":{"friendly_name":"小阳台供电 功率","device_class":"power","unit_of_measurement":"W"}}
       ]
     """.trimIndent()
 
@@ -33,23 +51,53 @@ class HaosAndBrightnessTest {
       controlEntityIds = listOf("light.study_lamp"),
       tempEntityId = "",
       humidityEntityId = "",
+      weatherEntityId = "weather.zhenjiang",
       occupancyEntityId = "binary_sensor.desk_occupancy",
       chargerSwitchId = "switch.tablet_charger"
     )
     val overview = HaosClient().buildSnapshotForTest(json, cfg)
     assertEquals("23.4°C", overview.indoorTempC)
     assertEquals("48%", overview.indoorHumidityPct)
+    assertEquals("6.2°C", overview.outdoorTempC)
+    assertEquals("镇江 晴 · 4.4°C · 东北风", overview.weatherSummary)
+    val wd = overview.weatherDetail!!
+    assertEquals("63%", wd.humidityPct)
+    assertEquals("1026.0 hPa", wd.pressureText)
+    assertEquals("6.0 km", wd.visibilityText)
+    assertEquals("未来2小时不会下雨", wd.forecastMinutely)
+    assertEquals("80", wd.aqi)
+    assertEquals(1, wd.dailyForecasts.size)
+    assertEquals(5.0, wd.dailyForecasts.first().tempHighC ?: 0.0, 0.01)
+    assertEquals(2, overview.candidatesFor(HaosPickerCategory.WEATHER).size)
+    assertEquals(2, overview.candidatesFor(HaosPickerCategory.TEMPERATURE).size)
+    assertEquals(1, overview.candidatesFor(HaosPickerCategory.CHARGER_SWITCH).size)
+    assertEquals(4, overview.candidatesFor(HaosPickerCategory.CONTROLLABLE).size)
+    assertEquals(1, overview.speakers.size)
+    assertEquals(1, overview.cameras.size)
+    assertEquals(listOf("主卧阳台窗"), overview.securityAlerts)
     assertEquals(true, overview.isOccupied)
     assertEquals("off", overview.chargerSwitchState)
     assertEquals(1, overview.controls.size)
-    assertEquals(3, overview.allControllable.size)
+    assertEquals(4, overview.allControllable.size)
     assertFalse(overview.allControllable.any { "indicator_light" in it.entityId || "physical_control" in it.entityId })
     assertEquals("书房台灯", overview.controls.first().friendlyName)
     assertEquals(50, overview.controls.first().brightnessPct)
     assertEquals("50%", overview.controls.first().extraLabel)
     val ac = overview.allControllable.first { it.entityId == "climate.study_ac" }
     assertEquals(25.5, ac.targetTempC ?: 0.0, 0.01)
-    assertEquals("25.5°C", ac.extraLabel)
+    assertEquals(18.2, ac.currentTempC ?: 0.0, 0.01)
+    assertEquals(listOf("off", "cool", "heat", "dry"), ac.hvacModes)
+    assertEquals("制冷 25.5°C", ac.extraLabel)
+    val fan = overview.allControllable.first { it.entityId == "fan.air_purifier" }
+    assertEquals(60, fan.fanPercentage)
+    assertEquals("60%", fan.extraLabel)
+    val energy = overview.energySummary!!
+    assertEquals(207.0, energy.totalPowerWatts, 0.1)
+    assertEquals(10.65, energy.lastDayKwh ?: 0.0, 0.01)
+    assertEquals(560.0, energy.monthKwh ?: 0.0, 0.01)
+    assertEquals("第一阶梯", energy.currentTier)
+    assertEquals(2, energy.powerDevices.size)
+    assertEquals(1.02, energy.powerDevices.first { it.name == "pve12" }.todayKwh ?: 0.0, 0.01)
   }
 
   @Test

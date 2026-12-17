@@ -32,7 +32,8 @@ enum class DashboardWidgetType(val label: String, val description: String) {
   NAS_OVERVIEW("存储 NAS 概览", "聚合 CPU / 内存 / 最高温 / 最满卷"),
   NAS_TEMPS("NAS 硬盘温度墙", "OMV 与威联通全部传感器温度阵列"),
   NAS_VOLUMES("NAS 存储卷容量", "各物理盘与存储池容量占用条"),
-  HAOS_ENV("米家环境与开关", "室内温湿度、人体存在与快捷控制")
+  HAOS_ENV("米家环境与开关", "室内温湿度、人体存在与快捷控制"),
+  ENERGY_POWER("全屋用电与功率", "实时总功率、设备功耗与国网电费统计")
 }
 
 object LayoutConfigHelper {

@@ -14,6 +14,7 @@ import org.xml.sax.InputSource
 import java.io.StringReader
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import javax.xml.parsers.DocumentBuilderFactory
 
 class PhotoSourceClient(
@@ -117,7 +118,8 @@ class PhotoSourceClient(
                   title = fileName,
                   subtitle = extractFolderLabel(resolved),
                   headers = headers,
-                  mediaType = mediaType
+                  mediaType = mediaType,
+                  capturedAt = parseFilenameCaptureTime(fileName)
                 )
               )
             }
@@ -146,14 +148,21 @@ class PhotoSourceClient(
         .map { dto ->
           val previewUrl = "$baseUrl/api/assets/${dto.id}/thumbnail?size=preview"
           val datePart = dto.fileCreatedAt.take(10)
+          val timePart = if (dto.fileCreatedAt.length >= 16) dto.fileCreatedAt.substring(11, 16) else ""
+          val capturedAt = listOfNotNull(datePart.ifBlank { null }, timePart.ifBlank { null }).joinToString(" ")
           val city = dto.exifInfo?.city?.takeIf { it.isNotBlank() }
+          val state = dto.exifInfo?.state?.takeIf { it.isNotBlank() && it != city }
+          val locationName = listOfNotNull(state, city).joinToString(" · ")
           val sub = listOfNotNull(datePart.ifBlank { null }, city).joinToString(" · ")
           PhotoItem(
             id = dto.id,
             url = previewUrl,
             title = dto.originalFileName.ifBlank { dto.id },
             subtitle = sub.ifBlank { "Immich 相册" },
-            headers = headers
+            headers = headers,
+            capturedAt = capturedAt,
+            locationName = locationName.ifBlank { city.orEmpty() },
+            cameraModel = dto.exifInfo?.model?.trim().orEmpty()
           )
         }
       return PhotoLibraryState(
@@ -168,8 +177,19 @@ class PhotoSourceClient(
     val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
     val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
     detectMediaType(url, null, includeVideos)?.let { singleType ->
+      val title = decodeLastSegment(url)
       return PhotoLibraryState(
-        items = listOf(PhotoItem(url, url, decodeLastSegment(url), if (singleType == MediaType.VIDEO) "直连视频" else "直连图片", headers, singleType)),
+        items = listOf(
+          PhotoItem(
+            id = url,
+            url = url,
+            title = title,
+            subtitle = if (singleType == MediaType.VIDEO) "直连视频" else "直连图片",
+            headers = headers,
+            mediaType = singleType,
+            capturedAt = parseFilenameCaptureTime(title)
+          )
+        ),
         sourceLabel = if (singleType == MediaType.VIDEO) "HTTP 视频" else "HTTP 图片",
         statusMessage = "已加载单个 HTTP 媒体"
       )
@@ -208,7 +228,18 @@ class PhotoSourceClient(
             }
             val mediaType = detectMediaType(resolved, null, includeVideos)
             if (mediaType != null) {
-              items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers, mediaType))
+              val title = decodeLastSegment(resolved)
+              items.add(
+                PhotoItem(
+                  id = resolved,
+                  url = resolved,
+                  title = title,
+                  subtitle = extractFolderLabel(resolved),
+                  headers = headers,
+                  mediaType = mediaType,
+                  capturedAt = parseFilenameCaptureTime(title)
+                )
+              )
             }
           }
       }
@@ -293,6 +324,66 @@ class PhotoSourceClient(
     }
   }
 
+  suspend fun fetchMediaMeta(
+    sourceBaseUrl: String,
+    mediaUrl: String,
+    headers: Map<String, String> = emptyMap()
+  ): PhotoMetaDto? = withContext(Dispatchers.IO) {
+    val encodedMedia = URLEncoder.encode(mediaUrl, "UTF-8")
+    val candidates = buildMetaEndpointCandidates(sourceBaseUrl, mediaUrl)
+    for (endpoint in candidates) {
+      val reqBuilder = Request.Builder().url("$endpoint?url=$encodedMedia").get()
+      headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+      val parsed = runCatching {
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+          if (!resp.isSuccessful) return@use null
+          val body = resp.body?.string().orEmpty()
+          if (body.isBlank() || !body.trimStart().startsWith("{")) return@use null
+          json.decodeFromString<PhotoMetaDto>(body)
+        }
+      }.getOrNull()
+      if (parsed != null) return@withContext parsed
+    }
+    null
+  }
+
+  private fun buildMetaEndpointCandidates(sourceBaseUrl: String, mediaUrl: String): List<String> {
+    val candidates = linkedSetOf<String>()
+    val cleanSource = sourceBaseUrl.trim().trimEnd('/')
+    if (cleanSource.startsWith("http://", true) || cleanSource.startsWith("https://", true)) {
+      val base = when {
+        cleanSource.endsWith("/photos.txt", true) ||
+          cleanSource.endsWith("/photos.json", true) ||
+          cleanSource.endsWith("/index.json", true) -> cleanSource.substringBeforeLast('/')
+        else -> cleanSource
+      }
+      if (base.isNotBlank()) candidates.add("$base/meta")
+    }
+    runCatching {
+      val uri = URI(mediaUrl)
+      val scheme = uri.scheme
+      val authority = uri.rawAuthority
+      if (!scheme.isNullOrBlank() && !authority.isNullOrBlank()) {
+        val mediaIdx = uri.rawPath.orEmpty().indexOf("/media/")
+        if (mediaIdx > 0) {
+          val prefix = uri.rawPath.substring(0, mediaIdx)
+          candidates.add("$scheme://$authority$prefix/meta")
+        }
+        candidates.add("$scheme://$authority/meta")
+      }
+    }
+    return candidates.toList()
+  }
+
+  @Serializable
+  data class PhotoMetaDto(
+    val capturedAt: String = "",
+    val locationName: String = "",
+    val cameraModel: String = "",
+    val lat: Double? = null,
+    val lon: Double? = null
+  )
+
   internal data class WebDavEntry(
     val href: String,
     val isCollection: Boolean,
@@ -310,6 +401,31 @@ class PhotoSourceClient(
 
   @Serializable
   private data class ImmichExifDto(
-    val city: String? = null
+    val city: String? = null,
+    val state: String? = null,
+    val model: String? = null
   )
+
+  companion object {
+    private val COMPACT_TS_REGEX = Regex("""(?:IMG|VID|PXL|MVIMG|Screenshot|WXWorkCapture|mmexport)[_-]?(20\d{2}|19\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})\d{0,2}""", RegexOption.IGNORE_CASE)
+    private val DASHED_TS_REGEX = Regex("""(20\d{2}|19\d{2})[-_.](\d{2})[-_.](\d{2})[T _-](\d{2})[:.-](\d{2})""")
+    private val DATE_ONLY_REGEX = Regex("""\b(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])\b""")
+
+    fun parseFilenameCaptureTime(nameOrUrl: String): String {
+      val clean = nameOrUrl.substringBefore('?').substringAfterLast('/')
+      COMPACT_TS_REGEX.find(clean)?.let { m ->
+        val (y, mo, d, h, mi) = m.destructured
+        return "$y-$mo-$d $h:$mi"
+      }
+      DASHED_TS_REGEX.find(clean)?.let { m ->
+        val (y, mo, d, h, mi) = m.destructured
+        return "$y-$mo-$d $h:$mi"
+      }
+      DATE_ONLY_REGEX.find(clean)?.let { m ->
+        val (y, mo, d) = m.destructured
+        return "$y-$mo-$d"
+      }
+      return ""
+    }
+  }
 }

@@ -12,15 +12,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,6 +40,8 @@ data class HaosWatchConfig(
   val controlEntityIds: List<String>,
   val tempEntityId: String,
   val humidityEntityId: String,
+  val outdoorTempEntityId: String = "",
+  val weatherEntityId: String = "",
   val occupancyEntityId: String,
   val chargerSwitchId: String
 )
@@ -43,6 +53,13 @@ class HaosClient(
   val state: StateFlow<SourceState<HaosOverview>> = _state.asStateFlow()
 
   private val stateMap = ConcurrentHashMap<String, HaosStateDto>()
+  private val areaNameMap = ConcurrentHashMap<String, String>()
+  private val deviceAreaMap = ConcurrentHashMap<String, String>()
+  private val entityAreaMap = ConcurrentHashMap<String, String>()
+  private val forecastRequestMap = ConcurrentHashMap<Int, Pair<String, String>>()
+  private val dailyForecastCache = ConcurrentHashMap<String, List<HaosWeatherForecastItem>>()
+  private val hourlyForecastCache = ConcurrentHashMap<String, List<HaosWeatherForecastItem>>()
+  private val registrySyncDone = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
   private val cmdId = AtomicInteger(10)
   private var activeSocket: WebSocket? = null
   private var loopJob: Job? = null
@@ -126,6 +143,47 @@ class HaosClient(
     callServiceWithData(entityId, "climate", "set_temperature", """{"temperature":$formatted}""")
   }
 
+  fun setClimateHvacMode(entityId: String, hvacMode: String) {
+    val cleanMode = hvacMode.trim().replace("\"", "")
+    if (cleanMode.isEmpty()) return
+    callServiceWithData(entityId, "climate", "set_hvac_mode", """{"hvac_mode":"$cleanMode"}""")
+  }
+
+  fun setFanPercentage(entityId: String, percentage: Int) {
+    val pct = percentage.coerceIn(0, 100)
+    if (pct <= 0) {
+      callService(entityId, "fan", "turn_off")
+    } else {
+      callServiceWithData(entityId, "fan", "set_percentage", """{"percentage":$pct}""")
+    }
+  }
+
+  fun speakText(entityIds: List<String>, text: String): Int {
+    val cleanText = text.trim()
+    if (cleanText.isEmpty() || entityIds.isEmpty()) return 0
+    val escaped = json.encodeToString(cleanText)
+    var sent = 0
+    entityIds.distinct().forEach { id ->
+      val ws = activeSocket ?: return sent
+      val msgId = cmdId.incrementAndGet()
+      ws.send(buildCallServicePayload(msgId, id, "text", "set_value", """{"value":$escaped}"""))
+      sent++
+    }
+    return sent
+  }
+
+  fun turnOffEntities(entityIds: List<String>): Int {
+    var sent = 0
+    entityIds.distinct().forEach { id ->
+      val domain = id.substringBefore('.', "")
+      if (domain in setOf("light", "switch", "climate", "fan")) {
+        callService(id, domain, "turn_off")
+        sent++
+      }
+    }
+    return sent
+  }
+
   internal fun buildCallServicePayload(
     id: Int,
     entityId: String,
@@ -155,17 +213,63 @@ class HaosClient(
           onAuthed()
           webSocket.send("""{"id":1,"type":"get_states"}""")
           webSocket.send("""{"id":2,"type":"subscribe_events","event_type":"state_changed"}""")
+          webSocket.send("""{"id":3,"type":"config/area_registry/list"}""")
+          webSocket.send("""{"id":4,"type":"config/device_registry/list"}""")
+          webSocket.send("""{"id":5,"type":"config/entity_registry/list"}""")
         }
         "auth_invalid" -> {
           _state.value = SourceState.Offline("HAOS Token 无效")
           webSocket.close(1000, "invalid token")
         }
         "result" -> {
-          if (msg.id == 1 && msg.success == true && msg.result != null) {
-            val states = json.decodeFromJsonElement<List<HaosStateDto>>(msg.result)
-            stateMap.clear()
-            states.forEach { stateMap[it.entityId] = it }
-            publishSnapshot(config)
+          if (msg.success == true && msg.result != null) {
+            when (msg.id) {
+              1 -> {
+                val states = json.decodeFromJsonElement<List<HaosStateDto>>(msg.result)
+                stateMap.clear()
+                states.forEach { stateMap[it.entityId] = it }
+                registrySyncDone.add(1)
+                publishSnapshot(config)
+                resolveTargetWeatherEntityId(config)?.let { requestWeatherForecasts(it) }
+              }
+              3 -> {
+                val areas = json.decodeFromJsonElement<List<HaosAreaDto>>(msg.result)
+                areaNameMap.clear()
+                areas.forEach { if (it.areaId.isNotBlank() && it.name.isNotBlank()) areaNameMap[it.areaId] = it.name.trim() }
+                registrySyncDone.add(3)
+                if (stateMap.isNotEmpty()) publishSnapshot(config)
+              }
+              4 -> {
+                val devs = json.decodeFromJsonElement<List<HaosDeviceDto>>(msg.result)
+                deviceAreaMap.clear()
+                devs.forEach { d -> d.areaId?.takeIf { it.isNotBlank() }?.let { deviceAreaMap[d.id] = it } }
+                registrySyncDone.add(4)
+                if (stateMap.isNotEmpty()) publishSnapshot(config)
+              }
+              5 -> {
+                val regs = json.decodeFromJsonElement<List<HaosEntityRegistryDto>>(msg.result)
+                entityAreaMap.clear()
+                regs.forEach { r ->
+                  val aid = r.areaId?.takeIf { it.isNotBlank() } ?: r.deviceId?.let { deviceAreaMap[it] }
+                  if (aid != null) entityAreaMap[r.entityId] = aid
+                }
+                registrySyncDone.add(5)
+                if (stateMap.isNotEmpty()) publishSnapshot(config)
+              }
+              else -> {
+                val reqId = msg.id
+                val target = if (reqId != null) forecastRequestMap.remove(reqId) else null
+                if (target != null) {
+                  val (wEntityId, fType) = target
+                  val list = parseForecastResponse(msg.result, wEntityId)
+                  if (list.isNotEmpty()) {
+                    if (fType == "hourly") hourlyForecastCache[wEntityId] = list
+                    else dailyForecastCache[wEntityId] = list
+                    publishSnapshot(config)
+                  }
+                }
+              }
+            }
           }
         }
         "event" -> {
@@ -193,10 +297,37 @@ class HaosClient(
   private fun buildOverview(config: HaosWatchConfig): HaosOverview {
     val temp = findSensorValue(config.tempEntityId, "temperature", "°C")
     val humidity = findSensorValue(config.humidityEntityId, "humidity", "%")
+    val outdoorTemp = if (config.outdoorTempEntityId.isNotBlank()) {
+      findSensorValue(config.outdoorTempEntityId, "temperature", "°C")
+    } else {
+      stateMap.values.firstOrNull { dto ->
+        dto.entityId.startsWith("sensor.") &&
+          dto.attributes.str("device_class")?.equals("temperature", true) == true &&
+          dto.state != "unavailable" && dto.state != "unknown" &&
+          (dto.attributes.str("friendly_name")?.contains("室外") == true)
+      }?.let { dto ->
+        val unit = dto.attributes.str("unit_of_measurement") ?: "°C"
+        "${dto.state}$unit"
+      }
+    }
     val occupied = config.occupancyEntityId.takeIf { it.isNotBlank() }?.let { id ->
       stateMap[id]?.state?.equals("on", ignoreCase = true)
     }
     val chargerState = config.chargerSwitchId.takeIf { it.isNotBlank() }?.let { stateMap[it]?.state }
+
+    val securityAlerts = stateMap.values
+      .filter { dto ->
+        dto.entityId.startsWith("binary_sensor.") &&
+          dto.state.equals("on", ignoreCase = true) &&
+          dto.attributes.str("device_class")?.lowercase() in setOf("moisture", "smoke", "gas", "door", "window")
+      }
+      .map { dto ->
+        val rawName = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
+        rawName.replace(Regex("\\s+"), " ").trim()
+      }
+      .distinct()
+      .sorted()
+      .take(6)
 
     val targetIds = if (config.controlEntityIds.isNotEmpty()) {
       config.controlEntityIds
@@ -229,13 +360,91 @@ class HaosClient(
       toControlEntity(dto)
     }
 
+    val weatherDto = resolveTargetWeatherEntityId(config)?.let { stateMap[it] }
+
+    val weatherDetail = weatherDto?.let { buildWeatherDetail(it) }
+
+    val weatherSummary = weatherDto?.let { dto ->
+      val city = (dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.'))
+        .replace("天气", "").trim().split(' ').firstOrNull().orEmpty()
+      val cond = dto.attributes.str("condition_desc") ?: translateWeatherState(dto.state)
+      val tempVal = dto.attributes.str("temperature")
+      val unit = dto.attributes.str("temperature_unit") ?: "°C"
+      val wind = dto.attributes.str("wind_bearing")
+      listOfNotNull(
+        listOfNotNull(city.ifBlank { null }, cond).joinToString(" "),
+        tempVal?.let { "$it$unit" },
+        wind
+      ).joinToString(" · ").ifBlank { null }
+    }
+
+    val speakers = stateMap.values
+      .filter { dto ->
+        dto.entityId.startsWith("text.") &&
+          dto.entityId.contains("play_text") &&
+          dto.state != "unavailable"
+      }
+      .sortedWith(compareBy<HaosStateDto>({ if ("_cn_" in it.entityId) 0 else 1 }, { it.entityId }))
+      .distinctBy { dto ->
+        (dto.attributes.str("friendly_name") ?: dto.entityId).substringBefore(' ').trim()
+      }
+      .map { dto -> toControlEntity(dto) }
+
+    val cameras = stateMap.values
+      .filter { dto -> dto.entityId.startsWith("camera.") && dto.state != "unavailable" }
+      .sortedBy { it.entityId }
+      .map { dto -> toControlEntity(dto) }
+
+    val sensorSelectable = stateMap.values
+      .mapNotNull { dto -> toSelectableSensorOrWeather(dto) }
+
+    val controlSelectable = allControllable.map { ctl ->
+      HaosSelectableEntity(
+        entityId = ctl.entityId,
+        friendlyName = ctl.friendlyName,
+        domain = ctl.domain,
+        state = ctl.state,
+        areaName = ctl.areaName,
+        unit = ctl.extraLabel?.let { " $it" }.orEmpty(),
+        isPrimaryCn = "_cn_" in ctl.entityId
+      )
+    }
+
+    val selectableCatalog = (sensorSelectable + controlSelectable)
+      .distinctBy { it.entityId }
+      .sortedWith(
+        compareBy<HaosSelectableEntity>(
+          { if (it.isPrimaryCn) 0 else 1 },
+          { it.areaName ?: "zzz" },
+          { it.friendlyName },
+          { it.entityId }
+        )
+      )
+
+    val areaList = selectableCatalog
+      .mapNotNull { it.areaName?.takeIf { n -> n.isNotBlank() } }
+      .distinct()
+      .sorted()
+
+    val energySummary = buildEnergySummary()
+
     return HaosOverview(
       indoorTempC = temp,
       indoorHumidityPct = humidity,
+      outdoorTempC = outdoorTemp,
+      weatherSummary = weatherSummary,
+      weatherDetail = weatherDetail,
+      energySummary = energySummary,
       isOccupied = occupied,
       chargerSwitchState = chargerState,
+      securityAlerts = securityAlerts,
+      areas = areaList,
       controls = controls,
       allControllable = allControllable,
+      speakers = speakers,
+      cameras = cameras,
+      selectableCatalog = selectableCatalog,
+      entityStates = stateMap.mapValues { it.value.state },
       totalEntityCount = stateMap.size
     )
   }
@@ -244,16 +453,61 @@ class HaosClient(
     val dto = if (explicitId.isNotBlank()) {
       stateMap[explicitId]
     } else {
-      stateMap.values.firstOrNull {
-        it.entityId.startsWith("sensor.") &&
-          it.attributes.str("device_class")?.equals(deviceClassHint, true) == true &&
-          it.state != "unavailable" && it.state != "unknown"
-      }
+      stateMap.values
+        .filter {
+          it.entityId.startsWith("sensor.") &&
+            it.attributes.str("device_class")?.equals(deviceClassHint, true) == true &&
+            it.state != "unavailable" && it.state != "unknown"
+        }
+        .sortedBy {
+          val id = it.entityId.lowercase()
+          val fn = it.attributes.str("friendly_name")?.lowercase().orEmpty()
+          val isExternal = listOf("outdoor", "室外", "weather", "天气", "disk", "cpu").any { k -> k in id || k in fn }
+          if (isExternal) "1_${it.entityId}" else "0_${it.entityId}"
+        }
+        .firstOrNull()
     } ?: return null
 
     if (dto.state == "unavailable" || dto.state == "unknown") return null
     val unit = dto.attributes.str("unit_of_measurement") ?: unitFallback
     return "${dto.state}$unit"
+  }
+
+  private fun resolveAreaName(entityId: String): String? =
+    entityAreaMap[entityId]?.let { areaNameMap[it] }
+      ?.removePrefix("四季经典 ")
+      ?.trim()
+
+  private fun toSelectableSensorOrWeather(dto: HaosStateDto): HaosSelectableEntity? {
+    if (dto.state == "unavailable" || dto.state == "unknown") return null
+    val domain = dto.entityId.substringBefore('.')
+    val friendly = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
+    val dc = dto.attributes.str("device_class")?.lowercase().orEmpty()
+    val unit = dto.attributes.str("unit_of_measurement").orEmpty()
+    val keep = when (domain) {
+      "weather" -> true
+      "sensor" -> dc in setOf("temperature", "humidity")
+      "binary_sensor" -> dc in setOf("occupancy", "presence", "motion") ||
+        "人在" in friendly || "存在" in friendly || "人体" in friendly
+      else -> false
+    }
+    if (!keep) return null
+    val displayState = if (domain == "weather") {
+      dto.attributes.str("condition_desc") ?: translateWeatherState(dto.state)
+    } else dto.state
+    val displayUnit = if (domain == "weather") {
+      dto.attributes.str("temperature")?.let { " $it${dto.attributes.str("temperature_unit") ?: "°C"}" }.orEmpty()
+    } else unit
+    return HaosSelectableEntity(
+      entityId = dto.entityId,
+      friendlyName = friendly,
+      domain = domain,
+      state = displayState,
+      deviceClass = dc,
+      areaName = resolveAreaName(dto.entityId),
+      unit = displayUnit,
+      isPrimaryCn = "_cn_" in dto.entityId
+    )
   }
 
   internal fun toControlEntity(dto: HaosStateDto): HaosControlEntity {
@@ -271,13 +525,36 @@ class HaosClient(
     } else {
       null
     }
+    val currentTempC = if (domain == "climate") {
+      dto.attributes.str("current_temperature")?.toDoubleOrNull()
+    } else {
+      null
+    }
+    val hvacModes = if (domain == "climate") {
+      (dto.attributes?.get("hvac_modes") as? JsonArray)
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        .orEmpty()
+    } else {
+      emptyList()
+    }
+    val fanPct = if (domain == "fan") {
+      dto.attributes.str("percentage")?.toDoubleOrNull()?.roundToInt()?.coerceIn(0, 100)
+    } else {
+      null
+    }
     val extra = when (domain) {
-      "climate" -> targetTempC?.let {
-        if (it % 1.0 == 0.0) "${it.toInt()}°C" else String.format(Locale.US, "%.1f°C", it)
-      } ?: dto.attributes.str("temperature")?.let { "${it}°C" }
+      "climate" -> {
+        val modeTxt = hvacModeLabel(dto.state)
+        val tempTxt = targetTempC?.let {
+          if (it % 1.0 == 0.0) "${it.toInt()}°C" else String.format(Locale.US, "%.1f°C", it)
+        }
+        listOfNotNull(modeTxt.takeIf { !dto.state.equals("off", true) }, tempTxt).joinToString(" ").ifBlank { null }
+      }
       "light" -> brightnessPct?.takeIf { dto.state.equals("on", true) }?.let { "$it%" }
+      "fan" -> fanPct?.takeIf { dto.state.equals("on", true) }?.let { "$it%" }
       else -> null
     }
+    val resolvedArea = resolveAreaName(dto.entityId)
     return HaosControlEntity(
       entityId = dto.entityId,
       friendlyName = friendly,
@@ -285,8 +562,250 @@ class HaosClient(
       state = dto.state,
       extraLabel = extra,
       brightnessPct = brightnessPct,
-      targetTempC = targetTempC
+      targetTempC = targetTempC,
+      currentTempC = currentTempC,
+      hvacModes = hvacModes,
+      fanPercentage = fanPct,
+      areaName = resolvedArea
     )
+  }
+
+  private fun translateWeatherState(state: String): String = when (state.lowercase()) {
+    "sunny", "clear-night" -> "晴"
+    "partlycloudy" -> "多云"
+    "cloudy" -> "阴"
+    "rainy", "pouring" -> "雨"
+    "snowy" -> "雪"
+    "fog" -> "雾"
+    else -> state
+  }
+
+  private fun resolveTargetWeatherEntityId(config: HaosWatchConfig): String? =
+    config.weatherEntityId.takeIf { it.isNotBlank() }?.let { stateMap[it] }
+      ?.takeIf { it.state != "unavailable" && it.state != "unknown" }
+      ?.entityId
+      ?: stateMap.values
+        .filter { it.entityId.startsWith("weather.") && it.state != "unavailable" && it.state != "unknown" }
+        .sortedBy { it.entityId }
+        .firstOrNull()
+        ?.entityId
+
+  fun requestWeatherForecasts(weatherEntityId: String? = null) {
+    val ws = activeSocket ?: return
+    val cfg = currentConfig ?: return
+    val targetId = weatherEntityId?.takeIf { it.isNotBlank() } ?: resolveTargetWeatherEntityId(cfg) ?: return
+    listOf("daily", "hourly").forEach { ftype ->
+      val id = cmdId.incrementAndGet()
+      forecastRequestMap[id] = targetId to ftype
+      val payload = """{"id":$id,"type":"call_service","domain":"weather","service":"get_forecasts","service_data":{"type":"$ftype"},"target":{"entity_id":"$targetId"},"return_response":true}"""
+      ws.send(payload)
+    }
+  }
+
+  private fun parseForecastResponse(resultEl: kotlinx.serialization.json.JsonElement, entityId: String): List<HaosWeatherForecastItem> {
+    return runCatching {
+      val respObj = resultEl.jsonObject["response"]?.jsonObject ?: return emptyList()
+      val arr = respObj[entityId]?.jsonObject?.get("forecast") as? JsonArray ?: return emptyList()
+      parseForecastArray(arr)
+    }.getOrDefault(emptyList())
+  }
+
+  private fun parseForecastArray(arr: JsonArray?): List<HaosWeatherForecastItem> {
+    if (arr == null) return emptyList()
+    return arr.mapNotNull { el ->
+      val obj = el as? JsonObject ?: return@mapNotNull null
+      val dt = obj.str("datetime") ?: return@mapNotNull null
+      val cond = obj.str("condition") ?: "cloudy"
+      val high = (obj.str("temperature") ?: obj.str("native_temperature"))?.toDoubleOrNull()
+      val low = (obj.str("templow") ?: obj.str("native_templow"))?.toDoubleOrNull()
+      val precip = (obj.str("precipitation") ?: obj.str("native_precipitation"))?.toDoubleOrNull()
+      val wind = obj.str("wind_bearing")
+      val hum = obj.str("humidity")?.toDoubleOrNull()
+      HaosWeatherForecastItem(dt, cond, high, low, precip, wind, hum)
+    }
+  }
+
+  internal fun buildWeatherDetail(dto: HaosStateDto): HaosWeatherDetail {
+    val attrs = dto.attributes
+    val tempUnit = attrs.str("temperature_unit") ?: "°C"
+    val tempVal = attrs.str("temperature")
+    val condDesc = attrs.str("condition_desc") ?: translateWeatherState(dto.state)
+    val hum = attrs.str("humidity")?.let { "$it%" }
+    val pressure = attrs.str("pressure")?.let { "$it ${attrs.str("pressure_unit") ?: "hPa"}" }
+    val windBear = attrs.str("wind_bearing").orEmpty()
+    val windSpd = attrs.str("wind_speed")?.let { "$it ${attrs.str("wind_speed_unit") ?: "km/h"}" }.orEmpty()
+    val windTxt = listOf(windBear, windSpd).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null }
+    val vis = attrs.str("visibility")?.let { "$it ${attrs.str("visibility_unit") ?: "km"}" }
+    val sunAttrs = stateMap["sun.sun"]?.attributes
+    val sunrise = sunAttrs?.str("next_rising")?.let { formatLocalClockTime(it) }
+    val sunset = sunAttrs?.str("next_setting")?.let { formatLocalClockTime(it) }
+    val shortIdx = (attrs?.get("indexes_short") as? JsonObject)?.entries
+      ?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it } }
+      ?.take(12)
+      .orEmpty()
+    val attrDaily = parseForecastArray(attrs?.get("forecast") as? JsonArray)
+    val daily = dailyForecastCache[dto.entityId]?.takeIf { it.isNotEmpty() } ?: attrDaily
+    val hourly = hourlyForecastCache[dto.entityId].orEmpty()
+
+    return HaosWeatherDetail(
+      entityId = dto.entityId,
+      title = attrs.str("friendly_name") ?: dto.entityId.substringAfter('.'),
+      condition = dto.state,
+      conditionDesc = condDesc,
+      temperatureText = tempVal?.let { "$it$tempUnit" } ?: "--",
+      humidityPct = hum,
+      pressureText = pressure,
+      windText = windTxt,
+      visibilityText = vis,
+      aqi = attrs.str("aqi"),
+      sunriseText = sunrise,
+      sunsetText = sunset,
+      forecastMinutely = attrs.str("forecast_minutely"),
+      forecastHourlyTip = attrs.str("forecast_hourly"),
+      forecastKeypoint = attrs.str("forecast_keypoint"),
+      updatedTime = attrs.str("updated_time"),
+      shortIndexes = shortIdx,
+      dailyForecasts = daily,
+      hourlyForecasts = hourly
+    )
+  }
+
+  private fun formatLocalClockTime(iso: String): String? {
+    return runCatching {
+      OffsetDateTime.parse(iso)
+        .atZoneSameInstant(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+    }.getOrNull()
+  }
+
+  private fun normalizePowerDeviceName(raw: String): String {
+    var s = raw.replace(Regex("\\s+"), " ").trim()
+    val cutTokens = listOf(" 功耗参数", " 电功率", " 功率", " 电源", " 日电量", " 月电量", " 耗电量")
+    for (tok in cutTokens) {
+      val idx = s.indexOf(tok)
+      if (idx > 0) s = s.substring(0, idx)
+    }
+    return s.trim()
+  }
+
+  internal fun buildEnergySummary(): HaosEnergySummary? {
+    fun sensorDouble(containsToken: String): Double? = stateMap.values
+      .firstOrNull { it.entityId.startsWith("sensor.") && containsToken in it.entityId && it.state != "unavailable" && it.state != "unknown" }
+      ?.state?.toDoubleOrNull()
+
+    fun sensorStr(containsToken: String): String? = stateMap.values
+      .firstOrNull { it.entityId.startsWith("sensor.") && containsToken in it.entityId && it.state != "unavailable" && it.state != "unknown" }
+      ?.state?.trim()?.takeIf { it.isNotEmpty() }
+
+    val lastDay = sensorDouble("last_electricity_usage_")
+    val monthKwh = sensorDouble("month_electricity_usage_")
+    val monthCharge = sensorDouble("month_electricity_charge_")
+    val monthEst = sensorDouble("benyue_yueji_feiyong")
+    val yearKwh = sensorDouble("yearly_electricity_usage_")
+    val yearCharge = sensorDouble("yearly_electricity_charge_")
+    val balance = sensorDouble("electricity_charge_balance_")
+    val tier = sensorStr("dangqian_jieti")
+    val tier1Rem = sensorStr("diyi_jieti_yuliang")?.let { "${it} kWh" }
+    val tier2Rem = sensorStr("dier_jieti_yuliang")?.let { "${it} kWh" }
+    val peakCost = sensorDouble("fengdian_yuji_feiyong")
+    val valleyCost = sensorDouble("gudian_yuji_feiyong")
+    val peakPrice = sensorStr("feng_dianjia")
+    val valleyPrice = sensorStr("gu_dianjia")
+
+    // Collect today/month kWh keyed by normalized device name
+    val todayKwhMap = mutableMapOf<String, Double>()
+    val monthKwhMap = mutableMapOf<String, Double>()
+    stateMap.values.forEach { dto ->
+      if (!dto.entityId.startsWith("sensor.")) return@forEach
+      val valNum = dto.state.toDoubleOrNull() ?: return@forEach
+      val fn = dto.attributes.str("friendly_name") ?: return@forEach
+      if (dto.entityId.endsWith("_power_cost_today") || "日电量" in fn) {
+        val key = normalizePowerDeviceName(fn)
+        todayKwhMap.putIfAbsent(key, valNum)
+      } else if (dto.entityId.endsWith("_power_cost_month") || "月电量" in fn) {
+        val key = normalizePowerDeviceName(fn)
+        monthKwhMap.putIfAbsent(key, valNum)
+      }
+    }
+
+    // Deduplicated live power sensors (skip number.* thresholds, *_electric_power_2, and prefer _cn_ when both integrations exist)
+    val chosenPowerByDevice = linkedMapOf<String, Pair<HaosStateDto, Double>>()
+    val candidates = stateMap.values
+      .filter { dto ->
+        dto.entityId.startsWith("sensor.") &&
+          dto.state != "unavailable" && dto.state != "unknown" &&
+          !dto.entityId.endsWith("electric_power_2") &&
+          (dto.attributes.str("device_class")?.equals("power", true) == true ||
+            dto.attributes.str("unit_of_measurement").equals("W", true) ||
+            "electric_power" in dto.entityId)
+      }
+      .sortedWith(
+        compareBy<HaosStateDto>(
+          { if ("_cn_" in it.entityId) 0 else 1 },
+          { it.entityId }
+        )
+      )
+
+    for (dto in candidates) {
+      val watts = dto.state.toDoubleOrNull() ?: continue
+      val unit = dto.attributes.str("unit_of_measurement") ?: "W"
+      val normalizedWatts = if (unit.equals("kW", true)) watts * 1000.0 else watts
+      val rawName = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
+      val devName = normalizePowerDeviceName(rawName)
+      if (devName.isBlank()) continue
+      val existing = chosenPowerByDevice[devName]
+      if (existing == null || (existing.second == 0.0 && normalizedWatts > 0.0 && "_cn_" !in existing.first.entityId)) {
+        chosenPowerByDevice[devName] = dto to normalizedWatts
+      }
+    }
+
+    val powerDevices = chosenPowerByDevice.entries
+      .map { (name, pair) ->
+        val (dto, watts) = pair
+        HaosPowerDevice(
+          name = name,
+          entityId = dto.entityId,
+          powerWatts = kotlin.math.round(watts * 10.0) / 10.0,
+          todayKwh = todayKwhMap[name],
+          monthKwh = monthKwhMap[name],
+          areaName = resolveAreaName(dto.entityId)
+        )
+      }
+      .sortedWith(compareByDescending<HaosPowerDevice> { it.powerWatts }.thenByDescending { it.monthKwh ?: 0.0 }.thenBy { it.name })
+
+    val hasGrid = lastDay != null || monthKwh != null || monthCharge != null || yearKwh != null
+    if (!hasGrid && powerDevices.isEmpty()) return null
+
+    val totalW = kotlin.math.round(powerDevices.sumOf { it.powerWatts } * 10.0) / 10.0
+    return HaosEnergySummary(
+      totalPowerWatts = totalW,
+      lastDayKwh = lastDay,
+      monthKwh = monthKwh,
+      monthChargeCny = monthCharge,
+      monthEstimateCny = monthEst,
+      yearKwh = yearKwh,
+      yearChargeCny = yearCharge,
+      balanceCny = balance,
+      currentTier = tier,
+      tier1RemainKwh = tier1Rem,
+      tier2RemainKwh = tier2Rem,
+      peakCostCny = peakCost,
+      valleyCostCny = valleyCost,
+      peakPrice = peakPrice,
+      valleyPrice = valleyPrice,
+      powerDevices = powerDevices
+    )
+  }
+
+  internal fun hvacModeLabel(mode: String): String = when (mode.lowercase()) {
+    "off" -> "关机"
+    "cool" -> "制冷"
+    "heat" -> "制热"
+    "auto" -> "自动"
+    "heat_cool" -> "冷暖"
+    "dry" -> "除湿"
+    "fan_only" -> "送风"
+    else -> mode
   }
 
   internal fun isNoiseControllable(dto: HaosStateDto): Boolean {
@@ -329,8 +848,55 @@ class HaosClient(
     activeSocket = null
   }
 
-  private companion object {
-    val NOISE_TOKENS = listOf(
+  companion object {
+    suspend fun fetchSnapshotWithAreas(baseUrl: String, token: String): Result<HaosOverview> = withContext(Dispatchers.IO) {
+      runCatching {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.isNotEmpty() && token.isNotBlank()) { "请先填写 HAOS 地址与 Token" }
+        val tmp = HaosClient()
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.IO + job)
+        try {
+          tmp.start(
+            scope,
+            HaosWatchConfig(
+              baseUrl = cleanBase,
+              token = token.trim(),
+              controlEntityIds = emptyList(),
+              tempEntityId = "",
+              humidityEntityId = "",
+              occupancyEntityId = "",
+              chargerSwitchId = ""
+            )
+          )
+          val resultOverview: HaosOverview = withTimeout(10_000L) {
+            var onlineLoops = 0
+            var resolved: HaosOverview? = null
+            while (resolved == null) {
+              val st = tmp.state.value
+              if (st is SourceState.Offline && st.reason.contains("Token")) {
+                throw IllegalStateException(st.reason)
+              }
+              val synced = tmp.registrySyncDone.containsAll(listOf(1, 3, 4, 5))
+              if (st is SourceState.Online && synced) {
+                resolved = st.data
+              } else if (st is SourceState.Online) {
+                onlineLoops++
+                if (onlineLoops >= 12) resolved = st.data
+              }
+              if (resolved == null) delay(150L)
+            }
+            resolved
+          }
+          resultOverview
+        } finally {
+          tmp.stop()
+          job.cancel()
+        }
+      }
+    }
+
+    private val NOISE_TOKENS = listOf(
       "indicator_light", "指示灯", "physical_control", "物理控制",
       "功率保护", "充电保护", "倒计时", "过度用电", "anti_flicker", "防闪烁",
       "noise_reduction", "降噪", "condensation", "凝水", "enable_switch",

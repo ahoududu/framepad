@@ -24,15 +24,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,17 +60,24 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Grain
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
@@ -88,6 +101,9 @@ import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -121,8 +137,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -135,9 +154,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -145,7 +167,11 @@ import coil.size.Scale
 import com.framepad.data.calendar.AgendaEvent
 import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.EventRepeatRule
+import com.framepad.data.haos.FloorplanParser
+import com.framepad.data.haos.HaosEnergySummary
 import com.framepad.data.haos.HaosOverview
+import com.framepad.data.haos.HaosWeatherDetail
+import com.framepad.data.haos.HaosWeatherForecastItem
 import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.SourceState
@@ -164,11 +190,15 @@ import com.framepad.ui.settings.SettingsDialog
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 private val BgDark = Color(0xFF0B1120)
 private val CardBg = Color(0xFF131C31)
@@ -207,7 +237,17 @@ fun DashboardScreen(
   onToggleHaosEntity: (String) -> Unit,
   onSetHaosLightBrightness: (String, Int) -> Unit,
   onSetHaosClimateTemp: (String, Double) -> Unit,
+  onSetHaosClimateMode: (String, String) -> Unit,
+  onSetHaosFanPercentage: (String, Int) -> Unit,
+  onBroadcastXiaoAi: (List<String>, String) -> Unit,
+  onTurnOffHaosEntities: (List<String>, String) -> Unit,
+  onRefreshWeatherForecasts: () -> Unit,
   onTogglePinHaosEntity: (String) -> Unit,
+  onStartQuickTimer: (Int, String) -> Unit,
+  onCancelQuickTimer: () -> Unit,
+  onStartCleanLock: (Int) -> Unit,
+  onUnlockCleanLock: () -> Unit,
+  onToggleGuestLock: (Boolean) -> Unit,
   onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteCustomEvent: (String) -> Unit,
@@ -334,6 +374,11 @@ fun DashboardScreen(
                   haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   onToggleFavoritePhoto()
                 },
+                onToggleFavFilter = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  val isFavOnly = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏"
+                  onSetPhotoFilter(if (isFavOnly) "" else "★")
+                },
                 onNextPhoto = {
                   haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   onNextPhoto()
@@ -350,9 +395,14 @@ fun DashboardScreen(
                   floatingDockVisible = false
                   showSettingsTab = 4
                 },
+                onStartCleanLock = {
+                  floatingDockVisible = false
+                  onStartCleanLock(15)
+                },
                 onOpenSettings = {
                   floatingDockVisible = false
-                  showSettingsTab = 0
+                  if (state.config.guestLockEnabled) detailTarget = DashboardDetailTarget.BRIGHTNESS
+                  else showSettingsTab = 0
                 },
                 onSwitchToStacked = {
                   floatingDockVisible = false
@@ -459,9 +509,20 @@ fun DashboardScreen(
               if (state.configServerUrl == null) onToggleWebConfig()
               detailTarget = DashboardDetailTarget.WEB_CONFIG
             },
-            onOpenSettings = { showSettingsTab = 0 },
+            onOpenSettings = {
+              if (state.config.guestLockEnabled) detailTarget = DashboardDetailTarget.BRIGHTNESS
+              else showSettingsTab = 0
+            },
+            onStartCleanLock = { onStartCleanLock(15) },
+            onUnlockGuestLock = { onToggleGuestLock(false) },
             onHaosChipClick = {
               if (state.haosState is SourceState.Unconfigured) showSettingsTab = 3 else detailTarget = DashboardDetailTarget.HAOS
+            },
+            onOpenFloorplanLights = {
+              detailTarget = DashboardDetailTarget.FLOORPLAN_LIGHTS
+            },
+            onOpenEnergy = {
+              detailTarget = DashboardDetailTarget.ENERGY
             },
             onToggleHaosEntity = { id ->
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -485,6 +546,7 @@ fun DashboardScreen(
         config = state.config,
         initialTab = tabIdx,
         configServerUrl = state.configServerUrl,
+        haosOverview = (state.haosState as? SourceState.Online)?.data,
         launcherModeEnabled = state.launcherModeEnabled,
         diagnostics = state.diagnostics,
         isRunningDiagnostics = state.isRunningDiagnostics,
@@ -503,6 +565,11 @@ fun DashboardScreen(
     when (detailTarget) {
       DashboardDetailTarget.CALENDAR -> CalendarMonthDialog(
         events = state.agendaEvents,
+        timerRunning = state.timerRunning,
+        timerRemainingSec = state.timerRemainingSec,
+        timerLabel = state.timerLabel,
+        onStartQuickTimer = onStartQuickTimer,
+        onCancelQuickTimer = onCancelQuickTimer,
         onAddEvent = onAddCustomEvent,
         onEditEvent = onEditCustomEvent,
         onDeleteEvent = onDeleteCustomEvent,
@@ -548,6 +615,8 @@ fun DashboardScreen(
       )
       DashboardDetailTarget.HAOS -> HaosDetailModal(
         state = state.haosState,
+        haosBaseUrl = state.config.haosBaseUrl,
+        haosToken = state.config.haosToken,
         pinnedIds = state.config.haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
         battery = state.battery,
         onToggleEntity = { id ->
@@ -556,15 +625,54 @@ fun DashboardScreen(
         },
         onSetLightBrightness = onSetHaosLightBrightness,
         onSetClimateTemp = onSetHaosClimateTemp,
+        onSetClimateMode = onSetHaosClimateMode,
+        onSetFanPercentage = onSetHaosFanPercentage,
+        onBroadcastXiaoAi = onBroadcastXiaoAi,
+        onTurnOffEntities = onTurnOffHaosEntities,
+        hasFloorplan = state.config.haosFloorplanYaml.isNotBlank(),
+        onOpenFloorplan = { detailTarget = DashboardDetailTarget.FLOORPLAN_LIGHTS },
+        onOpenEnergy = { detailTarget = DashboardDetailTarget.ENERGY },
         onTogglePin = onTogglePinHaosEntity,
         onEditConfig = {
           detailTarget = null
-          showSettingsTab = 3
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
+        },
+        onDismiss = { detailTarget = null }
+      )
+      DashboardDetailTarget.FLOORPLAN_LIGHTS -> FloorplanLightsModal(
+        floorplanYaml = state.config.haosFloorplanYaml,
+        haosState = state.haosState,
+        onToggleEntity = { id ->
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          onToggleHaosEntity(id)
+        },
+        onTurnOffEntities = onTurnOffHaosEntities,
+        onEditConfig = {
+          detailTarget = null
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
+        },
+        onDismiss = { detailTarget = null }
+      )
+      DashboardDetailTarget.WEATHER -> WeatherDetailModal(
+        detail = (state.haosState as? SourceState.Online)?.data?.weatherDetail,
+        onRefreshForecast = onRefreshWeatherForecasts,
+        onEditConfig = {
+          detailTarget = null
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
+        },
+        onDismiss = { detailTarget = null }
+      )
+      DashboardDetailTarget.ENERGY -> EnergyDetailModal(
+        energy = (state.haosState as? SourceState.Online)?.data?.energySummary,
+        onEditConfig = {
+          detailTarget = null
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
         },
         onDismiss = { detailTarget = null }
       )
       DashboardDetailTarget.PHOTO -> PhotoDetailModal(
         state = state,
+        guestLocked = state.config.guestLockEnabled,
         onRescan = onRescanPhotos,
         onToggleFavorite = onToggleFavoritePhoto,
         onSetFilter = onSetPhotoFilter,
@@ -572,7 +680,7 @@ fun DashboardScreen(
         onClearHidden = onClearHiddenPhotos,
         onEditConfig = {
           detailTarget = null
-          showSettingsTab = 2
+          if (!state.config.guestLockEnabled) showSettingsTab = 2
         },
         onDismiss = { detailTarget = null }
       )
@@ -583,9 +691,14 @@ fun DashboardScreen(
           detailTarget = null
           onSetNightClockMode(true)
         },
+        onStartCleanLock = {
+          detailTarget = null
+          onStartCleanLock(15)
+        },
+        onToggleGuestLock = onToggleGuestLock,
         onEditPowerSettings = {
           detailTarget = null
-          showSettingsTab = 3
+          if (!state.config.guestLockEnabled) showSettingsTab = 3
         },
         onDismiss = { detailTarget = null }
       )
@@ -599,6 +712,13 @@ fun DashboardScreen(
       )
       null -> Unit
     }
+
+    if (state.cleanLockSecondsLeft > 0) {
+      CleanLockOverlay(
+        secondsLeft = state.cleanLockSecondsLeft,
+        onUnlock = onUnlockCleanLock
+      )
+    }
   }
 }
 
@@ -608,6 +728,19 @@ private fun NightStandbyScreen(
   onWakeUp: () -> Unit
 ) {
   val haos = (state.haosState as? SourceState.Online)?.data
+  var shiftStep by remember { mutableIntStateOf(0) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(60_000L)
+      shiftStep = (shiftStep + 1) % 8
+    }
+  }
+  val shiftOffsets = listOf(
+    0 to 0, 12 to -6, 18 to 4, 8 to 10,
+    -8 to 8, -18 to 0, -12 to -8, 4 to -10
+  )
+  val (ox, oy) = shiftOffsets[shiftStep]
+
   Box(
     modifier = Modifier
       .fillMaxSize()
@@ -617,7 +750,8 @@ private fun NightStandbyScreen(
   ) {
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier.offset(x = ox.dp, y = oy.dp)
     ) {
       Text(
         text = state.clock.timeText,
@@ -627,19 +761,42 @@ private fun NightStandbyScreen(
         letterSpacing = 4.sp
       )
       Text(
-        text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText}",
+        text = listOfNotNull(
+          "${state.clock.dateText} ${state.clock.weekdayText}",
+          state.clock.lunarText.ifBlank { null },
+          state.clock.festivalOrTerm
+        ).joinToString(" · "),
         color = Color(0xFF475569),
         fontSize = 18.sp
       )
       val env = listOfNotNull(
-        haos?.indoorTempC,
+        haos?.indoorTempC?.let { "室内 $it" },
         haos?.indoorHumidityPct,
+        haos?.outdoorTempC?.let { "室外 $it" },
         if (state.battery.levelPercent >= 0) "电量 ${state.battery.levelPercent}%" else null
       ).joinToString("  ·  ")
       if (env.isNotEmpty()) {
         Text(text = env, color = Color(0xFF334155), fontSize = 14.sp)
       }
-      Spacer(Modifier.height(16.dp))
+      haos?.weatherSummary?.let { w ->
+        Text(text = w, color = Color(0xFF334155), fontSize = 13.sp)
+      }
+      state.agendaEvents.firstOrNull()?.let { nextEv ->
+        val dayStr = when (nextEv.daysRemaining) {
+          0L -> "今天 ${nextEv.timeLabel}"
+          1L -> "明天"
+          else -> "${nextEv.daysRemaining}天后"
+        }
+        Text("近期：${nextEv.title} · $dayStr", color = Color(0xFF334155), fontSize = 13.sp)
+      }
+      if (haos != null && haos.securityAlerts.isNotEmpty()) {
+        Text(
+          text = "⚠ ${haos.securityAlerts.joinToString(" · ")}",
+          color = AccentAmber.copy(alpha = 0.72f),
+          fontSize = 13.sp
+        )
+      }
+      Spacer(Modifier.height(14.dp))
       Text("轻触屏幕任意位置退出夜间待机", color = Color(0xFF1E293B), fontSize = 12.sp)
     }
   }
@@ -996,21 +1153,73 @@ private fun PhotoFramePanel(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.Bottom
             ) {
-              Column(modifier = Modifier.weight(1f)) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (current != null) {
-                  Text(
-                    text = current.subtitle.ifBlank { state.photoLibrary.sourceLabel },
-                    color = TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
+                  val hasGeoOrTime = current.locationName.isNotBlank() || current.capturedAt.isNotBlank()
+                  if (hasGeoOrTime) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                      if (current.locationName.isNotBlank()) {
+                        Surface(
+                          shape = RoundedCornerShape(999.dp),
+                          color = Color(0x880F172A),
+                          border = BorderStroke(0.6.dp, AccentGreen.copy(alpha = 0.55f))
+                        ) {
+                          Text(
+                            text = "📍 ${current.locationName}",
+                            color = Color(0xFFA7F3D0),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                          )
+                        }
+                      }
+                      if (current.capturedAt.isNotBlank()) {
+                        Surface(
+                          shape = RoundedCornerShape(999.dp),
+                          color = Color(0x880F172A),
+                          border = BorderStroke(0.6.dp, AccentBlue.copy(alpha = 0.55f))
+                        ) {
+                          Text(
+                            text = "🕒 ${current.capturedAt}",
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                          )
+                        }
+                      }
+                      if (current.cameraModel.isNotBlank()) {
+                        Surface(
+                          shape = RoundedCornerShape(999.dp),
+                          color = Color(0x770F172A),
+                          border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                          Text(
+                            text = "📷 ${current.cameraModel}",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                          )
+                        }
+                      }
+                    }
+                  }
                   val favMark = if (isCurrentFav) "★ " else ""
                   Text(
-                    text = "$favMark${current.title} (${state.photoIndex + 1}/${state.photoLibrary.items.size})",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 12.sp,
+                    text = listOfNotNull(
+                      current.subtitle.ifBlank { state.photoLibrary.sourceLabel },
+                      "$favMark${current.title} (${state.photoIndex + 1}/${state.photoLibrary.items.size})"
+                    ).joinToString(" · "),
+                    color = if (hasGeoOrTime) Color(0xFFE2E8F0) else TextPrimary,
+                    fontSize = if (hasGeoOrTime) 12.sp else 14.sp,
+                    fontWeight = if (hasGeoOrTime) FontWeight.Normal else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                   )
@@ -1068,13 +1277,20 @@ private fun PhotoFramePanel(
               val vidTime = if (current.mediaType == MediaType.VIDEO && videoProgress.second > 0L) {
                 " · ${formatDurationMs(videoProgress.first)}/${formatDurationMs(videoProgress.second)}"
               } else ""
+              val metaSegments = buildList {
+                if (current.locationName.isNotBlank()) add("📍 ${current.locationName}")
+                if (current.capturedAt.isNotBlank()) add("🕒 ${current.capturedAt}")
+                if (current.locationName.isBlank() && current.capturedAt.isBlank()) {
+                  add(current.subtitle.ifBlank { state.photoLibrary.sourceLabel })
+                }
+              }
               Text(
-                text = "$favMark${current.subtitle.ifBlank { state.photoLibrary.sourceLabel }} · ${current.title}$vidTime",
+                text = "$favMark${metaSegments.joinToString(" · ")} · ${current.title}$vidTime",
                 color = Color(0xFFE2E8F0),
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
               )
             }
           }
@@ -1179,6 +1395,16 @@ private fun VideoMediaPlayer(
       val dur = runCatching { mp.duration.toLong() }.getOrDefault(0L)
       if (dur > 0L) latestOnProgress(pos, dur)
       delay(500L)
+    }
+  }
+
+  LaunchedEffect(url, buffering) {
+    if (buffering) {
+      delay(15_000L)
+      if (buffering && !isPrepared) {
+        buffering = false
+        latestOnError()
+      }
     }
   }
 
@@ -1354,14 +1580,17 @@ private fun FloatingCenterControlDock(
   onTogglePause: () -> Unit,
   onToggleVideoMute: () -> Unit,
   onToggleFavorite: () -> Unit,
+  onToggleFavFilter: () -> Unit,
   onNextPhoto: () -> Unit,
   onShowPhotoInfo: () -> Unit,
   onToggleHudHidden: () -> Unit,
   onOpenLayoutSettings: () -> Unit,
+  onStartCleanLock: () -> Unit,
   onOpenSettings: () -> Unit,
   onSwitchToStacked: () -> Unit
 ) {
   val isCurrentFav = state.currentPhoto?.url in state.favoritePhotoUrls
+  val isFavFilter = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏"
   Surface(
     shape = RoundedCornerShape(22.dp),
     color = Color(0xEC0B1120),
@@ -1392,11 +1621,17 @@ private fun FloatingCenterControlDock(
             onClick = onToggleFavorite
           )
         }
+        OverlayActionChip(
+          icon = Icons.Outlined.PhotoLibrary,
+          label = if (isFavFilter) "切全库" else "看收藏",
+          tint = if (isFavFilter) AccentAmber else AccentBlue,
+          onClick = onToggleFavFilter
+        )
         if (state.currentPhoto?.mediaType == MediaType.VIDEO) {
           OverlayActionChip(
             icon = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
             label = if (state.config.photoVideoMuted) "开声" else "静音",
-            tint = AccentBlue,
+            tint = AccentGreen,
             onClick = onToggleVideoMute
           )
         }
@@ -1412,8 +1647,11 @@ private fun FloatingCenterControlDock(
           onClick = onToggleHudHidden
         )
         OverlayActionChip(Icons.Outlined.Info, "详情", AccentBlue, onShowPhotoInfo)
-        OverlayActionChip(Icons.Outlined.Layers, "布局编排", AccentPurple, onOpenLayoutSettings)
-        OverlayActionChip(Icons.Outlined.Settings, "全部设置", TextMuted, onOpenSettings)
+        OverlayActionChip(Icons.Outlined.CleaningServices, "擦屏锁", TextPrimary, onStartCleanLock)
+        if (!state.config.guestLockEnabled) {
+          OverlayActionChip(Icons.Outlined.Layers, "布局", AccentPurple, onOpenLayoutSettings)
+          OverlayActionChip(Icons.Outlined.Settings, "设置", TextMuted, onOpenSettings)
+        }
         OverlayActionChip(Icons.Outlined.FullscreenExit, "退出全屏", AccentBlue, onSwitchToStacked)
       }
     }
@@ -1467,6 +1705,7 @@ private fun AmbientBackdrop(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BottomSmartControlBar(
   state: DashboardUiState,
@@ -1475,7 +1714,11 @@ private fun BottomSmartControlBar(
   onTogglePureFrame: () -> Unit,
   onWebConfigClick: () -> Unit,
   onOpenSettings: () -> Unit,
+  onStartCleanLock: () -> Unit,
+  onUnlockGuestLock: () -> Unit,
   onHaosChipClick: () -> Unit,
+  onOpenFloorplanLights: () -> Unit,
+  onOpenEnergy: () -> Unit,
   onToggleHaosEntity: (String) -> Unit
 ) {
   Surface(
@@ -1519,6 +1762,43 @@ private fun BottomSmartControlBar(
           }
         }
 
+        if (state.config.haosFloorplanYaml.isNotBlank()) {
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = AccentAmber.copy(alpha = 0.16f),
+            border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.45f)),
+            modifier = Modifier.clickable(onClick = onOpenFloorplanLights)
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(15.dp))
+              Text("3D灯光", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+          }
+        }
+
+        val barEnergy = (state.haosState as? SourceState.Online)?.data?.energySummary
+        if (barEnergy != null) {
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = AccentGreen.copy(alpha = 0.14f),
+            border = BorderStroke(0.5.dp, AccentGreen.copy(alpha = 0.42f)),
+            modifier = Modifier.clickable(onClick = onOpenEnergy)
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+              Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(15.dp))
+              Text("${barEnergy.totalPowerWatts.toInt()}W", color = AccentGreen, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+          }
+        }
+
         val controls = (state.haosState as? SourceState.Online)?.data?.controls.orEmpty()
         if (controls.isNotEmpty()) {
           controls.forEach { entity ->
@@ -1549,10 +1829,34 @@ private fun BottomSmartControlBar(
       }
 
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        TextButton(onClick = onWebConfigClick) {
-          Icon(Icons.Outlined.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(Modifier.width(4.dp))
-          Text(if (state.configServerUrl == null) "网页配参" else "配参二维码", fontSize = 12.sp)
+        if (!state.config.guestLockEnabled) {
+          TextButton(onClick = onWebConfigClick) {
+            Icon(Icons.Outlined.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (state.configServerUrl == null) "网页配参" else "配参二维码", fontSize = 12.sp)
+          }
+        } else {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = AccentAmber.copy(alpha = 0.16f),
+            border = BorderStroke(0.5.dp, AccentAmber.copy(alpha = 0.5f)),
+            modifier = Modifier.combinedClickable(
+              onClick = onOpenSettings,
+              onLongClick = onUnlockGuestLock
+            )
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+              Icon(Icons.Outlined.Lock, contentDescription = "只读锁", tint = AccentAmber, modifier = Modifier.size(13.dp))
+              Text("只读", color = AccentAmber, fontSize = 11.sp)
+            }
+          }
+        }
+        IconButton(onClick = onStartCleanLock) {
+          Icon(Icons.Outlined.CleaningServices, contentDescription = "擦屏锁定15秒", tint = TextMuted)
         }
         if (state.isRefreshing) {
           CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = AccentBlue)
@@ -1567,8 +1871,10 @@ private fun BottomSmartControlBar(
         IconButton(onClick = onTogglePureFrame) {
           Icon(Icons.Outlined.Layers, contentDescription = "浮动排布", tint = AccentBlue)
         }
-        IconButton(onClick = onOpenSettings) {
-          Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = TextPrimary)
+        if (!state.config.guestLockEnabled) {
+          IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = TextPrimary)
+          }
         }
       }
     }
@@ -1578,6 +1884,11 @@ private fun BottomSmartControlBar(
 @Composable
 private fun CalendarMonthDialog(
   events: List<AgendaEvent>,
+  timerRunning: Boolean,
+  timerRemainingSec: Int,
+  timerLabel: String,
+  onStartQuickTimer: (Int, String) -> Unit,
+  onCancelQuickTimer: () -> Unit,
   onAddEvent: (String, String, String, EventRepeatRule) -> Unit,
   onEditEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteEvent: (String) -> Unit,
@@ -1609,6 +1920,14 @@ private fun CalendarMonthDialog(
         }
         Text("${currentMonth.year} 年 ${currentMonth.monthValue} 月", fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
+          TextButton(onClick = {
+            val today = LocalDate.now()
+            selectedDate = today
+            currentMonth = YearMonth.from(today)
+            newDate = today.toString()
+          }) {
+            Text("今天", fontSize = 12.sp)
+          }
           IconButton(onClick = {
             if (showAddForm) {
               editingEventId = null
@@ -1755,6 +2074,43 @@ private fun CalendarMonthDialog(
           }
         }
 
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color(0xFF162036),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text("桌面快捷计时器（在时钟卡显示）", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              if (timerRunning && timerRemainingSec > 0) {
+                TextButton(onClick = onCancelQuickTimer) {
+                  Text(
+                    text = String.format(Locale.US, "结束 %s (%02d:%02d)", timerLabel, timerRemainingSec / 60, timerRemainingSec % 60),
+                    color = AccentRed,
+                    fontSize = 11.sp
+                  )
+                }
+              }
+            }
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              listOf(5 to "休息", 15 to "日常", 25 to "番茄专注", 45 to "事务").forEach { (mins, lbl) ->
+                FilterChip(
+                  selected = timerRunning && timerLabel == lbl,
+                  onClick = { onStartQuickTimer(mins, lbl); onDismiss() },
+                  label = { Text("${mins}m $lbl", fontSize = 11.sp) }
+                )
+              }
+            }
+          }
+        }
+
         if (events.isNotEmpty()) {
           Text("全部近期日程与倒计时", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
           events.take(8).forEach { ev ->
@@ -1825,8 +2181,12 @@ private fun PcDetailModal(
             Text("主机：${d.hostname}", fontWeight = FontWeight.SemiBold)
             Text("CPU：${d.cpu.name} (${d.cpu.usagePercent}%)")
             LinearProgressIndicator(progress = { (d.cpu.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            d.cpu.tempCelsius?.let { Text("CPU 温度：$it °C   功耗：${d.cpu.powerWatts ?: "--"} W", fontSize = 13.sp) }
-            d.gpu?.let { Text("GPU：${it.name} (${it.usagePercent}%, ${it.tempCelsius ?: "--"} °C)", fontSize = 13.sp) }
+            val validCpuTemp = d.cpu.tempCelsius?.takeIf { it > 0.0 }
+            val validGpuTemp = d.gpu?.tempCelsius?.takeIf { it > 0.0 }
+            if (validCpuTemp != null || d.cpu.powerWatts != null) {
+              Text("CPU 温度：${validCpuTemp?.let { "$it °C" } ?: "--"}   功耗：${d.cpu.powerWatts ?: "--"} W", fontSize = 13.sp)
+            }
+            d.gpu?.let { Text("GPU：${it.name} (${it.usagePercent}%, ${validGpuTemp?.let { t -> "$t °C" } ?: "--"})", fontSize = 13.sp) }
             Text("内存：${d.memory.usedGb} / ${d.memory.totalGb} GB (${d.memory.usagePercent}%)")
             LinearProgressIndicator(progress = { (d.memory.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("网络：↑${d.network.uploadMbps} Mbps  ↓${d.network.downloadMbps} Mbps   更新：${fmt.format(Date(state.updatedAtMs))}", fontSize = 12.sp, color = TextMuted)
@@ -2088,17 +2448,31 @@ private fun OmvDetailModal(
 @Composable
 private fun HaosDetailModal(
   state: SourceState<HaosOverview>,
+  haosBaseUrl: String,
+  haosToken: String,
   pinnedIds: Set<String>,
   battery: com.framepad.service.BatteryStatus,
   onToggleEntity: (String) -> Unit,
   onSetLightBrightness: (String, Int) -> Unit,
   onSetClimateTemp: (String, Double) -> Unit,
+  onSetClimateMode: (String, String) -> Unit,
+  onSetFanPercentage: (String, Int) -> Unit,
+  onBroadcastXiaoAi: (List<String>, String) -> Unit,
+  onTurnOffEntities: (List<String>, String) -> Unit,
+  hasFloorplan: Boolean,
+  onOpenFloorplan: () -> Unit,
+  onOpenEnergy: () -> Unit,
   onTogglePin: (String) -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
   var searchQuery by remember { mutableStateOf("") }
   var domainFilter by remember { mutableStateOf("ALL") }
+  var selectedArea by remember { mutableStateOf<String?>(null) }
+  var showBroadcast by remember { mutableStateOf(false) }
+  var broadcastText by remember { mutableStateOf("") }
+  var showCameras by remember { mutableStateOf(false) }
+  var camRefreshTick by remember { mutableIntStateOf(0) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("HAOS / 米家设备控制台") },
@@ -2114,8 +2488,18 @@ private fun HaosDetailModal(
         when (state) {
           is SourceState.Online -> {
             val d = state.data
-            Text("总实体：${d.totalEntityCount}（可用设备 ${d.allControllable.size}） |  温湿度：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}", fontSize = 12.sp)
+            Text("总实体：${d.totalEntityCount}（可用设备 ${d.allControllable.size}） |  室内：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}${d.outdoorTempC?.let { " | 室外：$it" }.orEmpty()}", fontSize = 12.sp)
             Text("存在传感器：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未配置"}  |  充电插座：${d.chargerSwitchState ?: "未配置"}", fontSize = 12.sp, color = TextMuted)
+            if (d.securityAlerts.isNotEmpty()) {
+              Surface(shape = RoundedCornerShape(8.dp), color = AccentAmber.copy(alpha = 0.16f), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                  text = "⚠ 门窗/安防触发：${d.securityAlerts.joinToString(" · ")}",
+                  color = AccentAmber,
+                  fontSize = 11.sp,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+              }
+            }
             OutlinedTextField(
               value = searchQuery,
               onValueChange = { searchQuery = it },
@@ -2142,8 +2526,160 @@ private fun HaosDetailModal(
                 )
               }
             }
+            if (d.areas.isNotEmpty()) {
+              Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                FilterChip(
+                  selected = selectedArea == null,
+                  onClick = { selectedArea = null },
+                  label = { Text("全部房间", fontSize = 11.sp) }
+                )
+                d.areas.forEach { area ->
+                  FilterChip(
+                    selected = selectedArea == area,
+                    onClick = { selectedArea = if (selectedArea == area) null else area },
+                    label = { Text(area, fontSize = 11.sp) }
+                  )
+                }
+              }
+            }
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              val areaTarget = selectedArea
+              val activeLightAndSwitchIds = d.allControllable
+                .filter { ent ->
+                  (areaTarget == null || ent.areaName == areaTarget) &&
+                    ent.domain in setOf("light", "switch") &&
+                    ent.isActive
+                }
+                .map { it.entityId }
+              OutlinedButton(
+                enabled = activeLightAndSwitchIds.isNotEmpty(),
+                onClick = {
+                  onTurnOffEntities(
+                    activeLightAndSwitchIds,
+                    areaTarget?.let { "$it 已开灯/开关" } ?: "全屋已开灯/开关"
+                  )
+                }
+              ) {
+                Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = if (areaTarget != null) "关闭$areaTarget (${activeLightAndSwitchIds.size})" else "全屋一键关灯 (${activeLightAndSwitchIds.size})",
+                  fontSize = 11.sp
+                )
+              }
+              if (hasFloorplan) {
+                FilterChip(
+                  selected = false,
+                  onClick = onOpenFloorplan,
+                  leadingIcon = { Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp)) },
+                  label = { Text("3D灯光户型图", fontSize = 11.sp) }
+                )
+              }
+              if (d.energySummary != null) {
+                FilterChip(
+                  selected = false,
+                  onClick = onOpenEnergy,
+                  leadingIcon = { Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(14.dp)) },
+                  label = { Text("用电 ${d.energySummary.totalPowerWatts.toInt()}W", fontSize = 11.sp) }
+                )
+              }
+              if (d.speakers.isNotEmpty()) {
+                FilterChip(
+                  selected = showBroadcast,
+                  onClick = { showBroadcast = !showBroadcast },
+                  leadingIcon = { Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                  label = { Text("小爱广播 (${d.speakers.size})", fontSize = 11.sp) }
+                )
+              }
+              if (d.cameras.isNotEmpty()) {
+                FilterChip(
+                  selected = showCameras,
+                  onClick = { showCameras = !showCameras },
+                  leadingIcon = { Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                  label = { Text("监控快照 (${d.cameras.size})", fontSize = 11.sp) }
+                )
+              }
+            }
+            if (showBroadcast && d.speakers.isNotEmpty()) {
+              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF17223B), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("发送文本到所有小爱音箱（或点单个音箱播报）", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                  Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    listOf("开饭啦！", "准备休息关灯啦", "出门记得带钥匙", "有快递/门铃请留意").forEach { phrase ->
+                      FilterChip(
+                        selected = false,
+                        onClick = { onBroadcastXiaoAi(d.speakers.map { it.entityId }, phrase) },
+                        label = { Text(phrase, fontSize = 11.sp) }
+                      )
+                    }
+                  }
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                      value = broadcastText,
+                      onValueChange = { broadcastText = it },
+                      placeholder = { Text("输入自定义广播内容...", fontSize = 11.sp) },
+                      singleLine = true,
+                      modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                      onBroadcastXiaoAi(d.speakers.map { it.entityId }, broadcastText)
+                      broadcastText = ""
+                    }) {
+                      Text("全屋", fontSize = 11.sp)
+                    }
+                  }
+                }
+              }
+            }
+            if (showCameras && d.cameras.isNotEmpty()) {
+              val ctx = LocalContext.current
+              val cleanBase = remember(haosBaseUrl) {
+                val t = haosBaseUrl.trim().trimEnd('/')
+                if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
+              }
+              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF17223B), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text("实时监控快照", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = { camRefreshTick++ }) { Text("刷新画面", fontSize = 11.sp) }
+                  }
+                  d.cameras.take(4).forEach { cam ->
+                    Text("${cam.friendlyName} (${cam.state})", fontSize = 11.sp, color = TextPrimary)
+                    val snapUrl = "$cleanBase/api/camera_proxy/${cam.entityId}?_ts=$camRefreshTick"
+                    AsyncImage(
+                      model = ImageRequest.Builder(ctx)
+                        .data(snapUrl)
+                        .apply { if (haosToken.isNotBlank()) addHeader("Authorization", "Bearer $haosToken") }
+                        .build(),
+                      contentDescription = cam.friendlyName,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0B1120))
+                    )
+                  }
+                }
+              }
+            }
             val q = searchQuery.trim()
             val filtered = d.allControllable.filter { ent ->
+              val matchArea = selectedArea == null || ent.areaName == selectedArea
               val matchDomain = when (domainFilter) {
                 "PINNED" -> ent.entityId in pinnedIds
                 "climate" -> ent.domain == "climate" || ent.domain == "fan"
@@ -2152,8 +2688,9 @@ private fun HaosDetailModal(
               }
               val matchText = q.isEmpty() ||
                 ent.friendlyName.contains(q, ignoreCase = true) ||
-                ent.entityId.contains(q, ignoreCase = true)
-              matchDomain && matchText
+                ent.entityId.contains(q, ignoreCase = true) ||
+                (ent.areaName?.contains(q, ignoreCase = true) == true)
+              matchArea && matchDomain && matchText
             }
             filtered.take(60).forEach { ent ->
               Column(modifier = Modifier.fillMaxWidth()) {
@@ -2198,20 +2735,65 @@ private fun HaosDetailModal(
                     )
                   }
                 } else if (ent.domain == "climate") {
-                  val curTemp = ent.targetTempC ?: 24.0
+                  val curTarget = ent.targetTempC ?: 24.0
+                  Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      modifier = Modifier.fillMaxWidth()
+                    ) {
+                      val roomTxt = ent.currentTempC?.let { "室温 ${String.format(Locale.US, "%.1f", it)}°C → " }.orEmpty()
+                      Text("${roomTxt}目标：", fontSize = 11.sp, color = TextMuted)
+                      OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTarget - 1.0) }) {
+                        Icon(Icons.Outlined.Remove, contentDescription = "降温", modifier = Modifier.size(14.dp))
+                      }
+                      Text("${String.format(Locale.US, "%.1f", curTarget)}°C", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                      OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTarget + 1.0) }) {
+                        Icon(Icons.Outlined.Add, contentDescription = "升温", modifier = Modifier.size(14.dp))
+                      }
+                    }
+                    if (ent.hvacModes.isNotEmpty()) {
+                      Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                      ) {
+                        ent.hvacModes.forEach { m ->
+                          val lbl = when (m.lowercase()) {
+                            "off" -> "关机"
+                            "cool" -> "制冷"
+                            "heat" -> "制热"
+                            "auto" -> "自动"
+                            "dry" -> "除湿"
+                            "fan_only" -> "送风"
+                            "heat_cool" -> "冷暖"
+                            else -> m
+                          }
+                          FilterChip(
+                            selected = ent.state.equals(m, ignoreCase = true),
+                            onClick = { onSetClimateMode(ent.entityId, m) },
+                            label = { Text(lbl, fontSize = 11.sp) }
+                          )
+                        }
+                      }
+                    }
+                  }
+                } else if (ent.domain == "fan" && ent.fanPercentage != null) {
+                  var fanPct by remember(ent.entityId, ent.fanPercentage, ent.state) {
+                    mutableFloatStateOf((if (ent.isActive) ent.fanPercentage else 0).toFloat())
+                  }
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
                   ) {
-                    Text("目标温度：", fontSize = 11.sp, color = TextMuted)
-                    OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTemp - 1.0) }) {
-                      Icon(Icons.Outlined.Remove, contentDescription = "降温", modifier = Modifier.size(14.dp))
-                    }
-                    Text("${String.format(Locale.US, "%.1f", curTemp)}°C", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                    OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTemp + 1.0) }) {
-                      Icon(Icons.Outlined.Add, contentDescription = "升温", modifier = Modifier.size(14.dp))
-                    }
+                    Text("风速 ${fanPct.toInt()}%", fontSize = 11.sp, color = TextMuted, modifier = Modifier.width(62.dp))
+                    Slider(
+                      value = fanPct,
+                      onValueChange = { fanPct = it },
+                      onValueChangeFinished = { onSetFanPercentage(ent.entityId, fanPct.toInt()) },
+                      valueRange = 0f..100f,
+                      modifier = Modifier.weight(1f)
+                    )
                   }
                 }
               }
@@ -2228,8 +2810,974 @@ private fun HaosDetailModal(
 }
 
 @Composable
+private fun FloorplanLightsModal(
+  floorplanYaml: String,
+  haosState: SourceState<HaosOverview>,
+  onToggleEntity: (String) -> Unit,
+  onTurnOffEntities: (List<String>, String) -> Unit,
+  onEditConfig: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  val parsed = remember(floorplanYaml) { FloorplanParser.parse(floorplanYaml) }
+  val haosData = (haosState as? SourceState.Online)?.data
+  val entityStates = haosData?.entityStates.orEmpty()
+  var showLabels by remember { mutableStateOf(true) }
+  var mode3d by remember { mutableStateOf(true) }
+  var yawDeg by remember { mutableFloatStateOf(-28f) }
+  var pitchDeg by remember { mutableFloatStateOf(38f) }
+  var zoom3d by remember { mutableFloatStateOf(1.05f) }
+  var filterThemeIdx by remember { mutableIntStateOf(0) } // 0: 原图精修, 1: 蓝调星夜, 2: 暖金护眼
+  var bgRatio by remember { mutableFloatStateOf(0.9695f) }
+  val ctx = LocalContext.current
+
+  val animZoom by animateFloatAsState(
+    targetValue = zoom3d,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+    label = "fp_zoom"
+  )
+
+  val colorFilter = remember(filterThemeIdx) {
+    when (filterThemeIdx) {
+      1 -> ColorFilter.colorMatrix(
+        ColorMatrix(
+          floatArrayOf(
+            0.78f, 0f, 0f, 0f, 0f,
+            0f, 0.96f, 0f, 0f, 4f,
+            0f, 0f, 1.25f, 0f, 14f,
+            0f, 0f, 0f, 1f, 0f
+          )
+        )
+      )
+      2 -> ColorFilter.colorMatrix(
+        ColorMatrix(
+          floatArrayOf(
+            1.15f, 0f, 0f, 0f, 8f,
+            0f, 1.02f, 0f, 0f, 4f,
+            0f, 0f, 0.82f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+          )
+        )
+      )
+      else -> null
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = Color(0xFF070B15),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.28f)),
+      modifier = Modifier
+        .fillMaxWidth(0.94f)
+        .fillMaxHeight(0.92f)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        if (parsed == null) {
+          Text("全屋 3D 灯光户型图", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          Text("尚未配置或无法解析 picture-elements YAML，请在设置 → HAOS/调光 中粘贴。", color = TextMuted, fontSize = 13.sp)
+          Spacer(Modifier.weight(1f))
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onEditConfig) { Text("去配置") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        } else {
+          val resolvedElements = remember(parsed, entityStates) {
+            parsed.elements.map { el ->
+              val resolvedId = FloorplanParser.resolveEntityId(el.entityId, entityStates)
+              val stateStr = entityStates[resolvedId] ?: "off"
+              val isOn = stateStr.equals("on", ignoreCase = true)
+              Triple(el, resolvedId, isOn)
+            }
+          }
+          val onIds = resolvedElements.filter { it.third }.map { it.second }
+
+          // Top toolbar
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(20.dp))
+              Text(if (mode3d) "全屋 3D 立体控灯" else "全屋 2D 灯光平面", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+              BreathingStatusPill(
+                text = if (onIds.isNotEmpty()) "亮灯 ${onIds.size}/${resolvedElements.size}" else "全灭 (${resolvedElements.size})",
+                color = if (onIds.isNotEmpty()) AccentAmber else AccentBlue,
+                pulse = onIds.isNotEmpty()
+              )
+              haosData?.energySummary?.let { eng ->
+                BreathingStatusPill("⚡ ${eng.totalPowerWatts.toInt()}W", AccentGreen, pulse = false)
+              }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              FilterChip(
+                selected = mode3d,
+                onClick = { mode3d = !mode3d },
+                label = { Text(if (mode3d) "真 3D 立体" else "2D 俯视", fontSize = 11.sp) }
+              )
+              if (mode3d) {
+                FilterChip(
+                  selected = false,
+                  onClick = { zoom3d = (zoom3d - 0.15f).coerceIn(0.65f, 1.85f) },
+                  label = { Text("缩小", fontSize = 11.sp) }
+                )
+                FilterChip(
+                  selected = false,
+                  onClick = { zoom3d = (zoom3d + 0.15f).coerceIn(0.65f, 1.85f) },
+                  label = { Text("放大", fontSize = 11.sp) }
+                )
+                FilterChip(
+                  selected = false,
+                  onClick = { yawDeg = -28f; pitchDeg = 38f; zoom3d = 1.05f },
+                  label = { Text("回正", fontSize = 11.sp) }
+                )
+              } else {
+                FilterChip(
+                  selected = filterThemeIdx != 0,
+                  onClick = { filterThemeIdx = (filterThemeIdx + 1) % 3 },
+                  label = {
+                    Text(when (filterThemeIdx) { 1 -> "深海蓝图"; 2 -> "暖金护眼"; else -> "高清原彩" }, fontSize = 11.sp)
+                  }
+                )
+              }
+              FilterChip(
+                selected = showLabels,
+                onClick = { showLabels = !showLabels },
+                label = { Text("标签", fontSize = 11.sp) }
+              )
+              TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+          }
+
+          // Main 2-column stage: Left 68% Interactive 3D Floorplan | Right 32% Glass Scene & Bulb Sidebar
+          Row(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            if (mode3d) {
+              True3DFloorplanStage(
+                lamps = resolvedElements,
+                yawDeg = yawDeg,
+                pitchDeg = pitchDeg,
+                zoom = animZoom,
+                showLabels = showLabels,
+                onOrbitDrag = { dx, dy ->
+                  yawDeg -= dx * 0.35f
+                  pitchDeg = (pitchDeg + dy * 0.25f).coerceIn(16f, 82f)
+                },
+                onToggleEntity = onToggleEntity,
+                modifier = Modifier
+                  .weight(0.68f)
+                  .fillMaxHeight()
+              )
+            } else {
+              // Left 2D interactive floorplan canvas
+              Box(
+                modifier = Modifier
+                  .weight(0.68f)
+                  .fillMaxHeight()
+                  .clip(RoundedCornerShape(16.dp))
+                  .background(
+                    Brush.radialGradient(
+                      listOf(Color(0xFF0E182E), Color(0xFF060A14), Color(0xFF03050A))
+                    )
+                  )
+                  .border(0.8.dp, CardBorder, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+              ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                  val step = 34.dp.toPx()
+                  var x = step
+                  while (x < size.width) {
+                    var y = step
+                    while (y < size.height) {
+                      drawCircle(
+                        color = Color(0xFF38BDF8).copy(alpha = 0.08f),
+                        radius = 1.1f,
+                        center = Offset(x, y)
+                      )
+                      y += step
+                    }
+                    x += step
+                  }
+                }
+
+                BoxWithConstraints(
+                  modifier = Modifier
+                    .fillMaxHeight(0.96f)
+                    .aspectRatio(bgRatio, matchHeightConstraintsFirst = true)
+                ) {
+                  val wPx = constraints.maxWidth.toFloat()
+                  val hPx = constraints.maxHeight.toFloat()
+
+                  if (parsed.backgroundImageUrl.isNotBlank()) {
+                    AsyncImage(
+                      model = ImageRequest.Builder(ctx)
+                        .data(parsed.backgroundImageUrl)
+                        .build(),
+                      contentDescription = "全屋2D户型图",
+                      contentScale = ContentScale.Fit,
+                      colorFilter = colorFilter,
+                      onSuccess = { result ->
+                        val dw = result.result.drawable.intrinsicWidth
+                        val dh = result.result.drawable.intrinsicHeight
+                        if (dw > 0 && dh > 0) bgRatio = dw.toFloat() / dh.toFloat()
+                      },
+                      modifier = Modifier.fillMaxSize()
+                    )
+                  }
+
+                  resolvedElements.filter { it.third }.forEach { (el, _, _) ->
+                    val spillSizeDp = (maxWidth * 0.28f)
+                    val spillPx = wPx * 0.28f
+                    val cx = (el.leftPct / 100f) * wPx
+                    val cy = (el.topPct / 100f) * hPx
+                    Box(
+                      modifier = Modifier
+                        .offset {
+                          IntOffset(
+                            x = (cx - spillPx / 2f).roundToInt(),
+                            y = (cy - spillPx / 2f).roundToInt()
+                          )
+                        }
+                        .size(spillSizeDp)
+                        .background(
+                          Brush.radialGradient(
+                            listOf(
+                              Color(0x66FBBF24),
+                              Color(0x28F59E0B),
+                              Color(0x0CF59E0B),
+                              Color.Transparent
+                            )
+                          ),
+                          shape = CircleShape
+                        )
+                    )
+                  }
+
+                  resolvedElements.forEach { (el, resolvedId, isOn) ->
+                    val iconSizeDp = ((el.widthPct / 100f) * maxWidth.value).coerceIn(28f, 52f).dp
+                    val iconPx = ((el.widthPct / 100f) * wPx).coerceIn(48f, 115f)
+                    val cx = (el.leftPct / 100f) * wPx
+                    val cy = (el.topPct / 100f) * hPx
+                    val imgUrl = if (isOn && el.onImageUrl.isNotBlank()) el.onImageUrl else el.offImageUrl
+                    val labelAbove = el.topPct > 84f
+
+                    Column(
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      modifier = Modifier
+                        .offset {
+                          IntOffset(
+                            x = (cx - iconPx / 2f).roundToInt(),
+                            y = (cy - iconPx / 2f - (if (labelAbove && showLabels) 18 else 0)).roundToInt()
+                          )
+                        }
+                        .clickable { onToggleEntity(resolvedId) }
+                    ) {
+                      if (showLabels && labelAbove) {
+                        FloorplanGlassLabel(name = el.name, isOn = isOn)
+                      }
+                      Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                          .size(iconSizeDp)
+                          .clip(CircleShape)
+                          .background(
+                            if (isOn) {
+                              Brush.radialGradient(
+                                listOf(Color(0xCCFBBF24), Color(0x44F59E0B), Color.Transparent)
+                              )
+                            } else {
+                              Brush.radialGradient(listOf(Color(0x660B1120), Color.Transparent))
+                            }
+                          )
+                          .then(
+                            if (isOn) Modifier.border(1.dp, AccentAmber.copy(alpha = 0.75f), CircleShape)
+                            else Modifier
+                          )
+                      ) {
+                        if (imgUrl.isNotBlank()) {
+                          AsyncImage(
+                            model = ImageRequest.Builder(ctx).data(imgUrl).build(),
+                            contentDescription = el.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                              .size(iconSizeDp * 0.76f)
+                              .alpha(if (isOn) 1f else 0.78f)
+                          )
+                        } else {
+                          Icon(
+                            imageVector = Icons.Outlined.Lightbulb,
+                            contentDescription = el.name,
+                            tint = if (isOn) AccentAmber else TextMuted,
+                            modifier = Modifier.size(iconSizeDp * 0.65f)
+                          )
+                        }
+                      }
+                      if (showLabels && !labelAbove) {
+                        FloorplanGlassLabel(name = el.name, isOn = isOn)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // Right 32% Quick Scenes & Room Lamps Sidebar
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = Color(0xFF0E1629),
+              border = BorderStroke(0.8.dp, CardBorder),
+              modifier = Modifier
+                .weight(0.32f)
+                .fillMaxHeight()
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Text("快速情景与一键操作", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+
+                // Quick Scenes matched to user's actual lights
+                val livingStripId = remember(resolvedElements) {
+                  resolvedElements.firstOrNull { "灯带" in it.first.name }?.second
+                }
+                val nightPathIds = remember(resolvedElements) {
+                  resolvedElements.filter { it.first.name in setOf("玄关灯", "走廊灯", "厕所灯") }.map { it.second }
+                }
+                val allOffIds = resolvedElements.filter { !it.third }.map { it.second }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                  OutlinedButton(
+                    enabled = onIds.isNotEmpty(),
+                    onClick = { onTurnOffEntities(onIds, "全屋亮灯") },
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Text("全关 (${onIds.size})", fontSize = 11.sp, color = if (onIds.isNotEmpty()) AccentAmber else TextMuted)
+                  }
+                  OutlinedButton(
+                    enabled = livingStripId != null,
+                    onClick = {
+                      val others = onIds.filter { it != livingStripId }
+                      if (others.isNotEmpty()) onTurnOffEntities(others, "客厅主灯")
+                      if (livingStripId != null && livingStripId !in onIds) onToggleEntity(livingStripId)
+                    },
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Text("影院灯带", fontSize = 11.sp)
+                  }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                  OutlinedButton(
+                    enabled = nightPathIds.isNotEmpty(),
+                    onClick = {
+                      nightPathIds.forEach { id -> if (id !in onIds) onToggleEntity(id) }
+                    },
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Text("起夜通道", fontSize = 11.sp)
+                  }
+                  OutlinedButton(
+                    enabled = allOffIds.isNotEmpty(),
+                    onClick = { allOffIds.forEach { onToggleEntity(it) } },
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Text("全开 (${allOffIds.size})", fontSize = 11.sp)
+                  }
+                }
+
+                // Live Room Environment Badges
+                if (haosData != null) {
+                  val envSummary = listOfNotNull(
+                    haosData.indoorTempC?.let { "室内 $it" },
+                    haosData.indoorHumidityPct,
+                    haosData.outdoorTempC?.let { "室外 $it" }
+                  ).joinToString(" · ")
+                  if (envSummary.isNotBlank()) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF15223B), modifier = Modifier.fillMaxWidth()) {
+                      Text(envSummary, fontSize = 11.sp, color = TextPrimary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                  }
+                }
+
+                Text("全部灯具开关 (${resolvedElements.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
+                Column(
+                  modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  val sortedSide = remember(resolvedElements) {
+                    resolvedElements.sortedWith(compareByDescending<Triple<com.framepad.data.haos.FloorplanLightElement, String, Boolean>> { it.third }.thenBy { it.first.name })
+                  }
+                  sortedSide.forEach { (el, resolvedId, isOn) ->
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = if (isOn) AccentAmber.copy(alpha = 0.16f) else Color(0xFF131C31),
+                      border = BorderStroke(0.6.dp, if (isOn) AccentAmber.copy(alpha = 0.55f) else CardBorder),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleEntity(resolvedId) }
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                      ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                          Icon(
+                            Icons.Outlined.Lightbulb,
+                            contentDescription = null,
+                            tint = if (isOn) AccentAmber else TextMuted,
+                            modifier = Modifier.size(15.dp)
+                          )
+                          Text(
+                            text = el.name,
+                            color = if (isOn) Color(0xFFFEF3C7) else TextPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                          )
+                        }
+                        Text(
+                          text = if (isOn) "已开启" else "关闭",
+                          color = if (isOn) AccentAmber else TextMuted,
+                          fontSize = 11.sp,
+                          fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FloorplanGlassLabel(name: String, isOn: Boolean) {
+  Surface(
+    shape = RoundedCornerShape(999.dp),
+    color = if (isOn) Color(0xDD92400E) else Color(0xB80A101F),
+    border = BorderStroke(0.5.dp, if (isOn) AccentAmber.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f))
+  ) {
+    Text(
+      text = name,
+      color = if (isOn) Color(0xFFFEF3C7) else Color(0xFFE2E8F0),
+      fontSize = 9.sp,
+      fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Normal,
+      maxLines = 1,
+      modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+    )
+  }
+}
+
+@Composable
+private fun EnergyDetailModal(
+  energy: HaosEnergySummary?,
+  onEditConfig: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, CardBorder),
+      modifier = Modifier
+        .fillMaxWidth(0.84f)
+        .heightIn(max = 680.dp)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        if (energy == null) {
+          Text("全屋用电与实时功率", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          Text("当前 HAOS 未检测到国家电网或智能插座功率实体。", color = TextMuted, fontSize = 13.sp)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onEditConfig) { Text("检查 HAOS 设置") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        } else {
+          // Header
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(24.dp))
+              Text("全屋用电统计与实时功率", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+              energy.currentTier?.let { tier ->
+                BreathingStatusPill(tier, AccentBlue, pulse = false)
+              }
+            }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+
+          // Top Hero Cards: Live Power | Last Day | Month | Year
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EnergyStatTile(
+              label = "全屋实时总功率",
+              value = "${energy.totalPowerWatts} W",
+              sub = "${energy.powerDevices.count { it.powerWatts > 0.0 }} 路带载运行",
+              accent = AccentGreen,
+              modifier = Modifier.weight(1f)
+            )
+            EnergyStatTile(
+              label = "昨日用电量",
+              value = energy.lastDayKwh?.let { "$it kWh" } ?: "--",
+              sub = energy.balanceCny?.let { "余额 ¥${String.format(Locale.US, "%.2f", it)}" } ?: "国家电网",
+              accent = AccentBlue,
+              modifier = Modifier.weight(1f)
+            )
+            EnergyStatTile(
+              label = "本月用电 / 电费",
+              value = energy.monthKwh?.let { "${it.toInt()} kWh" } ?: "--",
+              sub = energy.monthChargeCny?.let { "账单 ¥${it.toInt()}" }
+                ?: energy.monthEstimateCny?.let { "累计预计 ¥$it" } ?: "--",
+              accent = AccentAmber,
+              modifier = Modifier.weight(1f)
+            )
+            EnergyStatTile(
+              label = "年度累计用电",
+              value = energy.yearKwh?.let { "${it.toInt()} kWh" } ?: "--",
+              sub = energy.yearChargeCny?.let { "年费 ¥${it.toInt()}" } ?: "--",
+              accent = AccentPurple,
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          // State Grid Peak/Valley & Tier Details
+          if (energy.peakCostCny != null || energy.valleyCostCny != null || energy.tier1RemainKwh != null) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("国家电网峰谷与阶梯详情", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val peakP = energy.peakPrice?.let { " (${it}元/度)" }.orEmpty()
+                    val valleyP = energy.valleyPrice?.let { " (${it}元/度)" }.orEmpty()
+                    Text("峰电预计费用：${energy.peakCostCny?.let { "¥$it" } ?: "--"}$peakP", fontSize = 12.sp, color = TextPrimary)
+                    Text("谷电预计费用：${energy.valleyCostCny?.let { "¥$it" } ?: "--"}$valleyP", fontSize = 12.sp, color = AccentGreen)
+                  }
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("一档阶梯余量：${energy.tier1RemainKwh ?: "--"}", fontSize = 12.sp, color = TextPrimary)
+                    Text("二档阶梯余量：${energy.tier2RemainKwh ?: "--"}", fontSize = 12.sp, color = TextMuted)
+                  }
+                }
+                energy.monthEstimateCny?.let { est ->
+                  Text("本月阶梯电价累计预计：¥$est", fontSize = 11.sp, color = AccentAmber)
+                }
+              }
+            }
+          }
+
+          // Device Realtime Power & Today/Month Consumption Leaderboard
+          if (energy.powerDevices.isNotEmpty()) {
+            Text("各设备实时功率与分项电量排行（共 ${energy.powerDevices.size} 路）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            val maxW = energy.powerDevices.maxOfOrNull { it.powerWatts }?.coerceAtLeast(10.0) ?: 100.0
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              energy.powerDevices.forEach { dev ->
+                val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
+                val barColor = when {
+                  dev.powerWatts >= 100.0 -> AccentAmber
+                  dev.powerWatts > 0.0 -> AccentGreen
+                  else -> Color(0xFF334155)
+                }
+                Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF111A2E), border = BorderStroke(0.5.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                      val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
+                      Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, modifier = Modifier.weight(1f))
+                      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val kwhTxt = listOfNotNull(
+                          dev.todayKwh?.let { "今 ${it}kWh" },
+                          dev.monthKwh?.let { "月 ${it}kWh" }
+                        ).joinToString(" · ")
+                        if (kwhTxt.isNotEmpty()) {
+                          Text(kwhTxt, fontSize = 10.sp, color = TextMuted)
+                        }
+                        Text(
+                          text = "${dev.powerWatts} W",
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = if (dev.powerWatts > 0.0) barColor else TextMuted
+                        )
+                      }
+                    }
+                    LinearProgressIndicator(
+                      progress = { ratio },
+                      color = barColor,
+                      trackColor = Color(0xFF1E293B),
+                      modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun EnergyStatTile(
+  label: String,
+  value: String,
+  sub: String,
+  accent: Color,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = accent.copy(alpha = 0.10f),
+    border = BorderStroke(0.7.dp, accent.copy(alpha = 0.4f)),
+    modifier = modifier
+  ) {
+    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+      Text(label, fontSize = 10.sp, color = TextMuted)
+      Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+      Text(sub, fontSize = 10.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+@Composable
+private fun WeatherDetailModal(
+  detail: HaosWeatherDetail?,
+  onRefreshForecast: () -> Unit,
+  onEditConfig: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  LaunchedEffect(detail?.entityId) {
+    if (detail != null) onRefreshForecast()
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, CardBorder),
+      modifier = Modifier
+        .fillMaxWidth(0.76f)
+        .heightIn(max = 680.dp)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        if (detail == null) {
+          Text("天气详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          Text("当前未获取到 HAOS 天气实体数据，请检查 HAOS 连接或配置天气实体。", color = TextMuted, fontSize = 13.sp)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onEditConfig) { Text("配置天气源") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        } else {
+          // Header: Icon + Condition + Location + Big Temp + Visibility
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              Icon(
+                imageVector = weatherConditionIcon(detail.condition),
+                contentDescription = detail.conditionDesc,
+                tint = weatherConditionTint(detail.condition),
+                modifier = Modifier.size(46.dp)
+              )
+              Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(detail.conditionDesc, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                  detail.aqi?.takeIf { it.isNotBlank() }?.let { aqi ->
+                    BreathingStatusPill("AQI $aqi", AccentGreen, pulse = false)
+                  }
+                }
+                val upd = detail.updatedTime?.let { " · $it 更新" }.orEmpty()
+                Text("${detail.title}$upd", fontSize = 12.sp, color = TextMuted)
+              }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+              Text(detail.temperatureText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+              detail.visibilityText?.let {
+                Text("能见度 $it", fontSize = 12.sp, color = TextMuted)
+              }
+            }
+          }
+
+          // Minutely & Hourly tips
+          if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                detail.forecastMinutely?.takeIf { it.isNotBlank() }?.let {
+                  Text("⏱ $it", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                detail.forecastHourlyTip?.takeIf { it.isNotBlank() }?.let {
+                  Text("🧥 $it", color = TextMuted, fontSize = 12.sp)
+                }
+                detail.forecastKeypoint?.takeIf { it.isNotBlank() && it != detail.forecastHourlyTip }?.let {
+                  Text("☂ $it", color = AccentAmber, fontSize = 12.sp)
+                }
+              }
+            }
+          }
+
+          // 2x3 Realtime Metrics Grid (Humidity, Pressure, Wind, Visibility, Sunrise, Sunset)
+          Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(modifier = Modifier.fillMaxWidth()) {
+                WeatherMetricCell(Icons.Outlined.WaterDrop, "相对湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.weight(1f))
+                WeatherMetricCell(Icons.Outlined.Info, "大气压", detail.pressureText ?: "--", TextMuted, Modifier.weight(1f))
+              }
+              Row(modifier = Modifier.fillMaxWidth()) {
+                WeatherMetricCell(Icons.Outlined.Air, "风向风速", detail.windText ?: "--", AccentGreen, Modifier.weight(1f))
+                WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.weight(1f))
+              }
+              if (detail.sunriseText != null || detail.sunsetText != null) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                  WeatherMetricCell(Icons.Outlined.WbSunny, "日出时间", detail.sunriseText ?: "--", AccentAmber, Modifier.weight(1f))
+                  WeatherMetricCell(Icons.Outlined.WbTwilight, "日落时间", detail.sunsetText ?: "--", AccentPurple, Modifier.weight(1f))
+                }
+              }
+            }
+          }
+
+          // Daily Forecast Strip
+          if (detail.dailyForecasts.isNotEmpty()) {
+            Text("未来多日预报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              val todayStr = remember { LocalDate.now().toString() }
+              detail.dailyForecasts.take(7).forEach { day ->
+                val isToday = day.datetimeIso.startsWith(todayStr)
+                val (dayLabel, dateLabel) = remember(day.datetimeIso) { formatForecastDayLabels(day.datetimeIso) }
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = if (isToday) AccentBlue.copy(alpha = 0.16f) else Color(0xFF131C31),
+                  border = BorderStroke(0.6.dp, if (isToday) AccentBlue else CardBorder),
+                  modifier = Modifier.width(88.dp)
+                ) {
+                  Column(
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary)
+                    Text(dateLabel, fontSize = 10.sp, color = TextMuted)
+                    Icon(
+                      imageVector = weatherConditionIcon(day.condition),
+                      contentDescription = day.condition,
+                      tint = weatherConditionTint(day.condition),
+                      modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                      text = day.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = TextPrimary
+                    )
+                    Text(
+                      text = day.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--",
+                      fontSize = 11.sp,
+                      color = TextMuted
+                    )
+                    Text(
+                      text = day.precipitationMm?.let {
+                        if (it == 0.0) "0mm" else String.format(Locale.US, "%.2gmm", it)
+                      } ?: "0mm",
+                      fontSize = 10.sp,
+                      color = if ((day.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          // Hourly Forecast Strip
+          if (detail.hourlyForecasts.isNotEmpty()) {
+            Text("逐小时预报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              detail.hourlyForecasts.take(18).forEach { hr ->
+                val hourTxt = remember(hr.datetimeIso) { formatForecastHourLabel(hr.datetimeIso) }
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = Color(0xFF131C31),
+                  border = BorderStroke(0.5.dp, CardBorder),
+                  modifier = Modifier.width(68.dp)
+                ) {
+                  Column(
+                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                  ) {
+                    Text(hourTxt, fontSize = 10.sp, color = TextMuted)
+                    Icon(
+                      imageVector = weatherConditionIcon(hr.condition),
+                      contentDescription = hr.condition,
+                      tint = weatherConditionTint(hr.condition),
+                      modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                      text = hr.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = TextPrimary
+                    )
+                    Text(
+                      text = hr.precipitationMm?.let { if (it == 0.0) "0mm" else "${it}mm" } ?: "0mm",
+                      fontSize = 9.sp,
+                      color = if ((hr.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          // Life indexes
+          if (detail.shortIndexes.isNotEmpty()) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              detail.shortIndexes.forEach { (k, v) ->
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = Color(0xFF162036),
+                  border = BorderStroke(0.5.dp, CardBorder)
+                ) {
+                  Text(
+                    text = "$k：$v",
+                    fontSize = 10.sp,
+                    color = TextMuted,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                  )
+                }
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            TextButton(onClick = onEditConfig) { Text("切换天气源") }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              TextButton(onClick = onRefreshForecast) { Text("刷新预报") }
+              TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WeatherMetricCell(
+  icon: ImageVector,
+  label: String,
+  value: String,
+  tint: Color,
+  modifier: Modifier = Modifier
+) {
+  Row(
+    modifier = modifier,
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp)
+  ) {
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+    Text("$label：", fontSize = 12.sp, color = TextMuted)
+    Text(value, fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+  }
+}
+
+private fun weatherConditionIcon(condition: String): ImageVector = when (condition.lowercase()) {
+  "sunny", "clear-night" -> Icons.Outlined.WbSunny
+  "rainy", "pouring", "lightning-rainy" -> Icons.Outlined.Grain
+  "snowy", "snowy-rainy", "hail" -> Icons.Outlined.AcUnit
+  else -> Icons.Outlined.Cloud
+}
+
+private fun weatherConditionTint(condition: String): Color = when (condition.lowercase()) {
+  "sunny" -> AccentAmber
+  "rainy", "pouring", "lightning-rainy" -> AccentBlue
+  "snowy", "snowy-rainy", "hail" -> Color(0xFFBAE6FD)
+  else -> TextMuted
+}
+
+private fun formatForecastDayLabels(iso: String): Pair<String, String> {
+  return runCatching {
+    val d = OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
+    val today = LocalDate.now()
+    val dayName = when {
+      d == today -> "今天"
+      d == today.plusDays(1) -> "明天"
+      else -> listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[(d.dayOfWeek.value - 1).coerceIn(0, 6)]
+    }
+    val dateTxt = d.format(DateTimeFormatter.ofPattern("MM/dd"))
+    dayName to dateTxt
+  }.getOrElse {
+    iso.take(10) to ""
+  }
+}
+
+private fun formatForecastHourLabel(iso: String): String {
+  return runCatching {
+    OffsetDateTime.parse(iso)
+      .atZoneSameInstant(ZoneId.systemDefault())
+      .format(DateTimeFormatter.ofPattern("HH时"))
+  }.getOrElse { iso.take(5) }
+}
+
+@Composable
 private fun PhotoDetailModal(
   state: DashboardUiState,
+  guestLocked: Boolean,
   onRescan: () -> Unit,
   onToggleFavorite: () -> Unit,
   onSetFilter: (String) -> Unit,
@@ -2264,10 +3812,22 @@ private fun PhotoDetailModal(
         }
         if (cur != null) {
           Text("当前文件：${if (isCurrentFav) "★ " else ""}${cur.title}", fontWeight = FontWeight.SemiBold)
+          if (cur.capturedAt.isNotBlank()) {
+            Text("拍摄时间：🕒 ${cur.capturedAt}", fontSize = 13.sp, color = AccentBlue)
+          }
+          if (cur.locationName.isNotBlank()) {
+            Text("拍摄地点：📍 ${cur.locationName}", fontSize = 13.sp, color = AccentGreen)
+          }
+          if (cur.cameraModel.isNotBlank()) {
+            Text("拍摄设备：📷 ${cur.cameraModel}", fontSize = 12.sp, color = TextMuted)
+          }
           Text("分组/日期：${cur.subtitle}", fontSize = 13.sp, color = TextMuted)
           Text("地址：${cur.url}", fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+          modifier = Modifier.horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
           FilterChip(
             selected = state.config.photoFilterText.isBlank(),
             onClick = { onSetFilter("") },
@@ -2278,6 +3838,20 @@ private fun PhotoDetailModal(
             onClick = { onSetFilter("★") },
             label = { Text("★ 只看收藏 (${state.favoritePhotoUrls.size})", fontSize = 11.sp) }
           )
+          if (state.videoCount > 0) {
+            FilterChip(
+              selected = state.config.photoFilterText == "type:video" || state.config.photoFilterText == "仅视频",
+              onClick = { onSetFilter("type:video") },
+              label = { Text("仅视频 (${state.videoCount})", fontSize = 11.sp) }
+            )
+          }
+          state.availablePhotoGroups.forEach { grp ->
+            FilterChip(
+              selected = state.config.photoFilterText.equals(grp, ignoreCase = true),
+              onClick = { onSetFilter(grp) },
+              label = { Text(grp, fontSize = 11.sp) }
+            )
+          }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           OutlinedTextField(
@@ -2297,9 +3871,11 @@ private fun PhotoDetailModal(
           TextButton(onClick = onToggleFavorite) {
             Text(if (isCurrentFav) "取消收藏" else "★ 收藏", color = AccentAmber)
           }
-          TextButton(onClick = { onHideCurrent(); onDismiss() }) { Text("屏蔽此图", color = AccentRed) }
+          if (!guestLocked) {
+            TextButton(onClick = { onHideCurrent(); onDismiss() }) { Text("屏蔽此图", color = AccentRed) }
+          }
         }
-        if (hiddenCount > 0) {
+        if (!guestLocked && hiddenCount > 0) {
           TextButton(onClick = { onClearHidden(); onDismiss() }) { Text("清空屏蔽") }
         }
         TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫") }
@@ -2307,7 +3883,9 @@ private fun PhotoDetailModal(
       }
     },
     dismissButton = {
-      TextButton(onClick = onEditConfig) { Text("配置照片源") }
+      if (!guestLocked) {
+        TextButton(onClick = onEditConfig) { Text("配置照片源") }
+      }
     }
   )
 }
@@ -2324,6 +3902,8 @@ private fun BrightnessControlModal(
   state: DashboardUiState,
   onSetManualBrightness: (Float?) -> Unit,
   onEnterNightClock: () -> Unit,
+  onStartCleanLock: () -> Unit,
+  onToggleGuestLock: (Boolean) -> Unit,
   onEditPowerSettings: () -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -2371,11 +3951,65 @@ private fun BrightnessControlModal(
           Spacer(Modifier.width(6.dp))
           Text("立即进入夜间极简纯时钟待机")
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(onClick = onStartCleanLock, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("擦屏锁 15s", fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = { onToggleGuestLock(!state.config.guestLockEnabled) },
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (state.config.guestLockEnabled) "解除只读锁" else "访客只读锁", fontSize = 12.sp)
+          }
+        }
       }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
-    dismissButton = { TextButton(onClick = onEditPowerSettings) { Text("电源设置") } }
+    dismissButton = {
+      if (!state.config.guestLockEnabled) {
+        TextButton(onClick = onEditPowerSettings) { Text("电源设置") }
+      }
+    }
   )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CleanLockOverlay(
+  secondsLeft: Int,
+  onUnlock: () -> Unit
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(Color(0xDA050811))
+      .pointerInput(Unit) {
+        detectTapGestures(onTap = {}, onDoubleTap = {}, onLongPress = {})
+      },
+    contentAlignment = Alignment.Center
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = CardBg,
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.6f)),
+      modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onUnlock)
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Icon(Icons.Outlined.CleaningServices, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(42.dp))
+        Text("擦屏清洁锁定中", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text("${secondsLeft} 秒后自动恢复触控", color = AccentAmber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("此时擦拭屏幕不会误触相框或家居开关\n（长按此卡片可提前解锁）", color = TextMuted, fontSize = 12.sp, textAlign = TextAlign.Center)
+      }
+    }
+  }
 }
 
 @Composable

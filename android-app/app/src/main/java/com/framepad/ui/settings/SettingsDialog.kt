@@ -4,6 +4,8 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,17 +17,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -42,13 +50,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.framepad.data.haos.HaosAuthHelper
+import com.framepad.data.haos.HaosClient
+import com.framepad.data.haos.HaosOverview
+import com.framepad.data.haos.HaosPickerCategory
+import com.framepad.data.haos.HaosSelectableEntity
 import com.framepad.data.network.ProbeDiagnosticResult
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
@@ -59,12 +74,18 @@ import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.LayoutConfigHelper
 import com.framepad.data.settings.StackedFramePosition
+import kotlinx.coroutines.launch
+
+private enum class HaosPickerField {
+  CONTROLS, INDOOR_TEMP, HUMIDITY, OUTDOOR_TEMP, WEATHER, OCCUPANCY, CHARGER_SWITCH
+}
 
 @Composable
 fun SettingsDialog(
   config: FramePadConfig,
   initialTab: Int = 0,
   configServerUrl: String?,
+  haosOverview: HaosOverview? = null,
   launcherModeEnabled: Boolean,
   diagnostics: List<ProbeDiagnosticResult>,
   isRunningDiagnostics: Boolean,
@@ -103,8 +124,19 @@ fun SettingsDialog(
   var haosEntityIds by remember { mutableStateOf(config.haosEntityIds) }
   var haosTempEntityId by remember { mutableStateOf(config.haosTempEntityId) }
   var haosHumidityEntityId by remember { mutableStateOf(config.haosHumidityEntityId) }
+  var haosOutdoorTempEntityId by remember { mutableStateOf(config.haosOutdoorTempEntityId) }
+  var haosWeatherEntityId by remember { mutableStateOf(config.haosWeatherEntityId) }
   var haosOccupancyEntityId by remember { mutableStateOf(config.haosOccupancyEntityId) }
   var haosChargerSwitchId by remember { mutableStateOf(config.haosChargerSwitchId) }
+  var haosFloorplanYaml by remember { mutableStateOf(config.haosFloorplanYaml) }
+  var liveHaosOverview by remember(haosOverview) { mutableStateOf(haosOverview) }
+  var activeHaosPicker by remember { mutableStateOf<HaosPickerField?>(null) }
+  var showHaosLogin by remember { mutableStateOf(false) }
+  var haosUser by remember { mutableStateOf("") }
+  var haosPass by remember { mutableStateOf("") }
+  var haosFetching by remember { mutableStateOf(false) }
+  var haosFetchMsg by remember { mutableStateOf<String?>(null) }
+  val uiScope = rememberCoroutineScope()
   var autoBrightness by remember { mutableStateOf(config.autoBrightnessSchedule) }
   var autoNightClockMode by remember { mutableStateOf(config.autoNightClockMode) }
   var autoNightUnoccupiedMinutes by remember { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
@@ -150,6 +182,7 @@ fun SettingsDialog(
   var floatingBgAlpha by remember { mutableFloatStateOf(config.floatingBgAlpha) }
   var floatingAutoRotate by remember { mutableStateOf(config.floatingAutoRotate) }
   var floatingShowPhotoMeta by remember { mutableStateOf(config.floatingShowPhotoMeta) }
+  var guestLockEnabled by remember { mutableStateOf(config.guestLockEnabled) }
 
   val mediaPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_IMAGES
@@ -253,17 +286,185 @@ fun SettingsDialog(
               OutlinedTextField(value = icsUrl, onValueChange = { icsUrl = it }, label = { Text("ICS 日程订阅链接（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             3 -> {
-              OutlinedTextField(value = haosBaseUrl, onValueChange = { haosBaseUrl = it }, label = { Text("HAOS 地址（如 http://10.1.1.x:8123）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              OutlinedTextField(value = haosBaseUrl, onValueChange = { haosBaseUrl = it }, label = { Text("HAOS 地址（如 http://10.1.1.21:8123）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = haosToken, onValueChange = { haosToken = it }, label = { Text("HAOS Long-Lived Access Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = haosEntityIds, onValueChange = { haosEntityIds = it }, label = { Text("快捷控制实体 ID（逗号分隔）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                  enabled = !haosFetching,
+                  onClick = {
+                    haosFetching = true
+                    haosFetchMsg = "正在拉取 HAOS 房间与设备列表..."
+                    uiScope.launch {
+                      HaosClient.fetchSnapshotWithAreas(haosBaseUrl, haosToken)
+                        .onSuccess { ov ->
+                          liveHaosOverview = ov
+                          haosFetchMsg = "已同步 ${ov.selectableCatalog.size} 个可用设备（${ov.areas.size} 个房间）"
+                        }
+                        .onFailure { ex ->
+                          haosFetchMsg = "拉取失败：${ex.message}"
+                        }
+                      haosFetching = false
+                    }
+                  },
+                  modifier = Modifier.weight(1f)
+                ) {
+                  Text(if (haosFetching) "同步中..." else "加载设备选项", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                  enabled = !haosFetching,
+                  onClick = { showHaosLogin = !showHaosLogin },
+                  modifier = Modifier.weight(1f)
+                ) {
+                  Text(if (showHaosLogin) "收起账密登录" else "账密获取 Token", fontSize = 12.sp)
+                }
+              }
+              if (showHaosLogin) {
+                Surface(color = Color(0xFF17223B), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("免复制粘贴：输入 HAOS 账号密码自动生成 10 年 Token 并加载设备", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      OutlinedTextField(value = haosUser, onValueChange = { haosUser = it }, label = { Text("用户名") }, singleLine = true, modifier = Modifier.weight(1f))
+                      OutlinedTextField(value = haosPass, onValueChange = { haosPass = it }, label = { Text("密码") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Button(
+                      enabled = !haosFetching,
+                      onClick = {
+                        haosFetching = true
+                        haosFetchMsg = "正在登录 HAOS 并生成令牌..."
+                        uiScope.launch {
+                          HaosAuthHelper.createLongLivedToken(haosBaseUrl, haosUser, haosPass)
+                            .onSuccess { newTok ->
+                              haosToken = newTok
+                              haosPass = ""
+                              showHaosLogin = false
+                              HaosClient.fetchSnapshotWithAreas(haosBaseUrl, newTok)
+                                .onSuccess { ov ->
+                                  liveHaosOverview = ov
+                                  haosFetchMsg = "已自动填入 Token 并同步 ${ov.areas.size} 个房间、${ov.selectableCatalog.size} 个设备！"
+                                }
+                                .onFailure {
+                                  haosFetchMsg = "已自动填入长效 Token，请点「加载设备选项」"
+                                }
+                            }
+                            .onFailure { ex ->
+                              haosFetchMsg = "登录失败：${ex.message}"
+                            }
+                          haosFetching = false
+                        }
+                      },
+                      modifier = Modifier.fillMaxWidth()
+                    ) {
+                      Text("登录并自动生成 Token", fontSize = 12.sp)
+                    }
+                  }
+                }
+              }
+              haosFetchMsg?.let { msg ->
+                Text(msg, fontSize = 11.sp, color = Color(0xFF38BDF8))
+              }
+
+              val ov = liveHaosOverview
+              if (ov != null && ov.areas.isNotEmpty()) {
+                Text("📍 按所在房间一键自动匹配（免逐个挑）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  ov.areas.forEach { area ->
+                    FilterChip(
+                      selected = false,
+                      onClick = {
+                        val preset = ov.recommendRoomPreset(area)
+                        preset.tempEntityId?.let { haosTempEntityId = it }
+                        preset.humidityEntityId?.let { haosHumidityEntityId = it }
+                        haosOccupancyEntityId = preset.occupancyEntityId.orEmpty()
+                        if (preset.controlEntityIds.isNotEmpty()) {
+                          haosEntityIds = preset.controlEntityIds.joinToString(",")
+                        }
+                        haosFetchMsg = "已按「$area」自动填入温湿度、人体传感器与 ${preset.controlEntityIds.size} 个常用设备"
+                      },
+                      label = { Text(area, fontSize = 11.sp) }
+                    )
+                  }
+                }
+              }
+
+              val selectedControlIds = remember(haosEntityIds) {
+                haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() }
+              }
+              val controlSummary = if (selectedControlIds.isEmpty()) {
+                "未选择（点击按房间/类型多选设备）"
+              } else {
+                "已选 ${selectedControlIds.size} 项：" + selectedControlIds.take(3).joinToString("、") { id ->
+                  ov?.displayLabel(id) ?: id
+                } + if (selectedControlIds.size > 3) " 等" else ""
+              }
+
+              HaosPickerFieldRow(
+                title = "快捷控制设备（底部栏，支持多选）",
+                summary = controlSummary,
+                hasValue = selectedControlIds.isNotEmpty(),
+                onPick = { activeHaosPicker = HaosPickerField.CONTROLS },
+                onClear = { haosEntityIds = "" }
+              )
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = haosTempEntityId, onValueChange = { haosTempEntityId = it }, label = { Text("温度实体") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = haosHumidityEntityId, onValueChange = { haosHumidityEntityId = it }, label = { Text("湿度实体") }, singleLine = true, modifier = Modifier.weight(1f))
+                HaosPickerFieldRow(
+                  title = "室内温度传感器",
+                  summary = haosTempEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "自动识别室内温度",
+                  hasValue = haosTempEntityId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.INDOOR_TEMP },
+                  onClear = { haosTempEntityId = "" },
+                  modifier = Modifier.weight(1f)
+                )
+                HaosPickerFieldRow(
+                  title = "湿度传感器",
+                  summary = haosHumidityEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "自动识别室内湿度",
+                  hasValue = haosHumidityEntityId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.HUMIDITY },
+                  onClear = { haosHumidityEntityId = "" },
+                  modifier = Modifier.weight(1f)
+                )
               }
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = haosOccupancyEntityId, onValueChange = { haosOccupancyEntityId = it }, label = { Text("人体传感器") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = haosChargerSwitchId, onValueChange = { haosChargerSwitchId = it }, label = { Text("充电插座实体") }, singleLine = true, modifier = Modifier.weight(1f))
+                HaosPickerFieldRow(
+                  title = "室外温度传感器",
+                  summary = haosOutdoorTempEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "自动识别室外温度",
+                  hasValue = haosOutdoorTempEntityId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.OUTDOOR_TEMP },
+                  onClear = { haosOutdoorTempEntityId = "" },
+                  modifier = Modifier.weight(1f)
+                )
+                HaosPickerFieldRow(
+                  title = "天气预报来源",
+                  summary = haosWeatherEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "自动选择首个天气",
+                  hasValue = haosWeatherEntityId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.WEATHER },
+                  onClear = { haosWeatherEntityId = "" },
+                  modifier = Modifier.weight(1f)
+                )
               }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HaosPickerFieldRow(
+                  title = "人体存在传感器",
+                  summary = haosOccupancyEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "未启用无人联动",
+                  hasValue = haosOccupancyEntityId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.OCCUPANCY },
+                  onClear = { haosOccupancyEntityId = "" },
+                  modifier = Modifier.weight(1f)
+                )
+                HaosPickerFieldRow(
+                  title = "充电防鼓包插座",
+                  summary = haosChargerSwitchId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "未启用插座控制",
+                  hasValue = haosChargerSwitchId.isNotBlank(),
+                  onPick = { activeHaosPicker = HaosPickerField.CHARGER_SWITCH },
+                  onClear = { haosChargerSwitchId = "" },
+                  modifier = Modifier.weight(1f)
+                )
+              }
+              OutlinedTextField(
+                value = haosFloorplanYaml,
+                onValueChange = { haosFloorplanYaml = it },
+                label = { Text("全屋灯光户型图 YAML（粘贴 HA picture-elements）") },
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth()
+              )
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = autoBrightness, onCheckedChange = { autoBrightness = it })
                 Text("启用分时段自动亮度调度", fontSize = 13.sp)
@@ -427,6 +628,10 @@ fun SettingsDialog(
                 Checkbox(checked = launcherModeEnabled, onCheckedChange = { onToggleLauncherMode(it) })
                 Text("启用独立桌面 (Launcher) 模式，按 Home 键可设为主屏幕", fontSize = 12.sp)
               }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = guestLockEnabled, onCheckedChange = { guestLockEnabled = it })
+                Text("开启壁挂访客只读锁（隐藏设置/删图/删日程，长按解锁）", fontSize = 12.sp)
+              }
               OutlinedButton(
                 onClick = onRunDiagnostics,
                 enabled = !isRunningDiagnostics,
@@ -500,8 +705,11 @@ fun SettingsDialog(
             haosEntityIds = haosEntityIds,
             haosTempEntityId = haosTempEntityId,
             haosHumidityEntityId = haosHumidityEntityId,
+            haosOutdoorTempEntityId = haosOutdoorTempEntityId,
+            haosWeatherEntityId = haosWeatherEntityId,
             haosOccupancyEntityId = haosOccupancyEntityId,
             haosChargerSwitchId = haosChargerSwitchId,
+            haosFloorplanYaml = haosFloorplanYaml,
             autoBrightnessSchedule = autoBrightness,
             autoNightClockMode = autoNightClockMode,
             autoNightUnoccupiedMinutes = autoNightUnoccupiedMinutes.toIntOrNull() ?: 0,
@@ -534,6 +742,7 @@ fun SettingsDialog(
             floatingBgAlpha = floatingBgAlpha,
             floatingAutoRotate = floatingAutoRotate,
             floatingShowPhotoMeta = floatingShowPhotoMeta,
+            guestLockEnabled = guestLockEnabled,
             showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
             showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
             showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,
@@ -542,6 +751,293 @@ fun SettingsDialog(
         )
       }) {
         Text("保存")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("取消") }
+    }
+  )
+
+  activeHaosPicker?.let { pickerField ->
+    val category = when (pickerField) {
+      HaosPickerField.CONTROLS -> HaosPickerCategory.CONTROLLABLE
+      HaosPickerField.INDOOR_TEMP, HaosPickerField.OUTDOOR_TEMP -> HaosPickerCategory.TEMPERATURE
+      HaosPickerField.HUMIDITY -> HaosPickerCategory.HUMIDITY
+      HaosPickerField.WEATHER -> HaosPickerCategory.WEATHER
+      HaosPickerField.OCCUPANCY -> HaosPickerCategory.OCCUPANCY
+      HaosPickerField.CHARGER_SWITCH -> HaosPickerCategory.CHARGER_SWITCH
+    }
+    val currentSelection = when (pickerField) {
+      HaosPickerField.CONTROLS -> haosEntityIds.split(',', '，', ';').map { it.trim() }.filter { it.isNotEmpty() }
+      HaosPickerField.INDOOR_TEMP -> listOfNotNull(haosTempEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.HUMIDITY -> listOfNotNull(haosHumidityEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.OUTDOOR_TEMP -> listOfNotNull(haosOutdoorTempEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.WEATHER -> listOfNotNull(haosWeatherEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.OCCUPANCY -> listOfNotNull(haosOccupancyEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.CHARGER_SWITCH -> listOfNotNull(haosChargerSwitchId.takeIf { it.isNotBlank() })
+    }
+    val title = when (pickerField) {
+      HaosPickerField.CONTROLS -> "选择快捷控制设备（可多选）"
+      HaosPickerField.INDOOR_TEMP -> "选择室内温度传感器"
+      HaosPickerField.HUMIDITY -> "选择湿度传感器"
+      HaosPickerField.OUTDOOR_TEMP -> "选择室外温度传感器"
+      HaosPickerField.WEATHER -> "选择天气预报实体"
+      HaosPickerField.OCCUPANCY -> "选择人体存在 / 移动传感器"
+      HaosPickerField.CHARGER_SWITCH -> "选择充电保护智能插座"
+    }
+    HaosEntityPickerDialog(
+      title = title,
+      category = category,
+      overview = liveHaosOverview,
+      initialSelectedIds = currentSelection,
+      onApply = { chosen ->
+        val joined = chosen.joinToString(",")
+        val single = chosen.firstOrNull().orEmpty()
+        when (pickerField) {
+          HaosPickerField.CONTROLS -> haosEntityIds = joined
+          HaosPickerField.INDOOR_TEMP -> haosTempEntityId = single
+          HaosPickerField.HUMIDITY -> haosHumidityEntityId = single
+          HaosPickerField.OUTDOOR_TEMP -> haosOutdoorTempEntityId = single
+          HaosPickerField.WEATHER -> haosWeatherEntityId = single
+          HaosPickerField.OCCUPANCY -> haosOccupancyEntityId = single
+          HaosPickerField.CHARGER_SWITCH -> haosChargerSwitchId = single
+        }
+        activeHaosPicker = null
+      },
+      onDismiss = { activeHaosPicker = null }
+    )
+  }
+}
+
+@Composable
+private fun HaosPickerFieldRow(
+  title: String,
+  summary: String,
+  hasValue: Boolean,
+  onPick: () -> Unit,
+  onClear: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = Color(0xFF17223B),
+    border = BorderStroke(0.8.dp, if (hasValue) Color(0xFF38BDF8).copy(alpha = 0.55f) else Color(0xFF334155)),
+    modifier = modifier
+      .fillMaxWidth()
+      .clickable(onClick = onPick)
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, fontSize = 10.sp, color = Color(0xFF94A3B8))
+        Text(
+          text = summary,
+          fontSize = 12.sp,
+          color = if (hasValue) Color(0xFFF1F5F9) else Color(0xFF64748B),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+      if (hasValue) {
+        IconButton(onClick = onClear, modifier = Modifier.size(24.dp)) {
+          Icon(Icons.Outlined.Close, contentDescription = "清除", tint = Color(0xFF94A3B8), modifier = Modifier.size(14.dp))
+        }
+      } else {
+        Icon(Icons.Outlined.ExpandMore, contentDescription = "选择", tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+      }
+    }
+  }
+}
+
+@Composable
+private fun HaosEntityPickerDialog(
+  title: String,
+  category: HaosPickerCategory,
+  overview: HaosOverview?,
+  initialSelectedIds: List<String>,
+  onApply: (List<String>) -> Unit,
+  onDismiss: () -> Unit
+) {
+  var searchQuery by remember { mutableStateOf("") }
+  var selectedArea by remember { mutableStateOf<String?>(null) }
+  var subDomainFilter by remember { mutableStateOf("ALL") }
+  var chosenList by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
+  var manualDraft by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds.joinToString(",")) }
+
+  val candidates = remember(overview, category) {
+    overview?.candidatesFor(category).orEmpty()
+  }
+  val availableAreas = remember(candidates) {
+    candidates.mapNotNull { it.areaName?.takeIf { n -> n.isNotBlank() } }.distinct().sorted()
+  }
+  val hasUnassigned = remember(candidates) { candidates.any { it.areaName.isNullOrBlank() } }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title, fontSize = 16.sp) },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 420.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        OutlinedTextField(
+          value = searchQuery,
+          onValueChange = { searchQuery = it },
+          leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          placeholder = { Text("按设备名、房间或实体 ID 搜索...", fontSize = 12.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        if (category == HaosPickerCategory.CONTROLLABLE) {
+          Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL" to "全部", "light" to "灯具", "switch" to "开关/插座", "climate" to "空调", "fan" to "风扇/空净").forEach { (dom, lbl) ->
+              FilterChip(
+                selected = subDomainFilter == dom,
+                onClick = { subDomainFilter = dom },
+                label = { Text(lbl, fontSize = 11.sp) }
+              )
+            }
+          }
+        }
+        if (availableAreas.isNotEmpty()) {
+          Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+              selected = selectedArea == null,
+              onClick = { selectedArea = null },
+              label = { Text("全部房间", fontSize = 11.sp) }
+            )
+            availableAreas.forEach { area ->
+              FilterChip(
+                selected = selectedArea == area,
+                onClick = { selectedArea = if (selectedArea == area) null else area },
+                label = { Text(area, fontSize = 11.sp) }
+              )
+            }
+            if (hasUnassigned) {
+              FilterChip(
+                selected = selectedArea == "__NONE__",
+                onClick = { selectedArea = if (selectedArea == "__NONE__") null else "__NONE__" },
+                label = { Text("未分区", fontSize = 11.sp) }
+              )
+            }
+          }
+        }
+
+        val q = searchQuery.trim()
+        val filtered = candidates.filter { item ->
+          val matchArea = when (selectedArea) {
+            null -> true
+            "__NONE__" -> item.areaName.isNullOrBlank()
+            else -> item.areaName == selectedArea
+          }
+          val matchSub = if (category == HaosPickerCategory.CONTROLLABLE && subDomainFilter != "ALL") {
+            item.domain == subDomainFilter
+          } else true
+          val matchText = q.isEmpty() ||
+            item.friendlyName.contains(q, ignoreCase = true) ||
+            item.entityId.contains(q, ignoreCase = true) ||
+            (item.areaName?.contains(q, ignoreCase = true) == true)
+          matchArea && matchSub && matchText
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .heightIn(max = 240.dp)
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          if (overview == null || candidates.isEmpty()) {
+            Text(
+              text = if (overview == null) "当前尚未连接 HAOS，请先点击上方的「加载设备选项」或下方手动输入实体 ID。"
+              else "该分类下暂无可用在线实体。",
+              fontSize = 12.sp,
+              color = Color(0xFF94A3B8)
+            )
+          } else if (filtered.isEmpty()) {
+            Text("未找到匹配的设备，请调整筛选条件", fontSize = 12.sp, color = Color(0xFF94A3B8))
+          } else {
+            filtered.take(80).forEach { ent: HaosSelectableEntity ->
+              val isSelected = ent.entityId in chosenList
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isSelected) Color(0xFF1E3A5F) else Color(0xFF111A2E),
+                border = BorderStroke(0.5.dp, if (isSelected) Color(0xFF38BDF8) else Color(0xFF22304D)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    if (category.multiSelect) {
+                      chosenList = if (isSelected) chosenList - ent.entityId else chosenList + ent.entityId
+                      manualDraft = chosenList.joinToString(",")
+                    } else {
+                      onApply(listOf(ent.entityId))
+                    }
+                  }
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  if (category.multiSelect) {
+                    Checkbox(
+                      checked = isSelected,
+                      onCheckedChange = { checked ->
+                        chosenList = if (checked) (chosenList + ent.entityId).distinct() else chosenList - ent.entityId
+                        manualDraft = chosenList.joinToString(",")
+                      }
+                    )
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    val areaPrefix = ent.areaName?.let { "[$it] " }.orEmpty()
+                    Text(
+                      text = "$areaPrefix${ent.friendlyName}",
+                      fontSize = 12.sp,
+                      fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                      color = Color(0xFFF1F5F9),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                      text = ent.entityId,
+                      fontSize = 10.sp,
+                      color = Color(0xFF64748B),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
+                  Text(
+                    text = "${ent.state}${ent.unit}".trim(),
+                    fontSize = 11.sp,
+                    color = if (isSelected) Color(0xFF38BDF8) else Color(0xFF94A3B8)
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        HorizontalDivider(color = Color(0xFF22304D))
+        OutlinedTextField(
+          value = manualDraft,
+          onValueChange = {
+            manualDraft = it
+            chosenList = it.split(',', '，', ';').map { s -> s.trim() }.filter { s -> s.isNotEmpty() }
+          },
+          label = { Text("高级/手动实体 ID（可选）", fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = { onApply(chosenList) }) {
+        Text(if (category.multiSelect) "确定 (${chosenList.size})" else "确定")
       }
     },
     dismissButton = {
