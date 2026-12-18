@@ -4,6 +4,8 @@ import com.framepad.data.network.HttpClientFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -31,6 +35,8 @@ class PcMetricsClient(
 
   @Volatile
   private var discoveredHost: String? = null
+  @Volatile
+  private var discoverySocket: DatagramSocket? = null
 
   fun start(scope: CoroutineScope, configuredHost: String, port: Int, autoDiscover: Boolean) {
     stop()
@@ -105,22 +111,24 @@ class PcMetricsClient(
 
   fun sendCommand(cmd: String, value: Int? = null): Boolean {
     val ws = activeSocket ?: return false
-    val jsonBody = if (value != null) {
-      """{"cmd":"$cmd","value":$value}"""
-    } else {
-      """{"cmd":"$cmd"}"""
-    }
-    return ws.send(jsonBody)
+    val cleanCmd = cmd.trim()
+    if (cleanCmd.isEmpty()) return false
+    val payload = buildJsonObject {
+      put("cmd", cleanCmd)
+      if (value != null) put("value", value)
+    }.toString()
+    return ws.send(payload)
   }
 
-  private fun listenUdpDiscovery(port: Int) {
+  private suspend fun listenUdpDiscovery(port: Int) {
     try {
       DatagramSocket(null).use { sock ->
+        discoverySocket = sock
         sock.reuseAddress = true
         sock.soTimeout = 2000
         sock.bind(InetSocketAddress(port))
         val buf = ByteArray(1024)
-        while (!Thread.currentThread().isInterrupted) {
+        while (currentCoroutineContext().isActive) {
           try {
             val packet = DatagramPacket(buf, buf.size)
             sock.receive(packet)
@@ -134,12 +142,16 @@ class PcMetricsClient(
         }
       }
     } catch (_: Exception) {
+    } finally {
+      discoverySocket = null
     }
   }
 
   fun stop() {
     discoveryJob?.cancel()
     discoveryJob = null
+    try { discoverySocket?.close() } catch (_: Exception) { }
+    discoverySocket = null
     connectionJob?.cancel()
     connectionJob = null
     activeSocket?.cancel()

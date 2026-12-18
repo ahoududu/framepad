@@ -129,6 +129,12 @@ class HaosAndBrightnessTest {
     val customCfg = FramePadConfig(dayStartHour = 9, dayBrightnessPct = 85, eveningStartHour = 19, eveningBrightnessPct = 30)
     val customDay = BrightnessScheduler.decide(LocalTime.of(10, 0), true, true, null, customCfg)
     assertEquals(0.85f, customDay.brightnessFraction, 0.01f)
+
+    // With Night Clock enabled, screen must stay awake dimly at night (instead of locking off)
+    val nightClockCfg = FramePadConfig(autoNightClockMode = true, eveningStartHour = 22, nightStartHour = 21)
+    val nightClock = BrightnessScheduler.decide(LocalTime.of(23, 30), true, true, null, nightClockCfg)
+    assertTrue(nightClock.isNightWindow)
+    assertTrue(nightClock.keepScreenAwake)
   }
 
   @Test

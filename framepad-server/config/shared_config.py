@@ -98,8 +98,84 @@ def save_config_unlocked(cfg: dict) -> None:
     os.replace(tmp, CONFIG_PATH)
 
 
+def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
+    merged = deep_merge(DEFAULT_CONFIG, cfg if isinstance(cfg, dict) else {})
+    warnings: list[str] = []
+
+    def _clamp_int(d: dict, key: str, lo: int, hi: int, default: int) -> None:
+        try:
+            v = int(d.get(key, default))
+        except (TypeError, ValueError):
+            v = default
+            warnings.append(f"{key} 非整数，已恢复默认 {default}")
+        clamped = max(lo, min(hi, v))
+        if clamped != v:
+            warnings.append(f"{key} 超出范围 ({lo}~{hi})，已修正为 {clamped}")
+        d[key] = clamped
+
+    snmp = merged["snmp"]
+    _clamp_int(snmp, "listen_port", 1024, 65535, 61208)
+    _clamp_int(snmp, "poll_interval_sec", 1, 60, 5)
+    _clamp_int(snmp, "timeout_sec", 1, 10, 2)
+    _clamp_int(snmp, "retries", 0, 5, 1)
+    if snmp.get("cpu_aggregate") not in ("avg", "max"):
+        snmp["cpu_aggregate"] = "avg"
+    if snmp.get("mem_aggregate") not in ("avg", "max"):
+        snmp["mem_aggregate"] = "avg"
+    clean_nodes = []
+    seen_ids = set()
+    for i, node in enumerate(snmp.get("nodes") or []):
+        if not isinstance(node, dict):
+            continue
+        n = copy.deepcopy(node)
+        nid = str(n.get("id") or f"nas-{i+1}").strip()
+        if nid in seen_ids:
+            nid = f"{nid}-{i+1}"
+        seen_ids.add(nid)
+        n["id"] = nid
+        n["host"] = str(n.get("host") or "").strip()
+        _clamp_int(n, "port", 1, 65535, 161)
+        if n.get("version") not in ("v1", "v2c", "v3"):
+            n["version"] = "v3"
+        if n.get("template") not in ("linux_omv", "qnap_qts", "generic_snmp"):
+            n["template"] = "generic_snmp"
+        if not n["host"] and n.get("enabled"):
+            warnings.append(f"SNMP 节点 {nid} 主机地址为空，建议填写或禁用")
+        clean_nodes.append(n)
+    snmp["nodes"] = clean_nodes
+
+    photo = merged["photo"]
+    _clamp_int(photo, "listen_port", 1024, 65535, 61209)
+    _clamp_int(photo, "default_limit", 1, 500, 500)
+    _clamp_int(photo, "scan_interval_hours", 1, 168, 2)
+    _clamp_int(photo, "cache_max_age_sec", 0, 31536000, 604800)
+    _clamp_int(photo, "thumb_max_width", 480, 3840, 2048)
+    _clamp_int(photo, "thumb_quality", 50, 95, 84)
+    _clamp_int(photo, "thumb_cache_max_mb", 64, 8192, 512)
+    _clamp_int(photo, "preload_count", 0, 30, 12)
+    _clamp_int(photo, "video_ratio_pct", 0, 100, 15)
+    if photo.get("default_sort") not in ("shuffle", "sequential"):
+        photo["default_sort"] = "shuffle"
+    if photo["listen_port"] in (snmp["listen_port"], 61210, 61211):
+        warnings.append(f"photo.listen_port ({photo['listen_port']}) 与其他服务端口冲突，已回退 61209")
+        photo["listen_port"] = 61209
+    if snmp["listen_port"] in (61210, 61211):
+        warnings.append(f"snmp.listen_port ({snmp['listen_port']}) 与内部服务端口冲突，已回退 61208")
+        snmp["listen_port"] = 61208
+
+    lg = merged["local_glances"]
+    _clamp_int(lg, "port", 1024, 65535, 61212)
+
+    adm = merged["admin"]
+    adm["username"] = str(adm.get("username") or "admin").strip() or "admin"
+    if adm.get("auth_enabled") and not str(adm.get("password") or "").strip():
+        warnings.append("已勾选后台认证但密码为空，认证暂未实际生效")
+
+    return merged, warnings
+
+
 def save_config(cfg: dict) -> dict:
-    merged = deep_merge(DEFAULT_CONFIG, cfg)
+    merged, _ = validate_and_sanitize_config(cfg)
     with _LOCK:
         save_config_unlocked(merged)
     return merged

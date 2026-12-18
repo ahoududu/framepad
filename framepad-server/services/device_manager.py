@@ -1,4 +1,7 @@
+import concurrent.futures
 import copy
+import datetime
+import hmac
 import json
 import os
 import re
@@ -13,10 +16,118 @@ DEVICES_PATH = os.path.abspath(
     os.environ.get("FRAMEPAD_DEVICES_PATH")
     or os.path.join(os.path.dirname(CONFIG_PATH), "devices.json")
 )
+SNAPSHOT_DIR = os.path.join(os.path.dirname(DEVICES_PATH), "snapshots")
+MAX_SNAPSHOTS = 20
 
 _LOCK = threading.Lock()
 ONLINE_TIMEOUT_SEC = 120
 COMMAND_TTL_SEC = 300
+
+INT_RANGES = {
+    "pcPort": (1, 65535),
+    "photoIntervalSec": (5, 300),
+    "photoVideoMaxSec": (0, 300),
+    "dayStartHour": (5, 11),
+    "dayBrightnessPct": (10, 100),
+    "eveningStartHour": (16, 22),
+    "eveningBrightnessPct": (5, 80),
+    "nightStartHour": (21, 23),
+    "nightBrightnessPct": (3, 50),
+    "autoNightUnoccupiedMinutes": (0, 240),
+    "batteryMinPct": (10, 50),
+    "batteryMaxPct": (30, 98),
+    "pollIntervalSec": (2, 60),
+    "cpuAlertThresholdPct": (50, 99),
+    "tempAlertThresholdC": (45, 105),
+    "diskAlertThresholdPct": (50, 98),
+    "stackedPinnedCount": (0, 5),
+    "stackedRotatePageSize": (1, 5),
+    "widgetRotateIntervalSec": (3, 60),
+    "configRevision": (0, 9999999),
+}
+FLOAT_RANGES = {
+    "frameSplitRatio": (0.45, 0.70),
+    "floatingBgAlpha": (0.15, 0.80),
+    "floatingCardScale": (0.80, 1.30),
+}
+ENUM_SETS = {
+    "photoProtocol": {"WEBDAV", "IMMICH", "HTTP_INDEX", "LOCAL_DEVICE"},
+    "photoSortOrder": {"SHUFFLE", "SEQUENTIAL"},
+    "photoScaleMode": {"FIT", "CROP"},
+    "layoutMode": {"STACKED", "FLOATING"},
+    "stackedFramePosition": {"LEFT", "RIGHT"},
+}
+BOOL_KEYS = {
+    "pcAutoDiscover", "pveTrustSelfSigned", "photoIncludeVideos", "photoVideoMuted",
+    "autoBrightnessSchedule", "autoNightClockMode", "batteryProtectionEnabled", "keepScreenOn",
+    "showCalendarCard", "showPcCard", "showPveCard", "showOmvCard", "showSparklines",
+    "stackedAutoRotateEnabled", "floatingAutoRotate", "floatingShowPhotoMeta",
+    "guestLockEnabled", "serverSyncEnabled",
+}
+STR_KEYS = {
+    "pcHost", "pcMacAddress", "pveBaseUrl", "pveNode", "pveToken", "omvBaseUrl", "omvWorkbenchUrl",
+    "photoSourceUrl", "photoUsername", "photoPassword", "photoHiddenUrlsJson", "photoFavoritesJson",
+    "photoFilterText", "icsUrl", "customEventsJson", "haosBaseUrl", "haosToken", "haosEntityIds",
+    "haosTempEntityId", "haosHumidityEntityId", "haosOutdoorTempEntityId", "haosWeatherEntityId",
+    "haosOccupancyEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "stackedWidgetOrderCsv",
+    "floatingTopLeftCsv", "floatingTopRightCsv", "floatingBottomLeftCsv", "floatingBottomRightCsv",
+    "serverSyncUrl", "serverDeviceId", "serverSyncToken",
+}
+
+
+def validate_tablet_config_patch(patch: dict) -> tuple[dict, list[str]]:
+    """Validates and normalizes FramePadConfig fields while flagging unknown keys or range clamps."""
+    if not isinstance(patch, dict):
+        return {}, ["配置内容必须是 JSON 对象"]
+    clean = {}
+    warnings = []
+    for k, v in patch.items():
+        if k is None:
+            continue
+        if v is None:
+            continue
+        if k in INT_RANGES:
+            lo, hi = INT_RANGES[k]
+            try:
+                num = int(v)
+            except (TypeError, ValueError):
+                warnings.append(f"忽略无效整数字段 {k}={v!r}")
+                continue
+            clamped = max(lo, min(hi, num))
+            if clamped != num:
+                warnings.append(f"字段 {k} 超出范围 ({lo}~{hi})，已修正为 {clamped}")
+            clean[k] = clamped
+        elif k in FLOAT_RANGES:
+            lo, hi = FLOAT_RANGES[k]
+            try:
+                num = float(v)
+            except (TypeError, ValueError):
+                warnings.append(f"忽略无效浮点字段 {k}={v!r}")
+                continue
+            clamped = round(max(lo, min(hi, num)), 3)
+            if abs(clamped - num) > 1e-4:
+                warnings.append(f"字段 {k} 超出范围 ({lo}~{hi})，已修正为 {clamped}")
+            clean[k] = clamped
+        elif k in ENUM_SETS:
+            sv = str(v).strip()
+            if sv in ENUM_SETS[k]:
+                clean[k] = sv
+            else:
+                warnings.append(f"忽略无效枚举值 {k}={sv!r}")
+        elif k in BOOL_KEYS:
+            if isinstance(v, bool):
+                clean[k] = v
+            elif str(v).strip().lower() in ("true", "1", "on", "yes"):
+                clean[k] = True
+            elif str(v).strip().lower() in ("false", "0", "off", "no"):
+                clean[k] = False
+            else:
+                warnings.append(f"忽略无效布尔字段 {k}={v!r}")
+        elif k in STR_KEYS:
+            clean[k] = str(v)
+        else:
+            warnings.append(f"忽略未识别字段 {k}")
+    return clean, warnings
 
 ALLOWED_COMMANDS = {
     "refresh",
@@ -66,8 +177,31 @@ def _load_unlocked() -> dict:
     return base
 
 
-def _save_unlocked(store: dict) -> None:
+def _save_unlocked(store: dict, snapshot_reason: str | None = None) -> None:
     os.makedirs(os.path.dirname(DEVICES_PATH), exist_ok=True)
+    if snapshot_reason and os.path.exists(DEVICES_PATH):
+        try:
+            os.makedirs(SNAPSHOT_DIR, exist_ok=True)
+            ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            safe_reason = re.sub(r"[^a-zA-Z0-9_-]+", "-", snapshot_reason)[:24] or "auto"
+            snap_path = os.path.join(SNAPSHOT_DIR, f"devices-{ts}-{safe_reason}.json")
+            with open(DEVICES_PATH, "rb") as rf, open(snap_path, "wb") as wf:
+                wf.write(rf.read())
+            try:
+                os.chmod(snap_path, 0o600)
+            except OSError:
+                pass
+            snaps = sorted(
+                fn for fn in os.listdir(SNAPSHOT_DIR)
+                if fn.startswith("devices-") and fn.endswith(".json")
+            )
+            for old in snaps[:-MAX_SNAPSHOTS]:
+                try:
+                    os.remove(os.path.join(SNAPSHOT_DIR, old))
+                except OSError:
+                    pass
+        except Exception:
+            pass
     tmp = f"{DEVICES_PATH}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
@@ -159,21 +293,28 @@ def list_profile_summaries() -> list[dict]:
         return out
 
 
+def has_sync_token() -> bool:
+    with _LOCK:
+        store = _load_unlocked()
+        return bool(str(store.get("sync_token", "") or "").strip())
+
+
 def verify_sync_token(provided: str | None) -> bool:
     with _LOCK:
         store = _load_unlocked()
         expected = str(store.get("sync_token", "") or "").strip()
         if not expected:
             return True
-        return (provided or "").strip() == expected
+        return hmac.compare_digest((provided or "").strip().encode("utf-8"), expected.encode("utf-8"))
 
 
 def save_common_config(common_cfg: dict, sync_token: str | None = None, bump_devices: bool = True) -> dict:
     now = time.time()
+    clean_common, warnings = validate_tablet_config_patch(common_cfg if isinstance(common_cfg, dict) else {})
     with _LOCK:
         store = _load_unlocked()
         if isinstance(common_cfg, dict):
-            store["common_config"] = copy.deepcopy(common_cfg)
+            store["common_config"] = clean_common
         if sync_token is not None:
             store["sync_token"] = str(sync_token).strip()
         affected = []
@@ -183,14 +324,15 @@ def save_common_config(common_cfg: dict, sync_token: str | None = None, bump_dev
                     dev["revision"] = int(dev.get("revision", 0) or 0) + 1
                     dev["updated_at"] = now
                     affected.append(dev_id)
-        _save_unlocked(store)
+        _save_unlocked(store, snapshot_reason="common")
         views = [_format_device_view(store, did, store["devices"][did], now) for did in affected]
-        return {"common_config": store["common_config"], "sync_token": store["sync_token"], "affected": views}
+        return {"common_config": store["common_config"], "sync_token": store["sync_token"], "affected": views, "warnings": warnings}
 
 
-def save_device_profile(payload: dict) -> dict:
+def save_device_profile(payload: dict) -> tuple[dict, list[str]]:
     now = time.time()
     dev_id = _normalize_device_id(payload.get("id") or payload.get("device_id") or "")
+    warnings: list[str] = []
     with _LOCK:
         store = _load_unlocked()
         existing = store["devices"].get(dev_id) or {
@@ -212,18 +354,123 @@ def save_device_profile(payload: dict) -> dict:
             existing["use_common"] = bool(payload["use_common"])
 
         if isinstance(payload.get("overrides"), dict):
-            existing["overrides"] = copy.deepcopy(payload["overrides"])
+            clean_ovr, warnings = validate_tablet_config_patch(payload["overrides"])
+            existing["overrides"] = clean_ovr
         elif isinstance(payload.get("effective_config"), dict):
+            clean_eff, warnings = validate_tablet_config_patch(payload["effective_config"])
             if existing.get("use_common", True):
-                existing["overrides"] = diff_against_common(payload["effective_config"], store.get("common_config", {}))
+                existing["overrides"] = diff_against_common(clean_eff, store.get("common_config", {}))
             else:
-                existing["overrides"] = copy.deepcopy(payload["effective_config"])
+                existing["overrides"] = clean_eff
 
         existing["revision"] = max(1, int(existing.get("revision", 0) or 0) + 1)
         existing["updated_at"] = now
         store["devices"][dev_id] = existing
-        _save_unlocked(store)
-        return _format_device_view(store, dev_id, existing, now)
+        _save_unlocked(store, snapshot_reason=f"dev-{dev_id}")
+        return _format_device_view(store, dev_id, existing, now), warnings
+
+
+def clone_device_profile(src_id: str, dst_id: str, new_name: str = "", new_room: str = "") -> dict:
+    now = time.time()
+    s_id = _normalize_device_id(src_id)
+    d_id = _normalize_device_id(dst_id)
+    if s_id == d_id:
+        raise ValueError("目标设备 ID 不能与源设备相同")
+    with _LOCK:
+        store = _load_unlocked()
+        src = store["devices"].get(s_id)
+        if not src:
+            raise KeyError(f"未找到源设备: {s_id}")
+        cloned = {
+            "id": d_id,
+            "name": (new_name or f"{src.get('name') or s_id} (副本)").strip(),
+            "room": (new_room if new_room else src.get("room") or "").strip(),
+            "use_common": bool(src.get("use_common", True)),
+            "overrides": copy.deepcopy(src.get("overrides") or {}),
+            "revision": 1,
+            "updated_at": now,
+            "last_heartbeat": {},
+            "pending_commands": [],
+        }
+        store["devices"][d_id] = cloned
+        _save_unlocked(store, snapshot_reason=f"clone-{d_id}")
+        return _format_device_view(store, d_id, cloned, now)
+
+
+def list_snapshots() -> list[dict]:
+    if not os.path.isdir(SNAPSHOT_DIR):
+        return []
+    out = []
+    for fn in sorted(os.listdir(SNAPSHOT_DIR), reverse=True):
+        if not (fn.startswith("devices-") and fn.endswith(".json")):
+            continue
+        p = os.path.join(SNAPSHOT_DIR, fn)
+        try:
+            st = os.stat(p)
+            out.append({"name": fn, "size": st.st_size, "mtime": st.st_mtime})
+        except OSError:
+            pass
+    return out
+
+
+def restore_snapshot(filename: str) -> dict:
+    clean_name = os.path.basename((filename or "").strip())
+    if not (clean_name.startswith("devices-") and clean_name.endswith(".json")):
+        raise ValueError("无效的快照文件名")
+    path = os.path.realpath(os.path.join(SNAPSHOT_DIR, clean_name))
+    snap_dir_real = os.path.realpath(SNAPSHOT_DIR)
+    if not path.startswith(snap_dir_real + os.sep) or not os.path.isfile(path):
+        raise FileNotFoundError("快照文件不存在")
+    with _LOCK:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict) or not isinstance(raw.get("devices"), dict):
+            raise ValueError("快照文件格式无效")
+        _save_unlocked(raw, snapshot_reason="pre-restore")
+        now = time.time()
+        return {
+            "sync_token": raw.get("sync_token", ""),
+            "common_config": raw.get("common_config", {}),
+            "devices": [_format_device_view(raw, did, dev, now) for did, dev in sorted(raw["devices"].items())],
+        }
+
+
+def export_bundle() -> dict:
+    with _LOCK:
+        return copy.deepcopy(_load_unlocked())
+
+
+def import_bundle(raw: dict) -> dict:
+    if not isinstance(raw, dict) or not isinstance(raw.get("devices"), dict):
+        raise ValueError("导入 JSON 缺少 devices 字段")
+    clean_common, warnings = validate_tablet_config_patch(raw.get("common_config") or {})
+    now = time.time()
+    new_devices = {}
+    for k, v in raw["devices"].items():
+        if not isinstance(v, dict):
+            continue
+        did = _normalize_device_id(v.get("id") or k)
+        clean_ovr, w = validate_tablet_config_patch(v.get("overrides") or {})
+        warnings.extend(f"[{did}] {msg}" for msg in w)
+        new_devices[did] = {
+            "id": did,
+            "name": str(v.get("name") or did).strip(),
+            "room": str(v.get("room") or "").strip(),
+            "use_common": bool(v.get("use_common", True)),
+            "overrides": clean_ovr,
+            "revision": max(1, int(v.get("revision", 1) or 1) + 1),
+            "updated_at": now,
+            "last_heartbeat": v.get("last_heartbeat") if isinstance(v.get("last_heartbeat"), dict) else {},
+            "pending_commands": [],
+        }
+    with _LOCK:
+        store = {
+            "sync_token": str(raw.get("sync_token") or "").strip(),
+            "common_config": clean_common,
+            "devices": new_devices,
+        }
+        _save_unlocked(store, snapshot_reason="import")
+    return {"devices_count": len(new_devices), "warnings": warnings}
 
 
 def delete_device_profile(device_id: str) -> bool:
@@ -233,7 +480,7 @@ def delete_device_profile(device_id: str) -> bool:
         if dev_id not in store["devices"]:
             return False
         del store["devices"][dev_id]
-        _save_unlocked(store)
+        _save_unlocked(store, snapshot_reason=f"del-{dev_id}")
         return True
 
 
@@ -362,6 +609,7 @@ def queue_or_push_command(device_id: str, command: str, cmd_payload: dict | None
 
     with _LOCK:
         store = _load_unlocked()
+        sync_tok = str(store.get("sync_token", "") or "").strip()
         dev = store["devices"].get(dev_id)
         if not dev:
             raise KeyError(f"未找到设备: {dev_id}")
@@ -371,7 +619,7 @@ def queue_or_push_command(device_id: str, command: str, cmd_payload: dict | None
 
     # Try direct instant push if tablet ConfigWebServer port is active
     if ip and port > 0:
-        pushed = _http_post_json(f"http://{ip}:{port}/api/command", {"command": cmd, "payload": payload_dict}, timeout=2.0)
+        pushed = _http_post_json(f"http://{ip}:{port}/api/command", {"command": cmd, "payload": payload_dict}, sync_token=sync_tok, timeout=2.0)
         if pushed.get("ok"):
             return {"ok": True, "mode": "direct_push", "target": f"{ip}:{port}"}
 
@@ -391,7 +639,7 @@ def queue_or_push_command(device_id: str, command: str, cmd_payload: dict | None
     return {"ok": True, "mode": "queued_for_heartbeat"}
 
 
-def push_effective_config_to_device(device_view: dict) -> dict:
+def push_effective_config_to_device(device_view: dict, timeout: float = 1.8) -> dict:
     hb = device_view.get("last_heartbeat") or {}
     ip = str(hb.get("ip") or "").strip()
     port = int(hb.get("http_port", 0) or 0)
@@ -399,22 +647,42 @@ def push_effective_config_to_device(device_view: dict) -> dict:
     if not eff:
         return {"pushed": False, "reason": "empty_config"}
     if ip and port > 0:
+        with _LOCK:
+            sync_tok = str(_load_unlocked().get("sync_token", "") or "").strip()
         body = copy.deepcopy(eff)
         body["configRevision"] = int(device_view.get("revision", 0) or 0)
-        res = _http_post_json(f"http://{ip}:{port}/api/config", body, timeout=2.5)
+        res = _http_post_json(f"http://{ip}:{port}/api/config", body, sync_token=sync_tok, timeout=timeout)
         if res.get("ok"):
             return {"pushed": True, "mode": "direct_http", "target": f"{ip}:{port}"}
         return {"pushed": False, "mode": "queued_heartbeat", "reason": res.get("error", "unreachable")}
     return {"pushed": False, "mode": "queued_heartbeat", "reason": "no_active_web_port"}
 
 
-def _http_post_json(url: str, payload: dict, timeout: float = 2.5) -> dict:
+def push_devices_parallel(device_views: list[dict], timeout: float = 1.5) -> dict:
+    if not device_views:
+        return {}
+    results = {}
+    max_workers = min(8, len(device_views))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = {pool.submit(push_effective_config_to_device, d, timeout): d["id"] for d in device_views}
+        for fut, did in futs.items():
+            try:
+                results[did] = fut.result(timeout=timeout + 1.0)
+            except Exception as exc:
+                results[did] = {"pushed": False, "reason": str(exc)}
+    return results
+
+
+def _http_post_json(url: str, payload: dict, sync_token: str = "", timeout: float = 2.5) -> dict:
     try:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+        if sync_token:
+            headers["X-FramePad-Sync-Token"] = sync_token
         req = urllib.request.Request(
             url,
             data=raw,
-            headers={"Content-Type": "application/json; charset=utf-8"},
+            headers=headers,
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:

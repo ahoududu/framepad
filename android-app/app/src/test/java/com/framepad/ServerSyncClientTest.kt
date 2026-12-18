@@ -25,6 +25,9 @@ class ServerSyncClientTest {
   @Test
   fun `merges server config while preserving local sync binding`() {
     val local = FramePadConfig(
+      photoFavoritesJson = """["http://10.1.1.31/media/fav1.jpg"]""",
+      photoHiddenUrlsJson = """["http://10.1.1.31/media/hide1.jpg"]""",
+      customEventsJson = """[{"id":"e1","title":"妈妈生日","isoDate":"2026-08-10"}]""",
       serverSyncEnabled = true,
       serverSyncUrl = "http://10.1.1.31",
       serverDeviceId = "study-xiaomi",
@@ -44,6 +47,9 @@ class ServerSyncClientTest {
     assertEquals(4, merged.configRevision)
     assertEquals("192.168.135.90", merged.pcHost)
     assertEquals(35, merged.dayBrightnessPct)
+    assertEquals(local.photoFavoritesJson, merged.photoFavoritesJson)
+    assertEquals(local.photoHiddenUrlsJson, merged.photoHiddenUrlsJson)
+    assertEquals(local.customEventsJson, merged.customEventsJson)
   }
 
   @Test

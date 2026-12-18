@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import concurrent.futures
+from contextlib import closing
 import datetime
 import hashlib
 import json
@@ -148,7 +149,7 @@ def _reverse_geocode(lat: float, lon: float) -> str:
     grid_key = f"{round(lat / 0.003) * 0.003:.3f},{round(lon / 0.003) * 0.003:.3f}"
     with _GEO_LOCK:
         try:
-            with _geo_db() as conn:
+            with closing(_geo_db()) as conn:
                 row = conn.execute("SELECT location_name FROM geo_cache WHERE grid_key = ?", (grid_key,)).fetchone()
                 if row and row[0]:
                     return str(row[0])
@@ -183,7 +184,7 @@ def _reverse_geocode(lat: float, lon: float) -> str:
     else:
         with _GEO_LOCK:
             try:
-                with _geo_db() as conn:
+                with closing(_geo_db()) as conn:
                     conn.execute(
                         "INSERT OR REPLACE INTO geo_cache(grid_key, location_name, updated_at) VALUES (?, ?, ?)",
                         (grid_key, location_name, time.time()),
@@ -238,7 +239,7 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
     file_key = hashlib.sha1(f"{src}|{st.st_mtime_ns}".encode("utf-8")).hexdigest()
     with _GEO_LOCK:
         try:
-            with _geo_db() as conn:
+            with closing(_geo_db()) as conn:
                 row = conn.execute("SELECT meta_json FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
                 if row and row[0]:
                     return json.loads(row[0])
@@ -293,7 +294,7 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
     if location_name or captured_at:
         with _GEO_LOCK:
             try:
-                with _geo_db() as conn:
+                with closing(_geo_db()) as conn:
                     conn.execute(
                         "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at) VALUES (?, ?, ?)",
                         (file_key, json.dumps(meta, ensure_ascii=False), time.time()),
@@ -532,7 +533,10 @@ class CatalogCache:
                 with open(VIDEO_CATALOG_PATH, "r", encoding="utf-8") as f:
                     self._videos = [line.strip() for line in f if line.strip()]
                 self._vmtime = v_mtime
-            return self._items, self._videos, self._cfg
+            elif v_mtime < 0 and self._videos:
+                self._videos = []
+                self._vmtime = -1.0
+            return list(self._items), list(self._videos), self._cfg
 
 
 CACHE = CatalogCache()

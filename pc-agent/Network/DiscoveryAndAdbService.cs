@@ -53,9 +53,17 @@ public sealed class DiscoveryAndAdbService : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            var adbExe = ResolveExistingExecutable(_adbPath);
+            if (adbExe is null)
+            {
+                LastAdbStatus = "未安装 ADB（仅走局域网 Wi-Fi）";
+                await Task.Delay(60_000, ct);
+                continue;
+            }
+
             try
             {
-                var devicesOut = await RunProcessAsync(_adbPath, "devices", ct);
+                var devicesOut = await RunProcessAsync(adbExe, "devices", ct);
                 var onlineSerials = devicesOut
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Select(l => l.Trim().Split('\t'))
@@ -71,7 +79,7 @@ public sealed class DiscoveryAndAdbService : IDisposable
                 {
                     foreach (var serial in onlineSerials)
                     {
-                        await RunProcessAsync(_adbPath, $"-s {serial} reverse tcp:{_wsPort} tcp:{_wsPort}", ct);
+                        await RunProcessAsync(adbExe, $"-s {serial} reverse tcp:{_wsPort} tcp:{_wsPort}", ct);
                     }
                     LastAdbStatus = $"已为 {onlineSerials.Count} 台设备保持 reverse:{_wsPort}";
                 }
@@ -107,6 +115,30 @@ public sealed class DiscoveryAndAdbService : IDisposable
     {
         const string sdkDefault = @"D:\soft\AndroidSdk\platform-tools\adb.exe";
         return File.Exists(sdkDefault) ? sdkDefault : "adb";
+    }
+
+    private static string? ResolveExistingExecutable(string exeNameOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(exeNameOrPath)) return null;
+        if (Path.IsPathRooted(exeNameOrPath))
+        {
+            return File.Exists(exeNameOrPath) ? exeNameOrPath : null;
+        }
+        var names = exeNameOrPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? new[] { exeNameOrPath }
+            : new[] { exeNameOrPath, exeNameOrPath + ".exe" };
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = dir.Trim().Trim('"');
+            if (trimmed.Length == 0) continue;
+            foreach (var n in names)
+            {
+                var full = Path.Combine(trimmed, n);
+                if (File.Exists(full)) return full;
+            }
+        }
+        return null;
     }
 
     public void Dispose()

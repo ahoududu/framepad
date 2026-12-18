@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import hmac
 import importlib.util
 import json
 import os
@@ -18,7 +19,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from config.shared_config import CACHE_DIR, SERVICES_DIR, STATIC_DIR, ensure_config, save_config
+from config.shared_config import CACHE_DIR, SERVICES_DIR, STATIC_DIR, ensure_config, save_config, validate_and_sanitize_config
 
 STATIC_INDEX = os.path.join(STATIC_DIR, "index.html")
 PHOTO_META = os.path.join(CACHE_DIR, "meta.json")
@@ -464,7 +465,12 @@ class AdminHandler(BaseHTTPRequestHandler):
             try:
                 decoded = base64.b64decode(auth[6:]).decode("utf-8")
                 user, pw = decoded.split(":", 1)
-                if user == cfg.get("username", "admin") and pw == cfg.get("password"):
+                exp_user = str(cfg.get("username", "admin") or "admin")
+                exp_pw = str(cfg.get("password") or "")
+                if (
+                    hmac.compare_digest(user.encode("utf-8"), exp_user.encode("utf-8"))
+                    and hmac.compare_digest(pw.encode("utf-8"), exp_pw.encode("utf-8"))
+                ):
                     return True
             except Exception:
                 pass
@@ -475,26 +481,39 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.wfile.write(b"Unauthorized")
         return False
 
+    def _write_sec_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+
     def _send_json(self, payload: dict | list, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self._write_sec_headers()
         self.end_headers()
         self.wfile.write(body)
 
     def _read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        raw = self.rfile.read(min(length, 1024 * 1024))
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError as exc:
+            raise ValueError("invalid Content-Length") from exc
+        if length <= 0 or length > 2 * 1024 * 1024:
+            raise ValueError("request body empty or exceeds 2MB limit")
+        raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
 
     def _check_sync_or_admin_auth(self) -> bool:
-        tok = self.headers.get("X-FramePad-Sync-Token", "")
-        if not _device_mod.verify_sync_token(tok):
-            self._send_json({"ok": False, "error": "invalid sync token"}, 403)
-            return False
-        return True
+        if _device_mod.has_sync_token():
+            tok = self.headers.get("X-FramePad-Sync-Token", "")
+            if not _device_mod.verify_sync_token(tok):
+                self._send_json({"ok": False, "error": "invalid sync token"}, 403)
+                return False
+            return True
+        return self._check_auth()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -581,7 +600,15 @@ class AdminHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/devices":
-            self._send_json({"ok": True, **_device_mod.list_all_devices()})
+            self._send_json({"ok": True, **_device_mod.list_all_devices(), "snapshots": _device_mod.list_snapshots()})
+            return
+
+        if path == "/api/devices/snapshots":
+            self._send_json({"ok": True, "snapshots": _device_mod.list_snapshots()})
+            return
+
+        if path == "/api/devices/export":
+            self._send_json(_device_mod.export_bundle())
             return
 
         if path == "/api/logs":
@@ -628,9 +655,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             try:
                 old_cfg = ensure_config()
                 body = self._read_json()
-                new_cfg = body.get("config", body)
+                new_cfg, warnings = validate_and_sanitize_config(body.get("config", body))
                 saved = save_config(new_cfg)
-                warnings = []
                 warnings.extend(render_nginx_files(saved))
                 warnings.extend(apply_timer_and_glances(old_cfg, saved))
                 self._send_json({"ok": True, "config": saved, "warnings": warnings})
@@ -669,10 +695,7 @@ class AdminHandler(BaseHTTPRequestHandler):
                     sync_token=body.get("sync_token"),
                     bump_devices=bool(body.get("bump_devices", True)),
                 )
-                push_results = {}
-                if body.get("push_all", True):
-                    for d in res.get("affected", []):
-                        push_results[d["id"]] = _device_mod.push_effective_config_to_device(d)
+                push_results = _device_mod.push_devices_parallel(res.get("affected", [])) if body.get("push_all", True) else {}
                 self._send_json({"ok": True, **res, "push_results": push_results})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
@@ -681,9 +704,41 @@ class AdminHandler(BaseHTTPRequestHandler):
         if path == "/api/devices/save":
             try:
                 body = self._read_json()
-                dev = _device_mod.save_device_profile(body)
+                dev, warnings = _device_mod.save_device_profile(body)
                 push_res = _device_mod.push_effective_config_to_device(dev) if body.get("push", True) else {"pushed": False}
-                self._send_json({"ok": True, "device": dev, "push_result": push_res})
+                self._send_json({"ok": True, "device": dev, "push_result": push_res, "warnings": warnings})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/clone":
+            try:
+                body = self._read_json()
+                dev = _device_mod.clone_device_profile(
+                    body.get("src_id") or "",
+                    body.get("dst_id") or "",
+                    body.get("name") or "",
+                    body.get("room") or "",
+                )
+                self._send_json({"ok": True, "device": dev})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/restore":
+            try:
+                body = self._read_json()
+                res = _device_mod.restore_snapshot(body.get("snapshot") or "")
+                self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/devices/import":
+            try:
+                body = self._read_json()
+                res = _device_mod.import_bundle(body)
+                self._send_json({"ok": True, **res})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return

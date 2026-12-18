@@ -23,8 +23,19 @@ internal static class Program
             return;
         }
 
+        var authToken = ResolveAgentToken(args);
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayAppContext(WsPort, safety));
+        Application.Run(new TrayAppContext(WsPort, safety, authToken));
+    }
+
+    private static string? ResolveAgentToken(string[] args)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals("--token", StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return Environment.GetEnvironmentVariable("FRAMEPAD_PC_TOKEN");
     }
 }
 
@@ -38,10 +49,10 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _modeItem;
     private readonly CancellationTokenSource _cts = new();
 
-    public TrayAppContext(int port, DriverSafetyDecision? safety = null)
+    public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null)
     {
         _collector = new HardwareMetricsCollector(safety);
-        _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync);
+        _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync, authToken);
         _discovery = new DiscoveryAndAdbService(port);
 
         _statusItem = new ToolStripMenuItem("FramePad PC Agent 启动中...") { Enabled = false };

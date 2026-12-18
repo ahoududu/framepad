@@ -947,6 +947,7 @@ private fun PhotoFramePanel(
       if (current != null) {
         AnimatedContent(
           targetState = current,
+          contentKey = { it.url },
           transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(350)) },
           label = "photo_crossfade"
         ) { photo ->

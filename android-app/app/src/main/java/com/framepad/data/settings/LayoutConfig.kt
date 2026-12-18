@@ -9,6 +9,14 @@ enum class DashboardLayoutMode(val label: String) {
 }
 
 @Serializable
+enum class LayoutPreset(val label: String, val description: String) {
+  BALANCED("均衡运维", "左57%相框 + 时钟/日程/PC/PVE/NAS"),
+  FLOATING_IMMERSIVE("沉浸画框", "全屏照片底图 + 四角半透明自动轮换"),
+  SMART_HOME("家居中控", "时钟/米家开关/全屋用电/日程"),
+  OPS_WALL("运维大屏", "左47%相框 + 节点/温度墙/存储池轮换")
+}
+
+@Serializable
 enum class StackedFramePosition(val label: String) {
   LEFT("相框在左"),
   RIGHT("相框在右")
@@ -103,5 +111,52 @@ object LayoutConfigHelper {
       FloatingAnchor.BOTTOM_RIGHT -> cfg.floatingBottomRightCsv
     }
     return parseWidgetList(csv)
+  }
+
+  fun applyPreset(cfg: FramePadConfig, preset: LayoutPreset): FramePadConfig = when (preset) {
+    LayoutPreset.BALANCED -> cfg.copy(
+      layoutMode = DashboardLayoutMode.STACKED,
+      stackedFramePosition = StackedFramePosition.LEFT,
+      frameSplitRatio = 0.57f,
+      stackedAutoRotateEnabled = false,
+      stackedWidgetOrderCsv = DEFAULT_STACKED_ORDER,
+      showCalendarCard = true,
+      showPcCard = true,
+      showPveCard = true,
+      showOmvCard = true
+    )
+    LayoutPreset.FLOATING_IMMERSIVE -> cfg.copy(
+      layoutMode = DashboardLayoutMode.FLOATING,
+      floatingBgAlpha = 0.42f,
+      floatingCardScale = 1.0f,
+      floatingAutoRotate = true,
+      floatingShowPhotoMeta = true,
+      floatingTopLeftCsv = DEFAULT_FLOATING_TOP_LEFT,
+      floatingTopRightCsv = DEFAULT_FLOATING_TOP_RIGHT,
+      floatingBottomLeftCsv = DEFAULT_FLOATING_BOTTOM_LEFT,
+      floatingBottomRightCsv = DEFAULT_FLOATING_BOTTOM_RIGHT
+    )
+    LayoutPreset.SMART_HOME -> cfg.copy(
+      layoutMode = DashboardLayoutMode.STACKED,
+      stackedFramePosition = StackedFramePosition.LEFT,
+      frameSplitRatio = 0.58f,
+      stackedAutoRotateEnabled = false,
+      stackedWidgetOrderCsv = "CLOCK_ENV,HAOS_ENV,ENERGY_POWER,CALENDAR_AGENDA",
+      showCalendarCard = true
+    )
+    LayoutPreset.OPS_WALL -> cfg.copy(
+      layoutMode = DashboardLayoutMode.STACKED,
+      stackedFramePosition = StackedFramePosition.LEFT,
+      frameSplitRatio = 0.47f,
+      stackedAutoRotateEnabled = true,
+      stackedPinnedCount = 2,
+      stackedRotatePageSize = 3,
+      widgetRotateIntervalSec = 10,
+      stackedWidgetOrderCsv = "CLOCK_ENV,PC_OVERVIEW,PVE_NODES_DETAIL,NAS_TEMPS,NAS_VOLUMES,PVE_CLUSTER,NAS_OVERVIEW",
+      showCalendarCard = true,
+      showPcCard = true,
+      showPveCard = true,
+      showOmvCard = true
+    )
   }
 }

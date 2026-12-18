@@ -13,18 +13,53 @@ namespace FramePad.PcAgent.Network;
 /// </summary>
 public sealed class WebSocketMetricsServer : IDisposable
 {
+    private sealed class ClientSession : IDisposable
+    {
+        public TcpClient Tcp { get; }
+        public NetworkStream Stream { get; }
+        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+
+        public ClientSession(TcpClient tcp)
+        {
+            Tcp = tcp;
+            Stream = tcp.GetStream();
+        }
+
+        public async Task SendAsync(byte[] frame, CancellationToken ct)
+        {
+            await WriteLock.WaitAsync(ct);
+            try
+            {
+                await Stream.WriteAsync(frame, ct);
+            }
+            finally
+            {
+                WriteLock.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Tcp.Dispose(); } catch { }
+            try { WriteLock.Dispose(); } catch { }
+        }
+    }
+
+    private const int MaxClients = 16;
     private readonly int _port;
     private readonly Func<ClientCommand, Task> _onCommand;
+    private readonly string? _authToken;
     private readonly TcpListener _listener;
-    private readonly ConcurrentDictionary<Guid, TcpClient> _clients = new();
+    private readonly ConcurrentDictionary<Guid, ClientSession> _clients = new();
     private CancellationTokenSource? _cts;
 
     public int ClientCount => _clients.Count;
 
-    public WebSocketMetricsServer(int port, Func<ClientCommand, Task> onCommand)
+    public WebSocketMetricsServer(int port, Func<ClientCommand, Task> onCommand, string? authToken = null)
     {
         _port = port;
         _onCommand = onCommand;
+        _authToken = string.IsNullOrWhiteSpace(authToken) ? null : authToken.Trim();
         _listener = new TcpListener(IPAddress.Any, port);
     }
 
@@ -40,9 +75,9 @@ public sealed class WebSocketMetricsServer : IDisposable
         if (_clients.IsEmpty) return;
 
         var frame = BuildTextFrame(Encoding.UTF8.GetBytes(json));
-        foreach (var (id, client) in _clients)
+        foreach (var (id, session) in _clients)
         {
-            if (!client.Connected)
+            if (!session.Tcp.Connected)
             {
                 RemoveClient(id);
                 continue;
@@ -50,7 +85,7 @@ public sealed class WebSocketMetricsServer : IDisposable
 
             try
             {
-                await client.GetStream().WriteAsync(frame, ct);
+                await session.SendAsync(frame, ct);
             }
             catch
             {
@@ -82,37 +117,54 @@ public sealed class WebSocketMetricsServer : IDisposable
     private async Task HandleClientAsync(TcpClient tcp, CancellationToken ct)
     {
         var id = Guid.NewGuid();
+        ClientSession? session = null;
         try
         {
+            if (_clients.Count >= MaxClients)
+            {
+                tcp.Dispose();
+                return;
+            }
             tcp.NoDelay = true;
             var stream = tcp.GetStream();
-            if (!await TryHandshakeAsync(stream, ct))
+            if (!await TryHandshakeAsync(stream, _authToken, ct))
             {
                 tcp.Dispose();
                 return;
             }
 
-            _clients[id] = tcp;
+            session = new ClientSession(tcp);
+            _clients[id] = session;
             var buffer = new byte[4096];
+            using var fragStream = new MemoryStream();
             while (!ct.IsCancellationRequested && tcp.Connected)
             {
-                var (opcode, payload) = await ReadFrameAsync(stream, buffer, ct);
+                var (fin, opcode, payload) = await ReadFrameAsync(stream, buffer, ct);
                 if (opcode == 0x8 || opcode == -1) break; // Close or EOF
                 if (opcode == 0x9) // Ping -> Pong
                 {
-                    await stream.WriteAsync(BuildControlFrame(0xA, payload), ct);
+                    await session.SendAsync(BuildControlFrame(0xA, payload), ct);
                     continue;
                 }
-                if (opcode == 0x1 && payload.Length > 0)
+                if (opcode == 0xA) continue; // Pong
+                if (opcode == 0x1 || opcode == 0x0)
                 {
-                    try
+                    if (fragStream.Length + payload.Length > 65536) break;
+                    if (payload.Length > 0) fragStream.Write(payload, 0, payload.Length);
+                    if (!fin) continue;
+                    var completeBytes = fragStream.ToArray();
+                    fragStream.SetLength(0);
+                    if (completeBytes.Length > 0)
                     {
-                        var cmd = JsonSerializer.Deserialize<ClientCommand>(Encoding.UTF8.GetString(payload));
-                        if (cmd is not null) await _onCommand(cmd);
-                    }
-                    catch
-                    {
-                        // Ignore malformed client messages
+                        try
+                        {
+                            var cmd = JsonSerializer.Deserialize<ClientCommand>(Encoding.UTF8.GetString(completeBytes));
+                            if (cmd is not null && !string.IsNullOrEmpty(cmd.Cmd) && AllowedCommands.Contains(cmd.Cmd)) await _onCommand(cmd);
+                        }
+                        catch
+                        {
+                            // Ignore malformed client messages
+                        }
                     }
                 }
             }
@@ -127,7 +179,13 @@ public sealed class WebSocketMetricsServer : IDisposable
         }
     }
 
-    private static async Task<bool> TryHandshakeAsync(NetworkStream stream, CancellationToken ct)
+    private static readonly HashSet<string> AllowedCommands = new(StringComparer.Ordinal)
+    {
+        "media_play_pause", "media_next", "media_prev",
+        "volume_mute", "volume_set", "lock_screen"
+    };
+
+    private static async Task<bool> TryHandshakeAsync(NetworkStream stream, string? requiredToken, CancellationToken ct)
     {
         var reqBytes = new byte[4096];
         var total = 0;
@@ -139,17 +197,58 @@ public sealed class WebSocketMetricsServer : IDisposable
             var text = Encoding.ASCII.GetString(reqBytes, 0, total);
             if (text.Contains("\r\n\r\n", StringComparison.Ordinal))
             {
+                var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+                var reqLine = lines.FirstOrDefault() ?? string.Empty;
+                if (!reqLine.StartsWith("GET ", StringComparison.OrdinalIgnoreCase)) return false;
+
                 string? key = null;
-                foreach (var line in text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries))
+                string? upgrade = null;
+                string? authHeader = null;
+                string? tokenHeader = null;
+                foreach (var line in lines.Skip(1))
                 {
                     if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
-                    {
                         key = line["Sec-WebSocket-Key:".Length..].Trim();
-                        break;
-                    }
+                    else if (line.StartsWith("Upgrade:", StringComparison.OrdinalIgnoreCase))
+                        upgrade = line["Upgrade:".Length..].Trim();
+                    else if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase))
+                        authHeader = line["Authorization:".Length..].Trim();
+                    else if (line.StartsWith("X-FramePad-Token:", StringComparison.OrdinalIgnoreCase))
+                        tokenHeader = line["X-FramePad-Token:".Length..].Trim();
                 }
 
+                if (string.IsNullOrEmpty(upgrade) || !upgrade.Contains("websocket", StringComparison.OrdinalIgnoreCase))
+                    return false;
                 if (string.IsNullOrEmpty(key)) return false;
+                try
+                {
+                    if (Convert.FromBase64String(key).Length != 16) return false;
+                }
+                catch
+                {
+                    return false;
+                }
+
+                if (!string.IsNullOrEmpty(requiredToken))
+                {
+                    var candidate = tokenHeader;
+                    if (string.IsNullOrEmpty(candidate) && !string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        candidate = authHeader["Bearer ".Length..].Trim();
+                    }
+                    if (string.IsNullOrEmpty(candidate))
+                    {
+                        var pathPart = reqLine.Split(' ').ElementAtOrDefault(1) ?? string.Empty;
+                        var qIdx = pathPart.IndexOf("token=", StringComparison.OrdinalIgnoreCase);
+                        if (qIdx >= 0) candidate = Uri.UnescapeDataString(pathPart[(qIdx + 6)..].Split('&')[0]);
+                    }
+                    if (!FixedTimeTokenEquals(candidate, requiredToken))
+                    {
+                        var unauth = Encoding.ASCII.GetBytes("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        await stream.WriteAsync(unauth, ct);
+                        return false;
+                    }
+                }
 
                 var accept = Convert.ToBase64String(
                     SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
@@ -167,34 +266,44 @@ public sealed class WebSocketMetricsServer : IDisposable
         return false;
     }
 
-    private static async Task<(int opcode, byte[] payload)> ReadFrameAsync(NetworkStream stream, byte[] scratch, CancellationToken ct)
+    private static bool FixedTimeTokenEquals(string? a, string? b)
     {
-        if (!await ReadExactAsync(stream, scratch, 2, ct)) return (-1, Array.Empty<byte>());
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(a),
+            Encoding.UTF8.GetBytes(b)
+        );
+    }
+
+    private static async Task<(bool fin, int opcode, byte[] payload)> ReadFrameAsync(NetworkStream stream, byte[] scratch, CancellationToken ct)
+    {
+        if (!await ReadExactAsync(stream, scratch, 2, ct)) return (true, -1, Array.Empty<byte>());
+        var fin = (scratch[0] & 0x80) != 0;
         var opcode = scratch[0] & 0x0F;
         var masked = (scratch[1] & 0x80) != 0;
         long len = scratch[1] & 0x7F;
         if (len == 126)
         {
-            if (!await ReadExactAsync(stream, scratch, 2, ct)) return (-1, Array.Empty<byte>());
+            if (!await ReadExactAsync(stream, scratch, 2, ct)) return (true, -1, Array.Empty<byte>());
             len = (scratch[0] << 8) | scratch[1];
         }
         else if (len == 127)
         {
-            if (!await ReadExactAsync(stream, scratch, 8, ct)) return (-1, Array.Empty<byte>());
-            return (-1, Array.Empty<byte>()); // Control/command messages > 64KB rejected
+            if (!await ReadExactAsync(stream, scratch, 8, ct)) return (true, -1, Array.Empty<byte>());
+            return (true, -1, Array.Empty<byte>()); // Control/command messages > 64KB rejected
         }
 
         var mask = new byte[4];
-        if (masked && !await ReadExactAsync(stream, mask, 4, ct)) return (-1, Array.Empty<byte>());
+        if (masked && !await ReadExactAsync(stream, mask, 4, ct)) return (true, -1, Array.Empty<byte>());
 
-        if (len > 65536) return (-1, Array.Empty<byte>());
+        if (len > 65536) return (true, -1, Array.Empty<byte>());
         var payload = new byte[len];
-        if (len > 0 && !await ReadExactAsync(stream, payload, (int)len, ct)) return (-1, Array.Empty<byte>());
+        if (len > 0 && !await ReadExactAsync(stream, payload, (int)len, ct)) return (true, -1, Array.Empty<byte>());
         if (masked)
         {
             for (var i = 0; i < payload.Length; i++) payload[i] ^= mask[i % 4];
         }
-        return (opcode, payload);
+        return (fin, opcode, payload);
     }
 
     private static async Task<bool> ReadExactAsync(NetworkStream stream, byte[] buf, int count, CancellationToken ct)

@@ -17,11 +17,13 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -194,8 +196,17 @@ class HaosClient(
     service: String,
     serviceDataJson: String? = null
   ): String {
-    val dataSegment = if (!serviceDataJson.isNullOrBlank()) ""","service_data":$serviceDataJson""" else ""
-    return """{"id":$id,"type":"call_service","domain":"$domain","service":"$service"$dataSegment,"target":{"entity_id":"$entityId"}}"""
+    val parsedData = serviceDataJson?.takeIf { it.isNotBlank() }?.let { raw ->
+      runCatching { json.parseToJsonElement(raw) }.getOrNull()
+    }
+    return buildJsonObject {
+      put("id", id)
+      put("type", "call_service")
+      put("domain", domain.trim())
+      put("service", service.trim())
+      if (parsedData != null) put("service_data", parsedData)
+      put("target", buildJsonObject { put("entity_id", entityId.trim()) })
+    }.toString()
   }
 
   fun callServiceWithData(entityId: String, domain: String, service: String, serviceDataJson: String?) {

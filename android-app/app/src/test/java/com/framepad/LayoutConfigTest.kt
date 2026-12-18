@@ -1,9 +1,11 @@
 package com.framepad
 
+import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.LayoutPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,5 +66,20 @@ class LayoutConfigTest {
     )
     assertEquals(listOf(DashboardWidgetType.CLOCK_ENV), LayoutConfigHelper.anchorWidgets(cfg, FloatingAnchor.TOP_LEFT))
     assertEquals(listOf(DashboardWidgetType.NAS_TEMPS, DashboardWidgetType.PVE_NODES_DETAIL), LayoutConfigHelper.anchorWidgets(cfg, FloatingAnchor.BOTTOM_RIGHT))
+  }
+
+  @Test
+  fun `layout presets configure mode split ratio and widgets consistently`() {
+    val base = FramePadConfig()
+    val floating = LayoutConfigHelper.applyPreset(base, LayoutPreset.FLOATING_IMMERSIVE)
+    assertEquals(DashboardLayoutMode.FLOATING, floating.layoutMode)
+    assertEquals(0.42f, floating.floatingBgAlpha, 0.001f)
+    assertEquals(1.0f, floating.floatingCardScale, 0.001f)
+
+    val ops = LayoutConfigHelper.applyPreset(base, LayoutPreset.OPS_WALL)
+    assertEquals(DashboardLayoutMode.STACKED, ops.layoutMode)
+    assertEquals(0.47f, ops.frameSplitRatio, 0.001f)
+    assertTrue(ops.stackedAutoRotateEnabled)
+    assertTrue(LayoutConfigHelper.resolveStackedWidgets(ops).contains(DashboardWidgetType.PVE_NODES_DETAIL))
   }
 }

@@ -170,6 +170,9 @@ class ServerSyncClient(
     val candidates = normalizeAdminCandidates(serverUrl)
     if (candidates.isEmpty()) return@withContext Result.failure(IllegalArgumentException("服务端地址为空"))
     val exportCfg = config.copy(
+      photoHiddenUrlsJson = "[]",
+      photoFavoritesJson = "[]",
+      customEventsJson = "[]",
       serverSyncEnabled = false,
       serverSyncUrl = "",
       serverDeviceId = "",
@@ -221,6 +224,9 @@ class ServerSyncClient(
       remote: FramePadConfig,
       serverRevision: Int
     ): FramePadConfig = remote.copy(
+      photoHiddenUrlsJson = remote.photoHiddenUrlsJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.photoHiddenUrlsJson,
+      photoFavoritesJson = remote.photoFavoritesJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.photoFavoritesJson,
+      customEventsJson = remote.customEventsJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.customEventsJson,
       serverSyncEnabled = local.serverSyncEnabled || remote.serverSyncEnabled,
       serverSyncUrl = local.serverSyncUrl.ifBlank { remote.serverSyncUrl },
       serverDeviceId = local.serverDeviceId.ifBlank { remote.serverDeviceId },

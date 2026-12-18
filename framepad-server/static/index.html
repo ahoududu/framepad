@@ -126,10 +126,21 @@
         </div>
         <div class="actions">
           <button onclick="loadDevices()">刷新设备状态</button>
+          <a href="#" onclick="downloadDevicesBundle(); return false;"><button type="button">导出备份</button></a>
+          <label style="margin:0"><input type="file" id="devBundleFile" accept=".json,application/json" style="display:none" onchange="importDevicesBundle(this.files[0])"><button type="button" onclick="document.getElementById('devBundleFile').click()">导入备份</button></label>
           <button class="primary" onclick="openNewDeviceEditor()">+ 新增平板档案</button>
         </div>
       </div>
       <div id="deviceList"></div>
+      <div class="row" style="margin-top:12px;align-items:end">
+        <div>
+          <label>服务端滚动快照回滚（每次改动自动保留最近 20 份）</label>
+          <select id="dev_snapshot_sel"><option value="">选择历史快照...</option></select>
+        </div>
+        <div>
+          <button class="danger" onclick="restoreSelectedSnapshot()">回滚到所选快照</button>
+        </div>
+      </div>
     </div>
 
     <div class="card hidden" id="deviceEditorCard" style="margin-top:14px">
@@ -157,6 +168,13 @@
         <div><label>壁挂访客只读锁 (guestLockEnabled)</label>
           <select id="dev_ovr_lock"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
         </div>
+      </div>
+      <label>快捷套用布局预设（自动填入下方差异 JSON，可再微调）</label>
+      <div class="actions" style="margin-top:6px;margin-bottom:6px">
+        <button type="button" class="sm" onclick="applyPresetToOvr('balanced')">均衡运维 (堆叠 57%)</button>
+        <button type="button" class="sm" onclick="applyPresetToOvr('floating')">沉浸画框 + 四角浮动</button>
+        <button type="button" class="sm" onclick="applyPresetToOvr('home')">极简家居中控</button>
+        <button type="button" class="sm" onclick="applyPresetToOvr('ops')">运维监控大屏 (轮换)</button>
       </div>
       <label>完整差异覆盖 JSON（`overrides`，支持 FramePadConfig 任意字段，保存前自动合并上方表单项）</label>
       <textarea id="dev_ovr_json" style="min-height:140px"></textarea>
@@ -682,6 +700,7 @@ function renderDevicesTab() {
             <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
             <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
             <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm" onclick="cloneDevice('${d.id}')">克隆</button>
             <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
           </div>
         </div>
@@ -703,6 +722,124 @@ function renderDevicesTab() {
   document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
   document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
   document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+
+  const snaps = DEV_STATE.snapshots || [];
+  const snapSel = document.getElementById("dev_snapshot_sel");
+  snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
+    snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+}
+
+const LAYOUT_PRESETS = {
+  balanced: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.57,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,CALENDAR_AGENDA,PC_OVERVIEW,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  },
+  floating: {
+    layoutMode: "FLOATING",
+    floatingBgAlpha: 0.42,
+    floatingCardScale: 1.0,
+    floatingAutoRotate: true,
+    floatingShowPhotoMeta: true,
+    floatingTopLeftCsv: "CLOCK_ENV",
+    floatingTopRightCsv: "CALENDAR_AGENDA",
+    floatingBottomLeftCsv: "NAS_TEMPS,NAS_VOLUMES",
+    floatingBottomRightCsv: "PVE_CLUSTER,NAS_OVERVIEW,PC_OVERVIEW"
+  },
+  home: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.58,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,HAOS_ENV,ENERGY_POWER,CALENDAR_AGENDA",
+    showCalendarCard: true
+  },
+  ops: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.47,
+    stackedAutoRotateEnabled: true,
+    stackedPinnedCount: 2,
+    stackedRotatePageSize: 3,
+    widgetRotateIntervalSec: 10,
+    stackedWidgetOrderCsv: "CLOCK_ENV,PC_OVERVIEW,PVE_NODES_DETAIL,NAS_TEMPS,NAS_VOLUMES,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  }
+};
+
+function applyPresetToOvr(key) {
+  const preset = LAYOUT_PRESETS[key];
+  if (!preset) return;
+  let cur = {};
+  try { cur = JSON.parse(document.getElementById("dev_ovr_json").value || "{}"); } catch {}
+  Object.assign(cur, preset);
+  document.getElementById("dev_ovr_json").value = JSON.stringify(cur, null, 2);
+  toast(`已填入「${key}」布局预设，点击保存即可生效`);
+}
+
+async function cloneDevice(srcId) {
+  const dstId = prompt(`请输入新设备档案 ID（将从 ${srcId} 克隆差异配置）：`);
+  if (!dstId || !dstId.trim()) return;
+  const res = await fetchJson("/api/devices/clone", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ src_id: srcId, dst_id: dstId.trim() })
+  });
+  if (res.ok) {
+    toast(`已克隆生成档案 ${res.device.id}`);
+    loadDevices();
+  } else {
+    toast("克隆失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function downloadDevicesBundle() {
+  const data = await fetchJson("/api/devices/export");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `framepad-devices-backup.json`;
+  a.click();
+}
+
+async function importDevicesBundle(file) {
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+    const res = await fetchJson("/api/devices/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(obj)
+    });
+    if (res.ok) {
+      toast(`已导入 ${res.devices_count} 台设备档案` + ((res.warnings||[]).length ? `，提示：${res.warnings[0]}` : ""));
+      loadDevices();
+    } else {
+      toast("导入失败: " + (res.error || "未知错误"), true);
+    }
+  } catch (e) {
+    toast("JSON 解析失败: " + e.message, true);
+  }
+}
+
+async function restoreSelectedSnapshot() {
+  const snap = document.getElementById("dev_snapshot_sel").value;
+  if (!snap) { toast("请先选择一个历史快照", true); return; }
+  if (!confirm(`确定回滚到快照 ${snap} 吗？（当前配置会先自动留档）`)) return;
+  const res = await fetchJson("/api/devices/restore", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ snapshot: snap })
+  });
+  if (res.ok) {
+    toast(`已成功回滚至 ${snap}`);
+    loadDevices();
+  } else {
+    toast("回滚失败: " + (res.error || "未知错误"), true);
+  }
 }
 
 function openNewDeviceEditor() {
@@ -790,7 +927,9 @@ async function saveDeviceProfile(pushNow) {
   });
   if (res.ok) {
     const pr = res.push_result || {};
-    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    const warn = (res.warnings || []).join("；");
+    const baseMsg = pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`;
+    toast(warn ? `${baseMsg}（校验修正：${warn}）` : baseMsg);
     closeDeviceEditor();
     loadDevices();
   } else {
@@ -950,6 +1089,7 @@ function renderDevicesTab() {
             <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
             <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
             <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm" onclick="cloneDevice('${d.id}')">克隆</button>
             <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
           </div>
         </div>
@@ -971,6 +1111,124 @@ function renderDevicesTab() {
   document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
   document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
   document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+
+  const snaps = DEV_STATE.snapshots || [];
+  const snapSel = document.getElementById("dev_snapshot_sel");
+  snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
+    snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+}
+
+const LAYOUT_PRESETS = {
+  balanced: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.57,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,CALENDAR_AGENDA,PC_OVERVIEW,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  },
+  floating: {
+    layoutMode: "FLOATING",
+    floatingBgAlpha: 0.42,
+    floatingCardScale: 1.0,
+    floatingAutoRotate: true,
+    floatingShowPhotoMeta: true,
+    floatingTopLeftCsv: "CLOCK_ENV",
+    floatingTopRightCsv: "CALENDAR_AGENDA",
+    floatingBottomLeftCsv: "NAS_TEMPS,NAS_VOLUMES",
+    floatingBottomRightCsv: "PVE_CLUSTER,NAS_OVERVIEW,PC_OVERVIEW"
+  },
+  home: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.58,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,HAOS_ENV,ENERGY_POWER,CALENDAR_AGENDA",
+    showCalendarCard: true
+  },
+  ops: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.47,
+    stackedAutoRotateEnabled: true,
+    stackedPinnedCount: 2,
+    stackedRotatePageSize: 3,
+    widgetRotateIntervalSec: 10,
+    stackedWidgetOrderCsv: "CLOCK_ENV,PC_OVERVIEW,PVE_NODES_DETAIL,NAS_TEMPS,NAS_VOLUMES,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  }
+};
+
+function applyPresetToOvr(key) {
+  const preset = LAYOUT_PRESETS[key];
+  if (!preset) return;
+  let cur = {};
+  try { cur = JSON.parse(document.getElementById("dev_ovr_json").value || "{}"); } catch {}
+  Object.assign(cur, preset);
+  document.getElementById("dev_ovr_json").value = JSON.stringify(cur, null, 2);
+  toast(`已填入「${key}」布局预设，点击保存即可生效`);
+}
+
+async function cloneDevice(srcId) {
+  const dstId = prompt(`请输入新设备档案 ID（将从 ${srcId} 克隆差异配置）：`);
+  if (!dstId || !dstId.trim()) return;
+  const res = await fetchJson("/api/devices/clone", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ src_id: srcId, dst_id: dstId.trim() })
+  });
+  if (res.ok) {
+    toast(`已克隆生成档案 ${res.device.id}`);
+    loadDevices();
+  } else {
+    toast("克隆失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function downloadDevicesBundle() {
+  const data = await fetchJson("/api/devices/export");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `framepad-devices-backup.json`;
+  a.click();
+}
+
+async function importDevicesBundle(file) {
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+    const res = await fetchJson("/api/devices/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(obj)
+    });
+    if (res.ok) {
+      toast(`已导入 ${res.devices_count} 台设备档案` + ((res.warnings||[]).length ? `，提示：${res.warnings[0]}` : ""));
+      loadDevices();
+    } else {
+      toast("导入失败: " + (res.error || "未知错误"), true);
+    }
+  } catch (e) {
+    toast("JSON 解析失败: " + e.message, true);
+  }
+}
+
+async function restoreSelectedSnapshot() {
+  const snap = document.getElementById("dev_snapshot_sel").value;
+  if (!snap) { toast("请先选择一个历史快照", true); return; }
+  if (!confirm(`确定回滚到快照 ${snap} 吗？（当前配置会先自动留档）`)) return;
+  const res = await fetchJson("/api/devices/restore", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ snapshot: snap })
+  });
+  if (res.ok) {
+    toast(`已成功回滚至 ${snap}`);
+    loadDevices();
+  } else {
+    toast("回滚失败: " + (res.error || "未知错误"), true);
+  }
 }
 
 function openNewDeviceEditor() {
@@ -1058,7 +1316,9 @@ async function saveDeviceProfile(pushNow) {
   });
   if (res.ok) {
     const pr = res.push_result || {};
-    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    const warn = (res.warnings || []).join("；");
+    const baseMsg = pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`;
+    toast(warn ? `${baseMsg}（校验修正：${warn}）` : baseMsg);
     closeDeviceEditor();
     loadDevices();
   } else {
@@ -1233,6 +1493,7 @@ function renderDevicesTab() {
             <button class="sm" onclick="sendDevCmd('${d.id}','toggle_night_clock')">纯时钟</button>
             <button class="sm" onclick="sendDevCmd('${d.id}','clean_lock')">擦屏锁</button>
             <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
+            <button class="sm" onclick="cloneDevice('${d.id}')">克隆</button>
             <button class="sm danger" onclick="deleteDevice('${d.id}')">删除</button>
           </div>
         </div>
@@ -1254,6 +1515,124 @@ function renderDevicesTab() {
   document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
   document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
   document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+
+  const snaps = DEV_STATE.snapshots || [];
+  const snapSel = document.getElementById("dev_snapshot_sel");
+  snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
+    snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+}
+
+const LAYOUT_PRESETS = {
+  balanced: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.57,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,CALENDAR_AGENDA,PC_OVERVIEW,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  },
+  floating: {
+    layoutMode: "FLOATING",
+    floatingBgAlpha: 0.42,
+    floatingCardScale: 1.0,
+    floatingAutoRotate: true,
+    floatingShowPhotoMeta: true,
+    floatingTopLeftCsv: "CLOCK_ENV",
+    floatingTopRightCsv: "CALENDAR_AGENDA",
+    floatingBottomLeftCsv: "NAS_TEMPS,NAS_VOLUMES",
+    floatingBottomRightCsv: "PVE_CLUSTER,NAS_OVERVIEW,PC_OVERVIEW"
+  },
+  home: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.58,
+    stackedAutoRotateEnabled: false,
+    stackedWidgetOrderCsv: "CLOCK_ENV,HAOS_ENV,ENERGY_POWER,CALENDAR_AGENDA",
+    showCalendarCard: true
+  },
+  ops: {
+    layoutMode: "STACKED",
+    stackedFramePosition: "LEFT",
+    frameSplitRatio: 0.47,
+    stackedAutoRotateEnabled: true,
+    stackedPinnedCount: 2,
+    stackedRotatePageSize: 3,
+    widgetRotateIntervalSec: 10,
+    stackedWidgetOrderCsv: "CLOCK_ENV,PC_OVERVIEW,PVE_NODES_DETAIL,NAS_TEMPS,NAS_VOLUMES,PVE_CLUSTER,NAS_OVERVIEW",
+    showCalendarCard: true, showPcCard: true, showPveCard: true, showOmvCard: true
+  }
+};
+
+function applyPresetToOvr(key) {
+  const preset = LAYOUT_PRESETS[key];
+  if (!preset) return;
+  let cur = {};
+  try { cur = JSON.parse(document.getElementById("dev_ovr_json").value || "{}"); } catch {}
+  Object.assign(cur, preset);
+  document.getElementById("dev_ovr_json").value = JSON.stringify(cur, null, 2);
+  toast(`已填入「${key}」布局预设，点击保存即可生效`);
+}
+
+async function cloneDevice(srcId) {
+  const dstId = prompt(`请输入新设备档案 ID（将从 ${srcId} 克隆差异配置）：`);
+  if (!dstId || !dstId.trim()) return;
+  const res = await fetchJson("/api/devices/clone", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ src_id: srcId, dst_id: dstId.trim() })
+  });
+  if (res.ok) {
+    toast(`已克隆生成档案 ${res.device.id}`);
+    loadDevices();
+  } else {
+    toast("克隆失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function downloadDevicesBundle() {
+  const data = await fetchJson("/api/devices/export");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `framepad-devices-backup.json`;
+  a.click();
+}
+
+async function importDevicesBundle(file) {
+  if (!file) return;
+  try {
+    const obj = JSON.parse(await file.text());
+    const res = await fetchJson("/api/devices/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(obj)
+    });
+    if (res.ok) {
+      toast(`已导入 ${res.devices_count} 台设备档案` + ((res.warnings||[]).length ? `，提示：${res.warnings[0]}` : ""));
+      loadDevices();
+    } else {
+      toast("导入失败: " + (res.error || "未知错误"), true);
+    }
+  } catch (e) {
+    toast("JSON 解析失败: " + e.message, true);
+  }
+}
+
+async function restoreSelectedSnapshot() {
+  const snap = document.getElementById("dev_snapshot_sel").value;
+  if (!snap) { toast("请先选择一个历史快照", true); return; }
+  if (!confirm(`确定回滚到快照 ${snap} 吗？（当前配置会先自动留档）`)) return;
+  const res = await fetchJson("/api/devices/restore", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ snapshot: snap })
+  });
+  if (res.ok) {
+    toast(`已成功回滚至 ${snap}`);
+    loadDevices();
+  } else {
+    toast("回滚失败: " + (res.error || "未知错误"), true);
+  }
 }
 
 function openNewDeviceEditor() {
@@ -1341,7 +1720,9 @@ async function saveDeviceProfile(pushNow) {
   });
   if (res.ok) {
     const pr = res.push_result || {};
-    toast(pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`);
+    const warn = (res.warnings || []).join("；");
+    const baseMsg = pushNow ? (pr.pushed ? `已保存并实时推送到 ${pr.target}` : `已保存 (v${res.device.revision})，等待平板下次心跳拉取`) : `已保存档案 (v${res.device.revision})`;
+    toast(warn ? `${baseMsg}（校验修正：${warn}）` : baseMsg);
     closeDeviceEditor();
     loadDevices();
   } else {

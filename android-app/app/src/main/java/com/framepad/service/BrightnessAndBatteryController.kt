@@ -34,7 +34,7 @@ object BrightnessScheduler {
     val hour = now.hour
     val dayStart = config.dayStartHour.coerceIn(5, 11)
     val eveningStart = config.eveningStartHour.coerceIn(16, 22)
-    val nightStart = config.nightStartHour.coerceIn(21, 23)
+    val nightStart = config.nightStartHour.coerceIn((eveningStart + 1).coerceAtMost(23), 23)
 
     val inDay = hour in dayStart until eveningStart
     val inEvening = hour in eveningStart until nightStart
@@ -52,6 +52,7 @@ object BrightnessScheduler {
       haosOccupied == false -> false
       haosOccupied == true -> true
       !autoScheduleEnabled -> true
+      config.autoNightClockMode -> true
       else -> inDay || inEvening
     }
     return ScheduleDecision(fraction, keepAwake, label, inNight)

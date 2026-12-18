@@ -228,6 +228,7 @@ internal fun FloatingOverlayLayer(
 ) {
   val cfg = state.config
   val glassAlpha = cfg.floatingBgAlpha.coerceIn(0.15f, 0.80f)
+  val cardScale = cfg.floatingCardScale.coerceIn(0.80f, 1.30f)
   val glassBg = Color(0xFF0A101F).copy(alpha = glassAlpha)
   val glassBorder = Color.White.copy(alpha = (glassAlpha * 0.35f).coerceIn(0.10f, 0.28f))
 
@@ -236,8 +237,8 @@ internal fun FloatingOverlayLayer(
       .fillMaxSize()
       .padding(horizontal = 16.dp, vertical = 14.dp)
   ) {
-    val maxCornerWidth = (maxWidth * 0.38f).coerceIn(220.dp, 350.dp)
-    val maxCornerHeight = (maxHeight * 0.56f).coerceIn(180.dp, 460.dp)
+    val maxCornerWidth = (maxWidth * 0.38f * cardScale).coerceIn(190.dp, 440.dp)
+    val maxCornerHeight = (maxHeight * 0.56f * cardScale).coerceIn(160.dp, 540.dp)
 
     FloatingAnchorSlot(
       anchor = FloatingAnchor.TOP_LEFT,

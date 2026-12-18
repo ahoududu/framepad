@@ -19,6 +19,8 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.security.MessageDigest
+import java.util.UUID
 
 class ConfigWebServer(
   private val port: Int = 18080,
@@ -28,6 +30,7 @@ class ConfigWebServer(
   private val onCommand: ((String, Map<String, String>) -> Unit)? = null
 ) {
   private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true }
+  private val sessionCsrfToken = UUID.randomUUID().toString()
   private var serverSocket: ServerSocket? = null
   private var job: Job? = null
 
@@ -82,11 +85,20 @@ class ConfigWebServer(
         ?.toIntOrNull()
         ?: 0
 
+      if (contentLength > 524_288) {
+        writeJsonResponse(sock, """{"ok":false,"error":"payload too large"}""", 413)
+        return
+      }
+
       if (requestLine.startsWith("GET /favicon.ico")) {
         val out = sock.getOutputStream()
         out.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
         out.flush()
       } else if (requestLine.startsWith("POST /api/command")) {
+        if (!isAuthorized(lines, null)) {
+          writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
+          return
+        }
         val body = readBody(input, contentLength)
         runCatching {
           val cmdReq = json.decodeFromString<RemoteCommandBody>(body)
@@ -97,6 +109,10 @@ class ConfigWebServer(
           writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid command"}"}""", 400)
         }
       } else if (requestLine.startsWith("POST /api/config")) {
+        if (!isAuthorized(lines, null)) {
+          writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
+          return
+        }
         val body = readBody(input, contentLength)
         runCatching {
           val cur = getConfig()
@@ -116,6 +132,10 @@ class ConfigWebServer(
       } else if (requestLine.startsWith("POST /save")) {
         val body = readBody(input, contentLength)
         val params = parseForm(body)
+        if (!isAuthorized(lines, params["_csrf"])) {
+          writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
+          return
+        }
         val cur = getConfig()
         val proto = params["photoProtocol"]?.let { runCatching { PhotoProtocol.valueOf(it) }.getOrNull() } ?: cur.photoProtocol
         val sort = params["photoSortOrder"]?.let { runCatching { PhotoSortOrder.valueOf(it) }.getOrNull() } ?: cur.photoSortOrder
@@ -177,13 +197,24 @@ class ConfigWebServer(
           floatingBottomLeftCsv = params["floatingBottomLeftCsv"] ?: cur.floatingBottomLeftCsv,
           floatingBottomRightCsv = params["floatingBottomRightCsv"] ?: cur.floatingBottomRightCsv,
           floatingBgAlpha = params["floatingBgAlpha"]?.toFloatOrNull() ?: cur.floatingBgAlpha,
+          floatingCardScale = params["floatingCardScale"]?.toFloatOrNull() ?: cur.floatingCardScale,
           floatingAutoRotate = params["floatingAutoRotate"] == "on",
           floatingShowPhotoMeta = params["floatingShowPhotoMeta"] == "on",
-          guestLockEnabled = params["guestLockEnabled"] == "on"
+          guestLockEnabled = params["guestLockEnabled"] == "on",
+          serverSyncEnabled = params["serverSyncEnabled"] == "on",
+          serverSyncUrl = params["serverSyncUrl"] ?: cur.serverSyncUrl,
+          serverDeviceId = params["serverDeviceId"] ?: cur.serverDeviceId,
+          serverSyncToken = params["serverSyncToken"] ?: cur.serverSyncToken
         )
         saveConfig(updated)
         writeHtmlResponse(sock, renderPage(updated, saved = true))
       } else if (requestLine.startsWith("GET /api/config")) {
+        val querySession = requestLine.substringAfter('?', "").substringBefore(' ')
+          .split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
+        if (!isAuthorized(lines, querySession)) {
+          writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
+          return
+        }
         writeJsonResponse(sock, json.encodeToString(getConfig()), 200)
       } else {
         writeHtmlResponse(sock, renderPage(getConfig(), saved = false))
@@ -191,8 +222,32 @@ class ConfigWebServer(
     }
   }
 
+  private fun isAuthorized(headerLines: List<String>, sessionToken: String?): Boolean {
+    val expectedSync = getConfig().serverSyncToken.trim()
+    if (expectedSync.isEmpty()) return true
+    val providedSync = headerLines
+      .firstOrNull { it.startsWith("X-FramePad-Sync-Token:", ignoreCase = true) }
+      ?.substringAfter(':')
+      ?.trim()
+      .orEmpty()
+    if (fixedTimeEquals(providedSync, expectedSync)) return true
+    val hdrSession = headerLines
+      .firstOrNull { it.startsWith("X-FramePad-Session:", ignoreCase = true) }
+      ?.substringAfter(':')
+      ?.trim()
+      .orEmpty()
+    if (fixedTimeEquals(hdrSession, sessionCsrfToken)) return true
+    if (!sessionToken.isNullOrBlank() && fixedTimeEquals(sessionToken.trim(), sessionCsrfToken)) return true
+    return false
+  }
+
+  private fun fixedTimeEquals(a: String, b: String): Boolean {
+    if (a.isEmpty() || b.isEmpty()) return false
+    return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+  }
+
   private fun readBody(input: BufferedInputStream, contentLength: Int): String {
-    val bodyBytes = ByteArray(contentLength.coerceAtMost(131072))
+    val bodyBytes = ByteArray(contentLength.coerceIn(0, 524_288))
     var offset = 0
     while (offset < bodyBytes.size) {
       val read = input.read(bodyBytes, offset, bodyBytes.size - offset)
@@ -237,7 +292,12 @@ class ConfigWebServer(
   private fun writeJsonResponse(sock: Socket, jsonBody: String, status: Int) {
     val bytes = jsonBody.toByteArray(Charsets.UTF_8)
     val out = sock.getOutputStream()
-    val statusText = if (status == 200) "200 OK" else "400 Bad Request"
+    val statusText = when (status) {
+      200 -> "200 OK"
+      403 -> "403 Forbidden"
+      413 -> "413 Payload Too Large"
+      else -> "400 Bad Request"
+    }
     out.write(
       ("HTTP/1.1 $statusText\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
     )
@@ -284,6 +344,7 @@ class ConfigWebServer(
     val floatRotChecked = if (cfg.floatingAutoRotate) "checked" else ""
     val floatMetaChecked = if (cfg.floatingShowPhotoMeta) "checked" else ""
     val guestChecked = if (cfg.guestLockEnabled) "checked" else ""
+    val syncChecked = if (cfg.serverSyncEnabled) "checked" else ""
     val haos = getHaosOverview()
     fun buildDatalist(id: String, cat: HaosPickerCategory): String {
       val list = haos?.candidatesFor(cat).orEmpty()
@@ -317,7 +378,7 @@ class ConfigWebServer(
       </style></head><body>
       <h2>FramePad 局域网专业配参台</h2>$banner
       <div style='display:flex;gap:10px;align-items:center;flex-wrap:wrap'>
-        <a href='/api/config' download='framepad-config.json'><button type='button' class='sec'>导出 JSON 备份</button></a>
+        <a href='/api/config?session=${esc(sessionCsrfToken)}' download='framepad-config.json'><button type='button' class='sec'>导出 JSON 备份</button></a>
         <label style='margin:0'><input type='file' id='jsonFile' accept='.json,application/json' style='display:none' onchange='importJsonFile(this.files[0])'><button type='button' class='sec' onclick="document.getElementById('jsonFile').click()">导入 JSON 备份</button></label>
         <span id='impMsg' style='font-size:12px;color:#34d399'></span>
       </div>
@@ -327,13 +388,14 @@ class ConfigWebServer(
         try{
           const text = await file.text();
           JSON.parse(text);
-          const res = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:text});
+          const res = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json','X-FramePad-Session':'${esc(sessionCsrfToken)}'}, body:text});
           const data = await res.json();
           if(data.ok){ location.reload(); } else { document.getElementById('impMsg').textContent = '导入失败: ' + (data.error||''); }
         }catch(e){ document.getElementById('impMsg').textContent = 'JSON 无效: ' + e.message; }
       }
       </script>
       <form method='POST' action='/save'>
+        <input type='hidden' name='_csrf' value='${esc(sessionCsrfToken)}'>
         <fieldset><legend>1. Win PC 与 存储 NAS</legend>
           <div class='row'><div><label>Win PC 主机</label><input type='text' name='pcHost' value='${esc(cfg.pcHost)}'></div>
           <div><label>Win PC 端口</label><input type='number' name='pcPort' value='${cfg.pcPort}'></div></div>
@@ -407,10 +469,17 @@ class ConfigWebServer(
             <div><label>浮动左下角组件</label><input type='text' name='floatingBottomLeftCsv' value='${esc(cfg.floatingBottomLeftCsv)}'></div>
             <div><label>浮动右下角组件</label><input type='text' name='floatingBottomRightCsv' value='${esc(cfg.floatingBottomRightCsv)}'></div>
           </div>
-          <label>浮动背景透明度 (0.15~0.80)</label><input type='text' name='floatingBgAlpha' value='${cfg.floatingBgAlpha}'>
+          <div class='row'><div><label>浮动背景透明度 (0.15~0.80)</label><input type='text' name='floatingBgAlpha' value='${cfg.floatingBgAlpha}'></div>
+          <div><label>浮动卡片尺寸缩放 (0.80~1.30)</label><input type='text' name='floatingCardScale' value='${cfg.floatingCardScale}'></div></div>
           <label><input type='checkbox' name='floatingAutoRotate' $floatRotChecked> 浮动多组件角落自动轮换</label>
           <label><input type='checkbox' name='floatingShowPhotoMeta' $floatMetaChecked> 浮动模式显示照片标题与进度</label>
           <label><input type='checkbox' name='guestLockEnabled' $guestChecked> 壁挂访客只读锁（防误删与误改设置）</label>
+        </fieldset>
+        <fieldset><legend>6. 服务端控制中心同步</legend>
+          <label><input type='checkbox' name='serverSyncEnabled' $syncChecked> 启用服务端自动心跳同步</label>
+          <div class='row'><div><label>控制中心地址</label><input type='text' name='serverSyncUrl' value='${esc(cfg.serverSyncUrl)}'></div>
+          <div><label>设备档案 ID</label><input type='text' name='serverDeviceId' value='${esc(cfg.serverDeviceId)}'></div></div>
+          <label>同步鉴权密钥 (sync_token)</label><input type='password' name='serverSyncToken' value='${esc(cfg.serverSyncToken)}'>
         </fieldset>
         <button type='submit'>保存并应用到平板</button>
       </form></body></html>

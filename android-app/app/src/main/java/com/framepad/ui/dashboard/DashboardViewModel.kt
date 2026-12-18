@@ -143,6 +143,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var cachedIcsEvents: List<AgendaEvent> = emptyList()
   private var consecutivePhotoErrors = 0
   private var manualNightClockOverride: Boolean? = null
+  private var manualOverrideNightWindow: Boolean? = null
   private var unoccupiedSinceMs: Long? = null
   private var autoNightByUnoccupied: Boolean = false
   private var lastPcKey: String? = null
@@ -654,6 +655,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     haosOccupied: Boolean?,
     nowMs: Long = System.currentTimeMillis()
   ): Boolean {
+    if (manualNightClockOverride != null && manualOverrideNightWindow != null && decision.isNightWindow != manualOverrideNightWindow) {
+      // Clear manual wake/sleep override once we cross out of that night/day window so subsequent nights automate again.
+      manualNightClockOverride = null
+      manualOverrideNightWindow = null
+    }
     val timeoutMin = cfg.autoNightUnoccupiedMinutes.coerceIn(0, 240)
     if (timeoutMin <= 0 || haosOccupied == null) {
       unoccupiedSinceMs = null
@@ -752,6 +758,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setNightClockMode(enabled: Boolean?) {
     manualNightClockOverride = enabled
+    manualOverrideNightWindow = if (enabled == null) null else _uiState.value.brightnessDecision.isNightWindow
+    if (enabled == false) {
+      unoccupiedSinceMs = System.currentTimeMillis()
+      autoNightByUnoccupied = false
+    }
     val st = _uiState.value
     val active = enabled ?: (st.config.autoNightClockMode && st.brightnessDecision.isNightWindow)
     _uiState.update { it.copy(nightClockMode = active) }

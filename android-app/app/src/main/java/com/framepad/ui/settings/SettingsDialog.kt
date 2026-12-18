@@ -73,6 +73,7 @@ import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.LayoutPreset
 import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
 import kotlinx.coroutines.launch
@@ -101,38 +102,38 @@ fun SettingsDialog(
   onDismiss: () -> Unit
 ) {
   var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
-  var pcHost by remember { mutableStateOf(config.pcHost) }
-  var pcPort by remember { mutableStateOf(config.pcPort.toString()) }
-  var pcMacAddress by remember { mutableStateOf(config.pcMacAddress) }
-  var omvBaseUrl by remember { mutableStateOf(config.omvBaseUrl) }
-  var omvWorkbenchUrl by remember { mutableStateOf(config.omvWorkbenchUrl) }
-  var pollIntervalSec by remember { mutableStateOf(config.pollIntervalSec.toString()) }
-  var pveBaseUrl by remember { mutableStateOf(config.pveBaseUrl) }
-  var pveNode by remember { mutableStateOf(config.pveNode) }
-  var pveToken by remember { mutableStateOf(config.pveToken) }
-  var pveSelfSigned by remember { mutableStateOf(config.pveTrustSelfSigned) }
-  var photoProtocol by remember { mutableStateOf(config.photoProtocol) }
-  var photoSortOrder by remember { mutableStateOf(config.photoSortOrder) }
-  var photoScaleMode by remember { mutableStateOf(config.photoScaleMode) }
-  var photoSourceUrl by remember { mutableStateOf(config.photoSourceUrl) }
-  var photoUsername by remember { mutableStateOf(config.photoUsername) }
-  var photoPassword by remember { mutableStateOf(config.photoPassword) }
-  var photoIntervalSec by remember { mutableStateOf(config.photoIntervalSec.toString()) }
-  var photoIncludeVideos by remember { mutableStateOf(config.photoIncludeVideos) }
-  var photoVideoMuted by remember { mutableStateOf(config.photoVideoMuted) }
-  var photoVideoMaxSec by remember { mutableStateOf(config.photoVideoMaxSec.toString()) }
-  var photoFilterText by remember { mutableStateOf(config.photoFilterText) }
-  var icsUrl by remember { mutableStateOf(config.icsUrl) }
-  var haosBaseUrl by remember { mutableStateOf(config.haosBaseUrl) }
-  var haosToken by remember { mutableStateOf(config.haosToken) }
-  var haosEntityIds by remember { mutableStateOf(config.haosEntityIds) }
-  var haosTempEntityId by remember { mutableStateOf(config.haosTempEntityId) }
-  var haosHumidityEntityId by remember { mutableStateOf(config.haosHumidityEntityId) }
-  var haosOutdoorTempEntityId by remember { mutableStateOf(config.haosOutdoorTempEntityId) }
-  var haosWeatherEntityId by remember { mutableStateOf(config.haosWeatherEntityId) }
-  var haosOccupancyEntityId by remember { mutableStateOf(config.haosOccupancyEntityId) }
-  var haosChargerSwitchId by remember { mutableStateOf(config.haosChargerSwitchId) }
-  var haosFloorplanYaml by remember { mutableStateOf(config.haosFloorplanYaml) }
+  var pcHost by remember(config) { mutableStateOf(config.pcHost) }
+  var pcPort by remember(config) { mutableStateOf(config.pcPort.toString()) }
+  var pcMacAddress by remember(config) { mutableStateOf(config.pcMacAddress) }
+  var omvBaseUrl by remember(config) { mutableStateOf(config.omvBaseUrl) }
+  var omvWorkbenchUrl by remember(config) { mutableStateOf(config.omvWorkbenchUrl) }
+  var pollIntervalSec by remember(config) { mutableStateOf(config.pollIntervalSec.toString()) }
+  var pveBaseUrl by remember(config) { mutableStateOf(config.pveBaseUrl) }
+  var pveNode by remember(config) { mutableStateOf(config.pveNode) }
+  var pveToken by remember(config) { mutableStateOf(config.pveToken) }
+  var pveSelfSigned by remember(config) { mutableStateOf(config.pveTrustSelfSigned) }
+  var photoProtocol by remember(config) { mutableStateOf(config.photoProtocol) }
+  var photoSortOrder by remember(config) { mutableStateOf(config.photoSortOrder) }
+  var photoScaleMode by remember(config) { mutableStateOf(config.photoScaleMode) }
+  var photoSourceUrl by remember(config) { mutableStateOf(config.photoSourceUrl) }
+  var photoUsername by remember(config) { mutableStateOf(config.photoUsername) }
+  var photoPassword by remember(config) { mutableStateOf(config.photoPassword) }
+  var photoIntervalSec by remember(config) { mutableStateOf(config.photoIntervalSec.toString()) }
+  var photoIncludeVideos by remember(config) { mutableStateOf(config.photoIncludeVideos) }
+  var photoVideoMuted by remember(config) { mutableStateOf(config.photoVideoMuted) }
+  var photoVideoMaxSec by remember(config) { mutableStateOf(config.photoVideoMaxSec.toString()) }
+  var photoFilterText by remember(config) { mutableStateOf(config.photoFilterText) }
+  var icsUrl by remember(config) { mutableStateOf(config.icsUrl) }
+  var haosBaseUrl by remember(config) { mutableStateOf(config.haosBaseUrl) }
+  var haosToken by remember(config) { mutableStateOf(config.haosToken) }
+  var haosEntityIds by remember(config) { mutableStateOf(config.haosEntityIds) }
+  var haosTempEntityId by remember(config) { mutableStateOf(config.haosTempEntityId) }
+  var haosHumidityEntityId by remember(config) { mutableStateOf(config.haosHumidityEntityId) }
+  var haosOutdoorTempEntityId by remember(config) { mutableStateOf(config.haosOutdoorTempEntityId) }
+  var haosWeatherEntityId by remember(config) { mutableStateOf(config.haosWeatherEntityId) }
+  var haosOccupancyEntityId by remember(config) { mutableStateOf(config.haosOccupancyEntityId) }
+  var haosChargerSwitchId by remember(config) { mutableStateOf(config.haosChargerSwitchId) }
+  var haosFloorplanYaml by remember(config) { mutableStateOf(config.haosFloorplanYaml) }
   var liveHaosOverview by remember(haosOverview) { mutableStateOf(haosOverview) }
   var activeHaosPicker by remember { mutableStateOf<HaosPickerField?>(null) }
   var showHaosLogin by remember { mutableStateOf(false) }
@@ -141,31 +142,31 @@ fun SettingsDialog(
   var haosFetching by remember { mutableStateOf(false) }
   var haosFetchMsg by remember { mutableStateOf<String?>(null) }
   val uiScope = rememberCoroutineScope()
-  var autoBrightness by remember { mutableStateOf(config.autoBrightnessSchedule) }
-  var autoNightClockMode by remember { mutableStateOf(config.autoNightClockMode) }
-  var autoNightUnoccupiedMinutes by remember { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
-  var dayStartHour by remember { mutableStateOf(config.dayStartHour.toString()) }
-  var dayBrightnessPct by remember { mutableStateOf(config.dayBrightnessPct.toString()) }
-  var eveningStartHour by remember { mutableStateOf(config.eveningStartHour.toString()) }
-  var eveningBrightnessPct by remember { mutableStateOf(config.eveningBrightnessPct.toString()) }
-  var nightStartHour by remember { mutableStateOf(config.nightStartHour.toString()) }
-  var nightBrightnessPct by remember { mutableStateOf(config.nightBrightnessPct.toString()) }
-  var batteryProtection by remember { mutableStateOf(config.batteryProtectionEnabled) }
-  var batteryMinPct by remember { mutableStateOf(config.batteryMinPct.toString()) }
-  var batteryMaxPct by remember { mutableStateOf(config.batteryMaxPct.toString()) }
-  var keepScreenOn by remember { mutableStateOf(config.keepScreenOn) }
-  var frameSplitRatio by remember { mutableFloatStateOf(config.frameSplitRatio) }
-  var showCalendarCard by remember { mutableStateOf(config.showCalendarCard) }
-  var showPcCard by remember { mutableStateOf(config.showPcCard) }
-  var showPveCard by remember { mutableStateOf(config.showPveCard) }
-  var showOmvCard by remember { mutableStateOf(config.showOmvCard) }
-  var showSparklines by remember { mutableStateOf(config.showSparklines) }
-  var cpuAlertThresholdPct by remember { mutableStateOf(config.cpuAlertThresholdPct.toString()) }
-  var tempAlertThresholdC by remember { mutableStateOf(config.tempAlertThresholdC.toString()) }
-  var diskAlertThresholdPct by remember { mutableStateOf(config.diskAlertThresholdPct.toString()) }
+  var autoBrightness by remember(config) { mutableStateOf(config.autoBrightnessSchedule) }
+  var autoNightClockMode by remember(config) { mutableStateOf(config.autoNightClockMode) }
+  var autoNightUnoccupiedMinutes by remember(config) { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
+  var dayStartHour by remember(config) { mutableStateOf(config.dayStartHour.toString()) }
+  var dayBrightnessPct by remember(config) { mutableStateOf(config.dayBrightnessPct.toString()) }
+  var eveningStartHour by remember(config) { mutableStateOf(config.eveningStartHour.toString()) }
+  var eveningBrightnessPct by remember(config) { mutableStateOf(config.eveningBrightnessPct.toString()) }
+  var nightStartHour by remember(config) { mutableStateOf(config.nightStartHour.toString()) }
+  var nightBrightnessPct by remember(config) { mutableStateOf(config.nightBrightnessPct.toString()) }
+  var batteryProtection by remember(config) { mutableStateOf(config.batteryProtectionEnabled) }
+  var batteryMinPct by remember(config) { mutableStateOf(config.batteryMinPct.toString()) }
+  var batteryMaxPct by remember(config) { mutableStateOf(config.batteryMaxPct.toString()) }
+  var keepScreenOn by remember(config) { mutableStateOf(config.keepScreenOn) }
+  var frameSplitRatio by remember(config) { mutableFloatStateOf(config.frameSplitRatio) }
+  var showCalendarCard by remember(config) { mutableStateOf(config.showCalendarCard) }
+  var showPcCard by remember(config) { mutableStateOf(config.showPcCard) }
+  var showPveCard by remember(config) { mutableStateOf(config.showPveCard) }
+  var showOmvCard by remember(config) { mutableStateOf(config.showOmvCard) }
+  var showSparklines by remember(config) { mutableStateOf(config.showSparklines) }
+  var cpuAlertThresholdPct by remember(config) { mutableStateOf(config.cpuAlertThresholdPct.toString()) }
+  var tempAlertThresholdC by remember(config) { mutableStateOf(config.tempAlertThresholdC.toString()) }
+  var diskAlertThresholdPct by remember(config) { mutableStateOf(config.diskAlertThresholdPct.toString()) }
 
-  var layoutMode by remember { mutableStateOf(config.layoutMode) }
-  var stackedFramePosition by remember { mutableStateOf(config.stackedFramePosition) }
+  var layoutMode by remember(config) { mutableStateOf(config.layoutMode) }
+  var stackedFramePosition by remember(config) { mutableStateOf(config.stackedFramePosition) }
   val initialActiveStacked = remember(config) {
     LayoutConfigHelper.resolveStackedWidgets(config)
   }
@@ -175,22 +176,23 @@ fun SettingsDialog(
   var stackedEnabledSet by remember(config.stackedWidgetOrderCsv) {
     mutableStateOf(initialActiveStacked.toSet())
   }
-  var stackedAutoRotateEnabled by remember { mutableStateOf(config.stackedAutoRotateEnabled) }
-  var stackedPinnedCount by remember { mutableStateOf(config.stackedPinnedCount.toString()) }
-  var stackedRotatePageSize by remember { mutableStateOf(config.stackedRotatePageSize.toString()) }
-  var widgetRotateIntervalSec by remember { mutableStateOf(config.widgetRotateIntervalSec.toString()) }
-  var floatingTopLeft by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopLeftCsv)) }
-  var floatingTopRight by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopRightCsv)) }
-  var floatingBottomLeft by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomLeftCsv)) }
-  var floatingBottomRight by remember { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
-  var floatingBgAlpha by remember { mutableFloatStateOf(config.floatingBgAlpha) }
-  var floatingAutoRotate by remember { mutableStateOf(config.floatingAutoRotate) }
-  var floatingShowPhotoMeta by remember { mutableStateOf(config.floatingShowPhotoMeta) }
-  var guestLockEnabled by remember { mutableStateOf(config.guestLockEnabled) }
-  var serverSyncEnabled by remember { mutableStateOf(config.serverSyncEnabled) }
-  var serverSyncUrl by remember { mutableStateOf(config.serverSyncUrl.ifBlank { "http://10.1.1.31" }) }
-  var serverDeviceId by remember { mutableStateOf(config.serverDeviceId) }
-  var serverSyncToken by remember { mutableStateOf(config.serverSyncToken) }
+  var stackedAutoRotateEnabled by remember(config) { mutableStateOf(config.stackedAutoRotateEnabled) }
+  var stackedPinnedCount by remember(config) { mutableStateOf(config.stackedPinnedCount.toString()) }
+  var stackedRotatePageSize by remember(config) { mutableStateOf(config.stackedRotatePageSize.toString()) }
+  var widgetRotateIntervalSec by remember(config) { mutableStateOf(config.widgetRotateIntervalSec.toString()) }
+  var floatingTopLeft by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopLeftCsv)) }
+  var floatingTopRight by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopRightCsv)) }
+  var floatingBottomLeft by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomLeftCsv)) }
+  var floatingBottomRight by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
+  var floatingBgAlpha by remember(config) { mutableFloatStateOf(config.floatingBgAlpha) }
+  var floatingCardScale by remember(config) { mutableFloatStateOf(config.floatingCardScale) }
+  var floatingAutoRotate by remember(config) { mutableStateOf(config.floatingAutoRotate) }
+  var floatingShowPhotoMeta by remember(config) { mutableStateOf(config.floatingShowPhotoMeta) }
+  var guestLockEnabled by remember(config) { mutableStateOf(config.guestLockEnabled) }
+  var serverSyncEnabled by remember(config) { mutableStateOf(config.serverSyncEnabled) }
+  var serverSyncUrl by remember(config) { mutableStateOf(config.serverSyncUrl.ifBlank { "http://10.1.1.31" }) }
+  var serverDeviceId by remember(config) { mutableStateOf(config.serverDeviceId) }
+  var serverSyncToken by remember(config) { mutableStateOf(config.serverSyncToken) }
   var serverDeviceRoom by remember { mutableStateOf("") }
   var serverProfiles by remember { mutableStateOf<List<ServerDeviceProfile>>(emptyList()) }
   var syncBusy by remember { mutableStateOf(false) }
@@ -508,6 +510,41 @@ fun SettingsDialog(
               OutlinedTextField(value = autoNightUnoccupiedMinutes, onValueChange = { autoNightUnoccupiedMinutes = it }, label = { Text("无人持续自动待机（分钟，0=关闭，需人体传感器）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             4 -> {
+              Text("一键布局情景预设", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF34D399))
+              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LayoutPreset.entries.forEach { preset ->
+                  FilterChip(
+                    selected = false,
+                    onClick = {
+                      val applied = LayoutConfigHelper.applyPreset(config, preset)
+                      layoutMode = applied.layoutMode
+                      stackedFramePosition = applied.stackedFramePosition
+                      frameSplitRatio = applied.frameSplitRatio
+                      stackedAutoRotateEnabled = applied.stackedAutoRotateEnabled
+                      stackedPinnedCount = applied.stackedPinnedCount.toString()
+                      stackedRotatePageSize = applied.stackedRotatePageSize.toString()
+                      widgetRotateIntervalSec = applied.widgetRotateIntervalSec.toString()
+                      val active = LayoutConfigHelper.resolveStackedWidgets(applied)
+                      stackedAllOrder = active + DashboardWidgetType.entries.filter { it !in active }
+                      stackedEnabledSet = active.toSet()
+                      floatingBgAlpha = applied.floatingBgAlpha
+                      floatingCardScale = applied.floatingCardScale
+                      floatingAutoRotate = applied.floatingAutoRotate
+                      floatingShowPhotoMeta = applied.floatingShowPhotoMeta
+                      floatingTopLeft = LayoutConfigHelper.parseWidgetList(applied.floatingTopLeftCsv)
+                      floatingTopRight = LayoutConfigHelper.parseWidgetList(applied.floatingTopRightCsv)
+                      floatingBottomLeft = LayoutConfigHelper.parseWidgetList(applied.floatingBottomLeftCsv)
+                      floatingBottomRight = LayoutConfigHelper.parseWidgetList(applied.floatingBottomRightCsv)
+                      showCalendarCard = applied.showCalendarCard
+                      showPcCard = applied.showPcCard
+                      showPveCard = applied.showPveCard
+                      showOmvCard = applied.showOmvCard
+                    },
+                    label = { Text(preset.label, fontSize = 11.sp) }
+                  )
+                }
+              }
+
               Text("排布模式（两种风格自由切换）", fontSize = 12.sp, color = Color(0xFF94A3B8))
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DashboardLayoutMode.entries.forEach { m ->
@@ -588,6 +625,12 @@ fun SettingsDialog(
                 value = floatingBgAlpha,
                 onValueChange = { floatingBgAlpha = it.coerceIn(0.15f, 0.80f) },
                 valueRange = 0.15f..0.80f
+              )
+              Text("浮层卡片尺寸缩放：${(floatingCardScale * 100).toInt()}%（适配大屏/高分屏）", fontSize = 12.sp)
+              Slider(
+                value = floatingCardScale,
+                onValueChange = { floatingCardScale = it.coerceIn(0.80f, 1.30f) },
+                valueRange = 0.80f..1.30f
               )
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = floatingAutoRotate, onCheckedChange = { floatingAutoRotate = it })
@@ -879,6 +922,7 @@ fun SettingsDialog(
             floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
             floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
             floatingBgAlpha = floatingBgAlpha,
+            floatingCardScale = floatingCardScale,
             floatingAutoRotate = floatingAutoRotate,
             floatingShowPhotoMeta = floatingShowPhotoMeta,
             guestLockEnabled = guestLockEnabled,

@@ -77,6 +77,7 @@ data class FramePadConfig(
   val floatingBottomLeftCsv: String = LayoutConfigHelper.DEFAULT_FLOATING_BOTTOM_LEFT,
   val floatingBottomRightCsv: String = LayoutConfigHelper.DEFAULT_FLOATING_BOTTOM_RIGHT,
   val floatingBgAlpha: Float = 0.45f,
+  val floatingCardScale: Float = 1.0f,
   val floatingAutoRotate: Boolean = true,
   val floatingShowPhotoMeta: Boolean = true,
   val guestLockEnabled: Boolean = false,

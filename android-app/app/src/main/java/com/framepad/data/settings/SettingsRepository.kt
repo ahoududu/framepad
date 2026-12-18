@@ -90,6 +90,7 @@ class SettingsRepository(private val context: Context) {
     val floatingBottomLeftCsv = stringPreferencesKey("floating_bottom_left_csv")
     val floatingBottomRightCsv = stringPreferencesKey("floating_bottom_right_csv")
     val floatingBgAlpha = floatPreferencesKey("floating_bg_alpha")
+    val floatingCardScale = floatPreferencesKey("floating_card_scale")
     val floatingAutoRotate = booleanPreferencesKey("floating_auto_rotate")
     val floatingShowPhotoMeta = booleanPreferencesKey("floating_show_photo_meta")
     val guestLockEnabled = booleanPreferencesKey("guest_lock_enabled")
@@ -180,6 +181,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.floatingBottomLeftCsv] = next.floatingBottomLeftCsv.trim()
       prefs[Keys.floatingBottomRightCsv] = next.floatingBottomRightCsv.trim()
       prefs[Keys.floatingBgAlpha] = next.floatingBgAlpha.coerceIn(0.15f, 0.80f)
+      prefs[Keys.floatingCardScale] = next.floatingCardScale.coerceIn(0.80f, 1.30f)
       prefs[Keys.floatingAutoRotate] = next.floatingAutoRotate
       prefs[Keys.floatingShowPhotoMeta] = next.floatingShowPhotoMeta
       prefs[Keys.guestLockEnabled] = next.guestLockEnabled
@@ -280,6 +282,7 @@ class SettingsRepository(private val context: Context) {
       floatingBottomLeftCsv = prefs[Keys.floatingBottomLeftCsv] ?: defaults.floatingBottomLeftCsv,
       floatingBottomRightCsv = prefs[Keys.floatingBottomRightCsv] ?: defaults.floatingBottomRightCsv,
       floatingBgAlpha = (prefs[Keys.floatingBgAlpha] ?: defaults.floatingBgAlpha).coerceIn(0.15f, 0.80f),
+      floatingCardScale = (prefs[Keys.floatingCardScale] ?: defaults.floatingCardScale).coerceIn(0.80f, 1.30f),
       floatingAutoRotate = prefs[Keys.floatingAutoRotate] ?: defaults.floatingAutoRotate,
       floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta,
       guestLockEnabled = prefs[Keys.guestLockEnabled] ?: defaults.guestLockEnabled,
