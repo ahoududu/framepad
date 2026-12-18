@@ -569,6 +569,19 @@ def interleave_media(photo_urls: list[str], video_urls: list[str]) -> list[str]:
     return out
 
 
+def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "") -> list[str]:
+    out = entries
+    q_norm = (q or "").strip().lower()
+    if q_norm:
+        out = [rel for rel in out if q_norm in unquote(rel).lower()]
+    mmdd_clean = re.sub(r"[^0-9]", "", mmdd or "")
+    if len(mmdd_clean) == 4:
+        mm, dd = mmdd_clean[:2], mmdd_clean[2:]
+        pat = re.compile(rf"(?:19|20)\d{{2}}[-_/]?{mm}[-_/]?{dd}(?:[^0-9]|$)")
+        out = [rel for rel in out if pat.search(rel)]
+    return out
+
+
 class PhotoIndexHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         return
@@ -655,12 +668,20 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             v_target = 1
         p_target = max(0, limit - v_target)
 
+        q_filter = qs.get("q", [""])[0]
+        mmdd_filter = qs.get("mmdd", [""])[0]
+        filtered_items = filter_catalog_entries(items, q_filter, mmdd_filter) if (q_filter or mmdd_filter) else items
+        filtered_videos = filter_catalog_entries(videos, q_filter, mmdd_filter) if (q_filter or mmdd_filter) else videos
+        if not filtered_videos:
+            v_target = 0
+            p_target = limit
+
         if order in ("seq", "sequential"):
-            sampled_p = items[:p_target]
-            sampled_v = videos[:v_target]
+            sampled_p = filtered_items[:p_target]
+            sampled_v = filtered_videos[:v_target]
         else:
-            sampled_p = random.sample(items, min(p_target, len(items))) if items and p_target > 0 else []
-            sampled_v = random.sample(videos, min(v_target, len(videos))) if videos and v_target > 0 else []
+            sampled_p = random.sample(filtered_items, min(p_target, len(filtered_items))) if filtered_items and p_target > 0 else []
+            sampled_v = random.sample(filtered_videos, min(v_target, len(filtered_videos))) if filtered_videos and v_target > 0 else []
 
         host = (
             self.headers.get("X-Forwarded-Host")

@@ -558,14 +558,18 @@ class HaosClient(
       .sorted()
 
     val energySummary = buildEnergySummary()
+    val weatherWarnings = buildWeatherWarnings()
+    val appliancesSummary = buildAppliancesSummary()
 
     return HaosOverview(
       indoorTempC = temp,
       indoorHumidityPct = humidity,
       outdoorTempC = outdoorTemp,
       weatherSummary = weatherSummary,
+      weatherWarnings = weatherWarnings,
       weatherDetail = weatherDetail,
       energySummary = energySummary,
+      appliances = appliancesSummary,
       isOccupied = occupied,
       chargerSwitchState = chargerState,
       securityAlerts = securityAlerts,
@@ -926,6 +930,127 @@ class HaosClient(
       valleyPrice = valleyPrice,
       powerDevices = powerDevices
     )
+  }
+
+  internal fun buildWeatherWarnings(): List<String> {
+    return stateMap.values
+      .filter { dto ->
+        dto.entityId.startsWith("binary_sensor.") &&
+          dto.entityId.endsWith("_warning") &&
+          dto.state.equals("on", ignoreCase = true)
+      }
+      .mapNotNull { dto ->
+        val raw = dto.attributes.str("title") ?: dto.attributes.str("friendly_name") ?: return@mapNotNull null
+        raw.trim().takeIf { it.isNotEmpty() }
+      }
+      .distinct()
+  }
+
+  internal fun buildAppliancesSummary(): HaosAppliancesSummary? {
+    fun validState(id: String): HaosStateDto? =
+      stateMap[id]?.takeIf { it.state != "unavailable" && it.state != "unknown" && it.state.isNotBlank() }
+
+    fun findActiveBySuffix(vararg suffixes: String): HaosStateDto? =
+      stateMap.values.firstOrNull { dto ->
+        dto.state != "unavailable" && dto.state != "unknown" && dto.state.isNotBlank() &&
+          suffixes.any { suf -> dto.entityId.endsWith(suf) }
+      }
+
+    val list = mutableListOf<HaosApplianceItem>()
+
+    val washerRun = findActiveBySuffix("_run_status") ?: findActiveBySuffix("_washer")
+    if (washerRun != null) {
+      val runVal = washerRun.state.lowercase()
+      val isRunning = runVal in setOf("washing", "spinning", "rinsing", "drying", "busy", "running")
+      val statusTxt = when (runVal) {
+        "washing" -> "洗涤中"
+        "rinsing" -> "漂洗中"
+        "spinning" -> "脱水中"
+        "drying" -> "烘干中"
+        "idle", "standby", "off" -> "待机"
+        "delay" -> "预约中"
+        "paused" -> "已暂停"
+        else -> washerRun.state
+      }
+      val leftMin = findActiveBySuffix("_left_time")?.state?.toIntOrNull()
+      val mode = stateMap.values.firstOrNull {
+        it.entityId.startsWith("select.") && "mode" in it.entityId && "mibx" in it.entityId && it.state != "unavailable"
+      }?.state
+      val detail = listOfNotNull(
+        leftMin?.takeIf { it > 0 }?.let { "剩余 ${it} 分钟" },
+        mode?.takeIf { it.isNotBlank() && it != "unknown" }?.let { "模式 $it" }
+      ).joinToString(" · ").ifBlank { "门锁已就绪" }
+      list.add(HaosApplianceItem("洗衣机", statusTxt, detail, isActive = isRunning, category = "washer"))
+    }
+
+    val heaterOut = findActiveBySuffix("_outwatertemp")?.state
+    val heaterIn = findActiveBySuffix("_inwatertemp")?.state
+    val heaterTarget = findActiveBySuffix("_targettemp")?.state
+    val heaterFlame = findActiveBySuffix("_flamestatus")?.state?.equals("on", true) == true
+    val heaterFlow = findActiveBySuffix("_flowstatus")?.state?.equals("on", true) == true
+    if (heaterOut != null || heaterTarget != null) {
+      val statusTxt = when {
+        heaterFlame -> "🔥 加热中"
+        heaterFlow -> "💧 用水中"
+        else -> "待机保温"
+      }
+      val detail = listOfNotNull(
+        heaterOut?.let { "出水 ${it}°C" },
+        heaterTarget?.let { "设定 ${it}°C" },
+        heaterIn?.let { "进水 ${it}°C" }
+      ).joinToString(" · ")
+      list.add(HaosApplianceItem("燃气热水器", statusTxt, detail, isActive = heaterFlame || heaterFlow, category = "heater"))
+    }
+
+    val printStatus = findActiveBySuffix("_print_status")
+    if (printStatus != null) {
+      val stLower = printStatus.state.lowercase()
+      val active = stLower in setOf("running", "printing", "prepare", "pause", "paused")
+      val progress = findActiveBySuffix("_print_progress")?.state?.toDoubleOrNull()?.roundToInt()
+      val remMin = findActiveBySuffix("_remaining_time")?.state?.toIntOrNull()
+      val nozzle = findActiveBySuffix("_nozzle_temperature")?.state
+      val bed = findActiveBySuffix("_bed_temperature")?.state
+      val taskName = findActiveBySuffix("_task_name")?.state
+      val statusTxt = when (stLower) {
+        "running", "printing" -> "打印中 ${progress ?: 0}%"
+        "prepare" -> "准备中"
+        "pause", "paused" -> "已暂停 ${progress ?: 0}%"
+        "finish", "finished" -> "已完成"
+        "idle" -> "待机"
+        else -> printStatus.state
+      }
+      val detail = listOfNotNull(
+        taskName?.takeIf { it.isNotBlank() && it != "unknown" },
+        remMin?.takeIf { it > 0 }?.let { "剩 ${it} 分钟" },
+        nozzle?.let { "喷嘴 ${it}°C" },
+        bed?.let { "热床 ${it}°C" }
+      ).joinToString(" · ")
+      list.add(HaosApplianceItem("拓竹 A1 打印机", statusTxt, detail, isActive = active, category = "printer"))
+    }
+
+    val upsStatus = validState("sensor.qnapups_status_2") ?: validState("sensor.qnapups_status")
+    val upsCharge = validState("sensor.qnapups_battery_charge_2") ?: validState("sensor.qnapups_battery_charge")
+    val upsLoad = validState("sensor.qnapups_load_2") ?: validState("sensor.qnapups_load")
+    val upsVolt = validState("sensor.qnapups_output_voltage")
+    if (upsStatus != null || upsCharge != null) {
+      val onBattery = "OB" in upsStatus?.state.orEmpty() || "Disch" in upsStatus?.state.orEmpty()
+      val detail = listOfNotNull(
+        upsCharge?.let { "电池 ${it.state}%" },
+        upsLoad?.let { "负载 ${it.state}%" },
+        upsVolt?.let { "${it.state}V" }
+      ).joinToString(" · ")
+      list.add(
+        HaosApplianceItem(
+          title = "NAS UPS 电源",
+          statusText = if (onBattery) "⚠ 电池供电" else (upsStatus?.state ?: "Online"),
+          detailText = detail,
+          isActive = onBattery,
+          category = "ups"
+        )
+      )
+    }
+
+    return if (list.isEmpty()) null else HaosAppliancesSummary(list)
   }
 
   internal fun hvacModeLabel(mode: String): String = when (mode.lowercase()) {

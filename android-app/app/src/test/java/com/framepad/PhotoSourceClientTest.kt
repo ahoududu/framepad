@@ -161,4 +161,30 @@ class PhotoSourceClientTest {
       server.shutdown()
     }
   }
+
+  @Test
+  fun `forwards server query and on-this-day mmdd parameter for http photos index`() = runTest {
+    assertTrue(PhotoSourceClient.isOnThisDayFilter("on_this_day"))
+    assertTrue(PhotoSourceClient.isOnThisDayFilter("那年今日"))
+
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setBody("media/2022/12/IMG_20221218_110000.jpg\n"))
+    server.enqueue(MockResponse().setBody("media/2024/05/IMG_20240501_100000.jpg\n"))
+    server.start()
+
+    try {
+      val indexUrl = server.url("/framepad-photos/photos.txt").toString()
+      val r1 = PhotoSourceClient().loadCatalog(PhotoProtocol.HTTP_INDEX, indexUrl, "", "", filterText = "on_this_day")
+      assertEquals(1, r1.items.size)
+      val req1 = server.takeRequest()
+      assertTrue(req1.path.orEmpty().contains("mmdd="))
+
+      val r2 = PhotoSourceClient().loadCatalog(PhotoProtocol.HTTP_INDEX, indexUrl, "", "", filterText = "2024")
+      assertEquals(1, r2.items.size)
+      val req2 = server.takeRequest()
+      assertTrue(req2.path.orEmpty().contains("q=2024"))
+    } finally {
+      server.shutdown()
+    }
+  }
 }

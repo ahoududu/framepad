@@ -184,6 +184,7 @@ import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.SourceState
 import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoScaleMode
+import com.framepad.data.photo.PhotoSourceClient
 import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FloatingAnchor
@@ -671,6 +672,7 @@ fun DashboardScreen(
       )
       DashboardDetailTarget.WEATHER -> WeatherDetailModal(
         detail = (state.haosState as? SourceState.Online)?.data?.weatherDetail,
+        weatherWarnings = (state.haosState as? SourceState.Online)?.data?.weatherWarnings.orEmpty(),
         onRefreshForecast = onRefreshWeatherForecasts,
         onEditConfig = {
           detailTarget = null
@@ -2528,6 +2530,33 @@ private fun HaosDetailModal(
                 )
               }
             }
+            d.appliances?.items?.takeIf { it.isNotEmpty() }?.let { apList ->
+              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF131D33), border = BorderStroke(0.6.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Text("全屋家电与 UPS 实况", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                  apList.forEach { ap ->
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(ap.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                        if (ap.detailText.isNotBlank()) {
+                          Text(ap.detailText, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                      }
+                      Text(
+                        text = ap.statusText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (ap.isActive) AccentAmber else AccentGreen
+                      )
+                    }
+                  }
+                }
+              }
+            }
             OutlinedTextField(
               value = searchQuery,
               onValueChange = { searchQuery = it },
@@ -3497,6 +3526,7 @@ private fun EnergyStatTile(
 @Composable
 private fun WeatherDetailModal(
   detail: HaosWeatherDetail?,
+  weatherWarnings: List<String> = emptyList(),
   onRefreshForecast: () -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
@@ -3565,6 +3595,22 @@ private fun WeatherDetailModal(
           }
 
           // Minutely & Hourly tips
+          if (weatherWarnings.isNotEmpty()) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = AccentAmber.copy(alpha = 0.16f),
+              border = BorderStroke(0.8.dp, AccentAmber.copy(alpha = 0.45f)),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Text(
+                text = "⚠ 气象预警：${weatherWarnings.joinToString(" · ")}",
+                color = AccentAmber,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+              )
+            }
+          }
           if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
             Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
               Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -4271,6 +4317,14 @@ private fun PhotoDetailModal(
             selected = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏",
             onClick = { onSetFilter("★") },
             label = { Text("★ 只看收藏 (${state.favoritePhotoUrls.size})", fontSize = 11.sp) }
+          )
+          FilterChip(
+            selected = PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText),
+            onClick = {
+              if (PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText)) onSetFilter("")
+              else onSetFilter("on_this_day")
+            },
+            label = { Text("🕰 那年今日", fontSize = 11.sp) }
           )
           if (state.videoCount > 0) {
             FilterChip(

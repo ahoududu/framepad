@@ -160,4 +160,34 @@ class HaosAndBrightnessTest {
     assertEquals(3.2f, outPts[0].value, 0.01f)
     assertTrue(humPts.isEmpty())
   }
+
+  @Test
+  fun `builds home appliances summary and weather warnings from haos states`() {
+    val statesJson = """
+      [
+        {"entity_id":"binary_sensor.zhenjiang_warning","state":"on","attributes":{"friendly_name":"镇江天气 预警","title":"道路结冰黄色预警"}},
+        {"entity_id":"sensor.mibx2_t24_aeba_run_status","state":"washing","attributes":{"friendly_name":"洗衣机 运行状态"}},
+        {"entity_id":"sensor.mibx2_t24_aeba_left_time","state":"38","attributes":{}},
+        {"entity_id":"sensor.haier_outwatertemp","state":"42.0","attributes":{}},
+        {"entity_id":"binary_sensor.haier_flamestatus","state":"on","attributes":{}},
+        {"entity_id":"sensor.a1_03919d_print_status","state":"running","attributes":{}},
+        {"entity_id":"sensor.a1_03919d_print_progress","state":"65","attributes":{}},
+        {"entity_id":"sensor.qnapups_status_2","state":"Online","attributes":{}},
+        {"entity_id":"sensor.qnapups_battery_charge_2","state":"100","attributes":{}},
+        {"entity_id":"sensor.qnapups_load_2","state":"22","attributes":{}}
+      ]
+    """.trimIndent()
+    val ov = HaosClient().buildSnapshotForTest(
+      statesJson,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "")
+    )
+    assertEquals(listOf("道路结冰黄色预警"), ov.weatherWarnings)
+    val items = ov.appliances?.items.orEmpty()
+    assertEquals(4, items.size)
+    assertEquals("洗涤中", items[0].statusText)
+    assertTrue(items[0].isActive)
+    assertEquals("🔥 加热中", items[1].statusText)
+    assertEquals("打印中 65%", items[2].statusText)
+    assertEquals("Online", items[3].statusText)
+  }
 }

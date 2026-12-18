@@ -328,9 +328,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         passwordOrApiKey = cfg.photoPassword,
         sortOrder = cfg.photoSortOrder,
         includeVideos = cfg.photoIncludeVideos,
+        filterText = filterText,
         localScanner = { LocalPhotoScanner.scan(getApplication()) }
       )
-      if (lib.items.isEmpty() && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE) {
+      if (lib.items.isEmpty() && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
         if (_uiState.value.photoLibrary.items.isNotEmpty() && lastPhotoSourceKey == sourceKey) {
           lib = _uiState.value.photoLibrary
         } else {
@@ -346,6 +347,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               passwordOrApiKey = cfg.photoPassword,
               sortOrder = cfg.photoSortOrder,
               includeVideos = cfg.photoIncludeVideos,
+              filterText = filterText,
               localScanner = { LocalPhotoScanner.scan(getApplication()) }
             )
             if (lib.items.isEmpty()) {
@@ -383,11 +385,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           val matched = items.filter { it.mediaType == MediaType.VIDEO }
           if (matched.isEmpty()) emptyMsg = "当前媒体库中暂无视频文件"
           matched
+        } else if (PhotoSourceClient.isOnThisDayFilter(filterText)) {
+          val today = java.time.LocalDate.now()
+          val mmddDash = String.format(java.util.Locale.US, "%02d-%02d", today.monthValue, today.dayOfMonth)
+          val mmddCompact = String.format(java.util.Locale.US, "%02d%02d", today.monthValue, today.dayOfMonth)
+          val matched = items.filter {
+            it.capturedAt.contains(mmddDash) ||
+              it.subtitle.contains(mmddDash) ||
+              it.url.contains(mmddCompact) ||
+              it.url.contains(mmddDash)
+          }
+          if (matched.isEmpty()) emptyMsg = "今日 ($mmddDash) 暂无历史同日照片"
+          matched
         } else {
           val matched = items.filter {
             it.title.contains(filterText, ignoreCase = true) ||
               it.subtitle.contains(filterText, ignoreCase = true) ||
-              it.url.contains(filterText, ignoreCase = true)
+              it.url.contains(filterText, ignoreCase = true) ||
+              it.locationName.contains(filterText, ignoreCase = true) ||
+              it.capturedAt.contains(filterText, ignoreCase = true)
           }
           if (matched.isEmpty()) emptyMsg = "未找到匹配「$filterText」的媒体"
           matched
@@ -738,7 +754,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun setPhotoFilter(filter: String) {
     val trimmed = filter.trim()
     updateConfig(_uiState.value.config.copy(photoFilterText = trimmed))
-    showFeedback(if (trimmed.isEmpty()) "已清除相册过滤，显示全部媒体" else "相册过滤：$trimmed")
+    showFeedback(
+      when {
+        trimmed.isEmpty() -> "已清除相册过滤，显示全部媒体"
+        PhotoSourceClient.isOnThisDayFilter(trimmed) -> "🕰 已切换「那年今日」历史回忆模式"
+        else -> "相册过滤：$trimmed"
+      }
+    )
   }
 
   fun toggleVideoMute() {

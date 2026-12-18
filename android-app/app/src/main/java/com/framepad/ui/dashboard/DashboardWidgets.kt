@@ -455,6 +455,14 @@ private fun DashboardWidgetCard(
         else callbacks.onOpenDetail(DashboardDetailTarget.ENERGY)
       }
     )
+    DashboardWidgetType.HOME_APPLIANCES -> HomeAppliancesWidget(
+      uiState = state,
+      floatingStyle = floatingStyle,
+      onClick = {
+        if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
+        else callbacks.onOpenDetail(DashboardDetailTarget.HAOS)
+      }
+    )
   }
 }
 
@@ -527,6 +535,24 @@ private fun ClockAndEnvironmentWidget(
               text = "$w ›",
               color = FrameAccentBlue,
               fontSize = 10.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+          }
+        }
+        haosData?.weatherWarnings?.firstOrNull()?.let { warn ->
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = FrameAccentAmber.copy(alpha = 0.18f),
+            border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
+            modifier = Modifier.clickable(onClick = onOpenWeather)
+          ) {
+            Text(
+              text = "⚠ $warn",
+              color = FrameAccentAmber,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1627,5 +1653,77 @@ private fun CompactStatusCardWidget(
       }
       Text(subtitle, color = FrameTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+  }
+}
+
+@Composable
+private fun HomeAppliancesWidget(
+  uiState: DashboardUiState,
+  floatingStyle: FloatingStyle?,
+  onClick: () -> Unit
+) {
+  when (val state = uiState.haosState) {
+    is SourceState.Online -> {
+      val items = state.data.appliances?.items.orEmpty()
+      val activeCount = items.count { it.isActive }
+      val accent = if (activeCount > 0) FrameAccentAmber else FrameAccentBlue
+      WidgetShell(accentColor = accent, floatingStyle = floatingStyle, onClick = onClick) {
+        Column(
+          modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Icon(Icons.Outlined.Home, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+              Text("家电与 UPS", color = FrameTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            BreathingStatusPill(
+              text = if (activeCount > 0) "${activeCount} 项运行中" else "${items.size} 项就绪",
+              color = if (activeCount > 0) FrameAccentAmber else FrameAccentGreen,
+              pulse = activeCount > 0
+            )
+          }
+          if (items.isEmpty()) {
+            Text("暂未发现洗衣机/热水器/打印机/UPS 实体", color = FrameTextMuted, fontSize = 11.sp)
+          } else {
+            items.forEach { ap ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(ap.title, color = FrameTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                  if (ap.detailText.isNotBlank()) {
+                    Text(ap.detailText, color = FrameTextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                }
+                Text(
+                  text = ap.statusText,
+                  color = if (ap.isActive) FrameAccentAmber else FrameAccentGreen,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+    else -> CompactStatusCardWidget(
+      title = "家电与 UPS",
+      icon = Icons.Outlined.Home,
+      accent = FrameAccentBlue,
+      badge = if (state is SourceState.Offline) "离线" else "未配置",
+      subtitle = "接入 HAOS 后自动汇总洗衣机、热水器、3D打印机与 UPS",
+      pulse = false,
+      floatingStyle = floatingStyle,
+      onClick = onClick
+    )
   }
 }

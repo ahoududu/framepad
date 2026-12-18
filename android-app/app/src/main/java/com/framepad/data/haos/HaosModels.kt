@@ -115,13 +115,27 @@ data class HaosEnergySummary(
   val powerDevices: List<HaosPowerDevice> = emptyList()
 )
 
+data class HaosApplianceItem(
+  val title: String,
+  val statusText: String,
+  val detailText: String,
+  val isActive: Boolean = false,
+  val category: String = "appliance" // washer, heater, printer, ups
+)
+
+data class HaosAppliancesSummary(
+  val items: List<HaosApplianceItem> = emptyList()
+)
+
 data class HaosOverview(
   val indoorTempC: String? = null,
   val indoorHumidityPct: String? = null,
   val outdoorTempC: String? = null,
   val weatherSummary: String? = null,
+  val weatherWarnings: List<String> = emptyList(),
   val weatherDetail: HaosWeatherDetail? = null,
   val energySummary: HaosEnergySummary? = null,
+  val appliances: HaosAppliancesSummary? = null,
   val isOccupied: Boolean? = null,
   val chargerSwitchState: String? = null,
   val securityAlerts: List<String> = emptyList(),
