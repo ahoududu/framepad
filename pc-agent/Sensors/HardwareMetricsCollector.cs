@@ -21,6 +21,25 @@ public sealed class HardwareMetricsCollector : IDisposable
 
     public DriverSafetyDecision SafetyDecision => _safety;
 
+    private static readonly string[] VirtualDisplayKeywords =
+    {
+        "basic display", "basic render", "hyper-v", "remote display", "remotefx",
+        "indirect display", "qxl", "virtio", "vmware", "virtualbox",
+        "qemu", "bochs", "parallels", "cirrus", "aspeed",
+        "oray", "todesk", "sunlogin", "parsec", "iddsample"
+    };
+
+    internal static bool IsVirtualOrBasicDisplay(string? desc)
+    {
+        if (string.IsNullOrWhiteSpace(desc)) return true;
+        var lower = desc.ToLowerInvariant();
+        foreach (var kw in VirtualDisplayKeywords)
+        {
+            if (lower.Contains(kw, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
     public HardwareMetricsCollector(DriverSafetyDecision? safetyDecision = null, bool enableNvmlInSafeMode = false)
     {
         _safety = safetyDecision ?? DriverSafetyGuard.Evaluate();
@@ -246,7 +265,8 @@ public sealed class HardwareMetricsCollector : IDisposable
                     case HardwareType.GpuNvidia:
                     case HardwareType.GpuAmd:
                     case HardwareType.GpuIntel:
-                        if (res.GpuName is null || hardware.HardwareType != HardwareType.GpuIntel)
+                        if (!IsVirtualOrBasicDisplay(hardware.Name) &&
+                            (res.GpuName is null || hardware.HardwareType != HardwareType.GpuIntel))
                         {
                             res.GpuName = hardware.Name;
                             foreach (var sensor in hardware.Sensors)
@@ -406,13 +426,13 @@ public sealed class HardwareMetricsCollector : IDisposable
             {
                 using var displayRoot = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
                 if (displayRoot is null) return (null, null);
+                var candidates = new List<(string Name, double? VramMb)>();
                 foreach (var sub in displayRoot.GetSubKeyNames())
                 {
                     if (sub.Equals("Properties", StringComparison.OrdinalIgnoreCase)) continue;
                     using var adapter = displayRoot.OpenSubKey(sub);
                     var desc = adapter?.GetValue("DriverDesc")?.ToString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(desc)) continue;
-                    if (desc.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsVirtualOrBasicDisplay(desc)) continue;
                     double? vramMb = null;
                     if (adapter?.GetValue("HardwareInformation.qwMemorySize") is long qw && qw > 0)
                     {
@@ -422,7 +442,11 @@ public sealed class HardwareMetricsCollector : IDisposable
                     {
                         vramMb = (uint)dw / (1024.0 * 1024.0);
                     }
-                    return (desc, vramMb);
+                    candidates.Add((desc!, vramMb));
+                }
+                if (candidates.Count > 0)
+                {
+                    return candidates.OrderByDescending(c => c.VramMb ?? 0.0).First();
                 }
             }
             catch
