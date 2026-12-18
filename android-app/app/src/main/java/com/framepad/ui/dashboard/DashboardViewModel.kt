@@ -20,6 +20,7 @@ import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.PcMetricsClient
 import com.framepad.data.pc.SourceState
+import com.framepad.data.photo.CityFootprint
 import com.framepad.data.photo.LocalPhotoScanner
 import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoItem
@@ -30,6 +31,7 @@ import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.ConfigWebServer
 import com.framepad.data.settings.DashboardLayoutMode
+import com.framepad.data.settings.FamilyNoteDto
 import com.framepad.data.settings.FramePadConfig
 import com.framepad.data.settings.HeartbeatPayload
 import com.framepad.data.settings.ServerDeviceProfile
@@ -53,6 +55,13 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class HomeEventAlert(
+  val id: String,
+  val title: String,
+  val detail: String,
+  val severity: String = "info" // info, warn, urgent
+)
 
 data class DashboardUiState(
   val config: FramePadConfig = FramePadConfig(),
@@ -96,6 +105,11 @@ data class DashboardUiState(
   val configServerUrl: String? = null,
   val tempHistory: HaosTempHistoryData? = null,
   val isLoadingTempHistory: Boolean = false,
+  val familyNotes: List<FamilyNoteDto> = emptyList(),
+  val dismissedNoteIds: Set<String> = emptySet(),
+  val cachedCities: List<CityFootprint> = emptyList(),
+  val activeHomeAlert: HomeEventAlert? = null,
+  val doorbellCameraName: String? = null,
   val feedbackMessage: String? = null
 ) {
   val currentPhoto: PhotoItem?
@@ -154,6 +168,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastPhotoSourceKey: String? = null
   private var lastIcsKey: String? = null
   private var lastSyncKey: String? = null
+  private var prevWasherState: String? = null
+  private var prevPrinterState: String? = null
+  private var prevUpsState: String? = null
+  private var prevDoorbellTriggered: Boolean? = null
+  private var lastRainWinAlertMs: Long = 0L
+  private var doorbellAutoCloseJob: Job? = null
 
   init {
     _uiState.update { it.copy(launcherModeEnabled = LauncherModeHelper.isEnabled(application)) }
@@ -211,6 +231,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val nightActive = evaluateNightMode(cfg, decision, occ)
         _uiState.update { it.copy(haosState = st, brightnessDecision = decision, nightClockMode = nightActive) }
         evaluateBatteryProtection()
+        evaluateProactiveAlerts(cfg, st)
       }
     }
   }
@@ -243,7 +264,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           pcClient.start(viewModelScope, cfg.pcHost, cfg.pcPort, cfg.pcAutoDiscover)
         }
 
-        val haosKey = "${cfg.haosBaseUrl}|${cfg.haosToken}|${cfg.haosEntityIds}|${cfg.haosTempEntityId}|${cfg.haosHumidityEntityId}|${cfg.haosOutdoorTempEntityId}|${cfg.haosWeatherEntityId}|${cfg.haosOccupancyEntityId}|${cfg.haosChargerSwitchId}"
+        val haosKey = "${cfg.haosBaseUrl}|${cfg.haosToken}|${cfg.haosEntityIds}|${cfg.haosTempEntityId}|${cfg.haosHumidityEntityId}|${cfg.haosOutdoorTempEntityId}|${cfg.haosWeatherEntityId}|${cfg.haosOccupancyEntityId}|${cfg.haosDoorbellEntityId}|${cfg.haosChargerSwitchId}"
         if (haosKey != lastHaosKey) {
           lastHaosKey = haosKey
           haosClient.start(
@@ -257,7 +278,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               outdoorTempEntityId = cfg.haosOutdoorTempEntityId,
               weatherEntityId = cfg.haosWeatherEntityId,
               occupancyEntityId = cfg.haosOccupancyEntityId,
-              chargerSwitchId = cfg.haosChargerSwitchId
+              chargerSwitchId = cfg.haosChargerSwitchId,
+              doorbellEntityId = cfg.haosDoorbellEntityId
             )
           )
         }
@@ -599,7 +621,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       item.copy(
         capturedAt = cached.capturedAt.ifBlank { item.capturedAt },
         locationName = cached.locationName.ifBlank { item.locationName },
-        cameraModel = cached.cameraModel.ifBlank { item.cameraModel }
+        cameraModel = cached.cameraModel.ifBlank { item.cameraModel },
+        motionUrl = if (cached.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl
       )
     }
   }
@@ -640,7 +663,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           item.copy(
             capturedAt = dto.capturedAt.ifBlank { item.capturedAt },
             locationName = dto.locationName.ifBlank { item.locationName },
-            cameraModel = dto.cameraModel.ifBlank { item.cameraModel }
+            cameraModel = dto.cameraModel.ifBlank { item.cameraModel },
+            motionUrl = if (dto.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl
           )
         }
         cur.copy(photoLibrary = cur.photoLibrary.copy(items = updated))
@@ -832,6 +856,151 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setHaosFanPercentage(entityId: String, percentage: Int) {
     haosClient.setFanPercentage(entityId, percentage)
+  }
+
+  fun setHaosNumberValue(entityId: String, value: Int) {
+    haosClient.setNumberValue(entityId, value)
+    showFeedback("已设定目标值：$value")
+  }
+
+  fun pressHaosButton(entityId: String, label: String) {
+    haosClient.pressButton(entityId)
+    showFeedback("已执行：$label")
+  }
+
+  fun loadCachedCities() {
+    val cfg = _uiState.value.config
+    if (cfg.photoProtocol != PhotoProtocol.HTTP_INDEX || cfg.photoSourceUrl.isBlank()) return
+    viewModelScope.launch {
+      val list = photoClient.fetchCachedCities(cfg.photoSourceUrl)
+      if (list.isNotEmpty()) {
+        _uiState.update { it.copy(cachedCities = list) }
+      }
+    }
+  }
+
+  fun togglePhotoAutoCollage() {
+    val cur = _uiState.value.config
+    val next = !cur.photoAutoCollage
+    updateConfig(cur.copy(photoAutoCollage = next))
+    showFeedback(if (next) "已开启竖图智能双拼同框" else "已切回单张展示")
+  }
+
+  fun togglePhotoPlayMotion() {
+    val cur = _uiState.value.config
+    val next = !cur.photoPlayMotion
+    updateConfig(cur.copy(photoPlayMotion = next))
+    showFeedback(if (next) "已开启动态照片微动播放" else "已关闭动态照片自动播放")
+  }
+
+  fun dismissHomeAlert() {
+    _uiState.update { it.copy(activeHomeAlert = null) }
+  }
+
+  fun dismissFamilyNote(noteId: String) {
+    _uiState.update { it.copy(dismissedNoteIds = it.dismissedNoteIds + noteId) }
+  }
+
+  fun dismissDoorbellCamera() {
+    doorbellAutoCloseJob?.cancel()
+    _uiState.update { it.copy(doorbellCameraName = null) }
+  }
+
+  private fun evaluateProactiveAlerts(cfg: FramePadConfig, st: SourceState<HaosOverview>) {
+    if (st !is SourceState.Online) return
+    val d = st.data
+
+    // Doorbell / Entryway trigger -> 30s camera preview popup
+    val doorNow = d.doorbellTriggered
+    if (doorNow != null) {
+      if (prevDoorbellTriggered == false && doorNow && d.cameras.isNotEmpty()) {
+        val camName = d.cameras.first().friendlyName
+        _uiState.update { it.copy(doorbellCameraName = camName) }
+        doorbellAutoCloseJob?.cancel()
+        doorbellAutoCloseJob = viewModelScope.launch {
+          delay(30_000L)
+          _uiState.update { it.copy(doorbellCameraName = null) }
+        }
+      }
+      prevDoorbellTriggered = doorNow
+    }
+
+    if (!cfg.haosProactiveAlerts) return
+    val aps = d.appliances ?: return
+    val items = aps.items
+
+    // Washer finished
+    val washer = items.firstOrNull { it.category == "washer" }
+    if (washer != null) {
+      val curW = washer.rawState
+      val prevW = prevWasherState
+      prevWasherState = curW
+      val runningSet = setOf("washing", "rinsing", "spinning", "drying", "busy", "running")
+      val doneSet = setOf("idle", "standby", "off", "finish", "finished")
+      if (prevW in runningSet && curW in doneSet) {
+        triggerHomeAlert(
+          title = "🧺 洗衣机已洗涤完成",
+          detail = "请及时晾晒衣物",
+          severity = "info",
+          speakWith = d.speakers.take(1).map { it.entityId }
+        )
+      }
+    }
+
+    // Bambu A1 Printer finished
+    val printer = items.firstOrNull { it.category == "printer" }
+    if (printer != null) {
+      val curP = printer.rawState
+      val prevP = prevPrinterState
+      prevPrinterState = curP
+      if (prevP in setOf("running", "printing") && curP in setOf("finish", "finished", "idle")) {
+        triggerHomeAlert(
+          title = "🖨 拓竹 A1 3D 打印已完成",
+          detail = printer.detailText.ifBlank { "请取下模型件" },
+          severity = "info",
+          speakWith = d.speakers.take(1).map { it.entityId }
+        )
+      }
+    }
+
+    // UPS switched to battery
+    val ups = items.firstOrNull { it.category == "ups" }
+    if (ups != null) {
+      val curU = ups.rawState
+      val prevU = prevUpsState
+      prevUpsState = curU
+      if (prevU == "online" && curU == "on_battery") {
+        triggerHomeAlert(
+          title = "⚡ 停电告警：NAS UPS 电池供电中",
+          detail = ups.detailText,
+          severity = "urgent",
+          speakWith = emptyList()
+        )
+      }
+    }
+
+    // Rain + Open Window cross-check (cooldown 10 min)
+    if (aps.rainDetected && aps.openWindowsCount > 0) {
+      val now = System.currentTimeMillis()
+      if (now - lastRainWinAlertMs >= 600_000L) {
+        lastRainWinAlertMs = now
+        triggerHomeAlert(
+          title = "🌧 户外下雨且有 ${aps.openWindowsCount} 扇窗户未关",
+          detail = "请及时关闭阳台或房间窗户防止潲雨",
+          severity = "warn",
+          speakWith = d.speakers.take(1).map { it.entityId }
+        )
+      }
+    }
+  }
+
+  private fun triggerHomeAlert(title: String, detail: String, severity: String, speakWith: List<String>) {
+    _uiState.update {
+      it.copy(activeHomeAlert = HomeEventAlert(UUID.randomUUID().toString(), title, detail, severity))
+    }
+    if (speakWith.isNotEmpty() && !_uiState.value.nightClockMode) {
+      haosClient.speakText(speakWith, "$title，$detail")
+    }
   }
 
   fun broadcastXiaoAiText(entityIds: List<String>, text: String) {
@@ -1142,6 +1311,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           resp.commands.forEach { cmd ->
             executeRemoteCommand(cmd.command)
           }
+          _uiState.update { it.copy(familyNotes = resp.notes) }
         }
         delay(45_000L)
       }

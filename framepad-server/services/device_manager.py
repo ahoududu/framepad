@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 from config.shared_config import CONFIG_PATH
 
@@ -59,6 +60,7 @@ ENUM_SETS = {
 }
 BOOL_KEYS = {
     "pcAutoDiscover", "pveTrustSelfSigned", "photoIncludeVideos", "photoVideoMuted",
+    "photoAutoCollage", "photoPlayMotion", "haosProactiveAlerts",
     "autoBrightnessSchedule", "autoNightClockMode", "batteryProtectionEnabled", "keepScreenOn",
     "showCalendarCard", "showPcCard", "showPveCard", "showOmvCard", "showSparklines",
     "stackedAutoRotateEnabled", "floatingAutoRotate", "floatingShowPhotoMeta",
@@ -69,7 +71,7 @@ STR_KEYS = {
     "photoSourceUrl", "photoUsername", "photoPassword", "photoHiddenUrlsJson", "photoFavoritesJson",
     "photoFilterText", "icsUrl", "customEventsJson", "haosBaseUrl", "haosToken", "haosEntityIds",
     "haosTempEntityId", "haosHumidityEntityId", "haosOutdoorTempEntityId", "haosWeatherEntityId",
-    "haosOccupancyEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "stackedWidgetOrderCsv",
+    "haosOccupancyEntityId", "haosDoorbellEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "stackedWidgetOrderCsv",
     "floatingTopLeftCsv", "floatingTopRightCsv", "floatingBottomLeftCsv", "floatingBottomRightCsv",
     "serverSyncUrl", "serverDeviceId", "serverSyncToken",
 }
@@ -148,6 +150,7 @@ def _default_store() -> dict:
         "sync_token": "",
         "common_config": {},
         "devices": {},
+        "family_notes": [],
     }
 
 
@@ -174,6 +177,8 @@ def _load_unlocked() -> dict:
             base["common_config"] = raw["common_config"]
         if isinstance(raw.get("devices"), dict):
             base["devices"] = raw["devices"]
+        if isinstance(raw.get("family_notes"), list):
+            base["family_notes"] = raw["family_notes"]
     return base
 
 
@@ -260,6 +265,22 @@ def _format_device_view(store: dict, dev_id: str, dev: dict, now: float) -> dict
     }
 
 
+def _active_notes_for(store: dict, device_id: str | None = None, now: float | None = None) -> list[dict]:
+    ts = now if now is not None else time.time()
+    out = []
+    for n in store.get("family_notes") or []:
+        if not isinstance(n, dict):
+            continue
+        exp = float(n.get("expires_at", 0) or 0)
+        if exp > 0 and exp <= ts:
+            continue
+        target = str(n.get("target_device") or "").strip().lower()
+        if device_id and target and target != device_id.lower():
+            continue
+        out.append(copy.deepcopy(n))
+    return out
+
+
 def list_all_devices() -> dict:
     now = time.time()
     with _LOCK:
@@ -272,7 +293,45 @@ def list_all_devices() -> dict:
             "sync_token": store.get("sync_token", ""),
             "common_config": copy.deepcopy(store.get("common_config", {})),
             "devices": devices_list,
+            "family_notes": _active_notes_for(store, now=now),
         }
+
+
+def add_family_note(text: str, author: str = "家人", target_device: str = "", ttl_hours: int = 24) -> dict:
+    clean_text = (text or "").strip()[:160]
+    if not clean_text:
+        raise ValueError("留言内容不能为空")
+    now = time.time()
+    ttl = max(0, int(ttl_hours or 0))
+    note = {
+        "id": uuid.uuid4().hex[:10],
+        "text": clean_text,
+        "author": (author or "家人").strip()[:24] or "家人",
+        "target_device": _normalize_device_id(target_device) if (target_device or "").strip() else "",
+        "created_at": now,
+        "expires_at": (now + ttl * 3600) if ttl > 0 else 0,
+    }
+    with _LOCK:
+        store = _load_unlocked()
+        active = _active_notes_for(store, now=now)
+        active.insert(0, note)
+        store["family_notes"] = active[:20]
+        _save_unlocked(store)
+    return note
+
+
+def delete_family_note(note_id: str) -> bool:
+    nid = (note_id or "").strip()
+    if not nid:
+        return False
+    with _LOCK:
+        store = _load_unlocked()
+        before = len(store.get("family_notes") or [])
+        store["family_notes"] = [n for n in (store.get("family_notes") or []) if n.get("id") != nid]
+        if len(store["family_notes"]) == before:
+            return False
+        _save_unlocked(store)
+        return True
 
 
 def list_profile_summaries() -> list[dict]:
@@ -596,6 +655,7 @@ def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
             "server_revision": server_rev,
             "config_update": config_update,
             "commands": due_cmds,
+            "notes": _active_notes_for(store, device_id=dev_id, now=now),
         }
 
 

@@ -128,6 +128,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -249,10 +250,18 @@ fun DashboardScreen(
   onSetHaosClimateTemp: (String, Double) -> Unit,
   onSetHaosClimateMode: (String, String) -> Unit,
   onSetHaosFanPercentage: (String, Int) -> Unit,
+  onSetHaosNumberValue: (String, Int) -> Unit,
+  onPressHaosButton: (String, String) -> Unit,
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onTurnOffHaosEntities: (List<String>, String) -> Unit,
   onRefreshWeatherForecasts: () -> Unit,
   onLoadTempHistory: (Int) -> Unit,
+  onLoadCities: () -> Unit,
+  onToggleAutoCollage: () -> Unit,
+  onTogglePlayMotion: () -> Unit,
+  onDismissHomeAlert: () -> Unit,
+  onDismissFamilyNote: (String) -> Unit,
+  onDismissDoorbellCamera: () -> Unit,
   onFetchServerProfiles: suspend (String, String) -> Result<List<ServerDeviceProfile>>,
   onSyncFromServer: suspend (String, String, String) -> Result<Int>,
   onUploadToServer: suspend (String, String, String, String, String) -> Result<Int>,
@@ -279,6 +288,8 @@ fun DashboardScreen(
     onSendPcCommand,
     onSendWol,
     onToggleHaosEntity,
+    onSetHaosNumberValue,
+    onPressHaosButton,
     onAddCustomEvent,
     onEditCustomEvent,
     onDeleteCustomEvent,
@@ -290,6 +301,8 @@ fun DashboardScreen(
       onSendPcCommand = onSendPcCommand,
       onSendWol = onSendWol,
       onToggleHaosEntity = onToggleHaosEntity,
+      onSetHaosNumberValue = onSetHaosNumberValue,
+      onPressHaosButton = onPressHaosButton,
       onAddCustomEvent = onAddCustomEvent,
       onEditCustomEvent = onEditCustomEvent,
       onDeleteCustomEvent = onDeleteCustomEvent,
@@ -705,6 +718,9 @@ fun DashboardScreen(
         onRescan = onRescanPhotos,
         onToggleFavorite = onToggleFavoritePhoto,
         onSetFilter = onSetPhotoFilter,
+        onLoadCities = onLoadCities,
+        onToggleAutoCollage = onToggleAutoCollage,
+        onTogglePlayMotion = onTogglePlayMotion,
         onHideCurrent = onHideCurrentPhoto,
         onClearHidden = onClearHiddenPhotos,
         onEditConfig = {
@@ -747,6 +763,143 @@ fun DashboardScreen(
         secondsLeft = state.cleanLockSecondsLeft,
         onUnlock = onUnlockCleanLock
       )
+    }
+
+    // Family sticky note pills overlay (top-right inside screen if not night mode)
+    val visibleNotes = remember(state.familyNotes, state.dismissedNoteIds) {
+      state.familyNotes.filter { it.id !in state.dismissedNoteIds }
+    }
+    if (!state.nightClockMode && visibleNotes.isNotEmpty()) {
+      Column(
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .padding(start = 18.dp, top = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        visibleNotes.take(2).forEach { note ->
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xCC451A03),
+            border = BorderStroke(0.9.dp, AccentAmber.copy(alpha = 0.65f))
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                text = "📌 ${note.text} (${note.author.ifBlank { "家人" }})",
+                color = Color(0xFFFEF3C7),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+              )
+              Text(
+                text = "✕",
+                color = AccentAmber,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                  .clickable { onDismissFamilyNote(note.id) }
+                  .padding(horizontal = 4.dp)
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Proactive home event alert banner (washer done / printer done / UPS battery / rain+window)
+    state.activeHomeAlert?.let { alert ->
+      val bgCol = when (alert.severity) {
+        "urgent" -> Color(0xEE7F1D1D)
+        "warn" -> Color(0xEE78350F)
+        else -> Color(0xEE0F2942)
+      }
+      val borderCol = when (alert.severity) {
+        "urgent" -> AccentRed
+        "warn" -> AccentAmber
+        else -> AccentBlue
+      }
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgCol,
+        border = BorderStroke(1.2.dp, borderCol),
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = 14.dp)
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Column {
+            Text(alert.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (alert.detail.isNotBlank()) {
+              Text(alert.detail, color = Color(0xFFE2E8F0), fontSize = 11.sp)
+            }
+          }
+          TextButton(onClick = onDismissHomeAlert) {
+            Text("知道了", color = borderCol, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+
+    // Doorbell / Entryway trigger 30s live camera snapshot popup
+    state.doorbellCameraName?.let { doorName ->
+      val cams = (state.haosState as? SourceState.Online)?.data?.cameras.orEmpty()
+      val targetCam = cams.firstOrNull { cam -> cam.friendlyName == doorName } ?: cams.firstOrNull()
+      if (targetCam != null) {
+        val ctx = LocalContext.current
+        var camTick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(targetCam.entityId) {
+          while (true) {
+            delay(2_500L)
+            camTick++
+          }
+        }
+        val cleanBase = remember(state.config.haosBaseUrl) {
+          val t = state.config.haosBaseUrl.trim().trimEnd('/')
+          if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
+        }
+        Dialog(onDismissRequest = onDismissDoorbellCamera) {
+          Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF0B1120),
+            border = BorderStroke(1.2.dp, AccentAmber),
+            modifier = Modifier.fillMaxWidth(0.95f)
+          ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Icon(Icons.Outlined.Videocam, contentDescription = null, tint = AccentAmber)
+                  Text("门口/玄关来人监测 · ${targetCam.friendlyName}", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = onDismissDoorbellCamera) { Text("关闭") }
+              }
+              AsyncImage(
+                model = ImageRequest.Builder(ctx)
+                  .data("$cleanBase/api/camera_proxy/${targetCam.entityId}?_ts=$camTick")
+                  .apply { if (state.config.haosToken.isNotBlank()) addHeader("Authorization", "Bearer ${state.config.haosToken}") }
+                  .build(),
+                contentDescription = targetCam.friendlyName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(280.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(Color.Black)
+              )
+              Text("画面自动刷新中（30 秒后自动收起）", fontSize = 11.sp, color = TextMuted)
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -925,21 +1078,33 @@ private fun PhotoFramePanel(
       val current = state.currentPhoto
       val isCurrentFav = current != null && current.url in state.favoritePhotoUrls
       var videoProgress by remember(current?.url) { mutableStateOf(0L to 0L) }
+      val knownPortraitMap = remember { mutableStateMapOf<String, Boolean>() }
+      val items = state.photoLibrary.items
+      val nextItem = if (items.size > 1) items[(state.photoIndex + 1) % items.size] else null
+      val isDualCollage = state.config.photoAutoCollage &&
+        current != null && current.mediaType == MediaType.IMAGE &&
+        nextItem != null && nextItem.mediaType == MediaType.IMAGE &&
+        knownPortraitMap[current.url] == true &&
+        knownPortraitMap[nextItem.url] != false
       val preloadCtx = LocalContext.current
       LaunchedEffect(state.photoIndex, state.photoLibrary.items, state.config.photoScaleMode) {
-        val items = state.photoLibrary.items
         if (items.size > 1) {
           val loader = Coil.imageLoader(preloadCtx)
           val targetScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) Scale.FILL else Scale.FIT
           listOf(1, 2, 3, items.size - 1).distinct().forEach { offset ->
-            val nextItem = items[(state.photoIndex + offset) % items.size]
-            if (nextItem.mediaType == MediaType.IMAGE) {
+            val preloadItem = items[(state.photoIndex + offset) % items.size]
+            if (preloadItem.mediaType == MediaType.IMAGE) {
               val req = ImageRequest.Builder(preloadCtx)
-                .data(nextItem.url)
-                .diskCacheKey(nextItem.url)
-                .apply { nextItem.headers.forEach { (k, v) -> addHeader(k, v) } }
+                .data(preloadItem.url)
+                .diskCacheKey(preloadItem.url)
+                .apply { preloadItem.headers.forEach { (k, v) -> addHeader(k, v) } }
                 .size(1920, 1200)
                 .scale(targetScale)
+                .listener(onSuccess = { _, result ->
+                  val dw = result.drawable.intrinsicWidth
+                  val dh = result.drawable.intrinsicHeight
+                  if (dw > 0 && dh > 0) knownPortraitMap[preloadItem.url] = dh > dw
+                })
                 .build()
               loader.enqueue(req)
             }
@@ -958,8 +1123,8 @@ private fun PhotoFramePanel(
               .fillMaxSize()
               .graphicsLayer {
                 translationX = animatedDragX
-                scaleX = if (photo.mediaType == MediaType.VIDEO) 1f else ambientScale
-                scaleY = if (photo.mediaType == MediaType.VIDEO) 1f else ambientScale
+                scaleX = if (photo.mediaType == MediaType.VIDEO || isDualCollage) 1f else ambientScale
+                scaleY = if (photo.mediaType == MediaType.VIDEO || isDualCollage) 1f else ambientScale
               }
           ) {
             if (photo.mediaType == MediaType.VIDEO) {
@@ -975,9 +1140,42 @@ private fun PhotoFramePanel(
                 onError = { onPhotoLoadError() },
                 modifier = Modifier.fillMaxSize()
               )
+            } else if (isDualCollage) {
+              val ctx = LocalContext.current
+              Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                listOfNotNull(photo, nextItem).forEach { panelPhoto ->
+                  Box(modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))) {
+                    AsyncImage(
+                      model = ImageRequest.Builder(ctx)
+                        .data(panelPhoto.url)
+                        .diskCacheKey(panelPhoto.url)
+                        .apply { panelPhoto.headers.forEach { (k, v) -> addHeader(k, v) } }
+                        .size(1200, 1600)
+                        .crossfade(true)
+                        .build(),
+                      contentDescription = panelPhoto.title,
+                      contentScale = ContentScale.Crop,
+                      onSuccess = { res ->
+                        val dw = res.result.drawable.intrinsicWidth
+                        val dh = res.result.drawable.intrinsicHeight
+                        if (dw > 0 && dh > 0) knownPortraitMap[panelPhoto.url] = dh > dw
+                        if (panelPhoto.url == photo.url) onPhotoLoadSuccess()
+                      },
+                      onError = { if (panelPhoto.url == photo.url) onPhotoLoadError() },
+                      modifier = Modifier.fillMaxSize()
+                    )
+                  }
+                }
+              }
             } else {
               val ctx = LocalContext.current
               var imageLoading by remember(photo.url) { mutableStateOf(true) }
+              var playMotionNow by remember(photo.url, photo.motionUrl, state.config.photoPlayMotion) {
+                mutableStateOf(state.config.photoPlayMotion && photo.motionUrl.isNotBlank())
+              }
               val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier.fillMaxSize().blur(26.dp).alpha(0.55f)
               } else {
@@ -1006,8 +1204,11 @@ private fun PhotoFramePanel(
                   .build(),
                 contentDescription = photo.title,
                 contentScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) ContentScale.Crop else ContentScale.Fit,
-                onSuccess = {
+                onSuccess = { res ->
                   imageLoading = false
+                  val dw = res.result.drawable.intrinsicWidth
+                  val dh = res.result.drawable.intrinsicHeight
+                  if (dw > 0 && dh > 0) knownPortraitMap[photo.url] = dh > dw
                   onPhotoLoadSuccess()
                 },
                 onError = {
@@ -1016,6 +1217,39 @@ private fun PhotoFramePanel(
                 },
                 modifier = Modifier.fillMaxSize()
               )
+              if (playMotionNow && photo.motionUrl.isNotBlank()) {
+                VideoMediaPlayer(
+                  url = photo.motionUrl,
+                  headers = photo.headers,
+                  scaleMode = state.config.photoScaleMode,
+                  paused = state.photoPaused,
+                  muted = true,
+                  onPrepared = {},
+                  onProgress = { _, _ -> },
+                  onCompleted = { playMotionNow = false },
+                  onError = { playMotionNow = false },
+                  modifier = Modifier.fillMaxSize()
+                )
+              }
+              if (photo.motionUrl.isNotBlank()) {
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = Color(0x990B1120),
+                  border = BorderStroke(0.7.dp, if (playMotionNow) AccentAmber else AccentBlue.copy(alpha = 0.6f)),
+                  modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(14.dp)
+                    .clickable { playMotionNow = !playMotionNow }
+                ) {
+                  Text(
+                    text = if (playMotionNow) "LIVE 播放中" else "LIVE 实况",
+                    color = if (playMotionNow) AccentAmber else AccentBlue,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                  )
+                }
+              }
               if (imageLoading) {
                 CircularProgressIndicator(
                   color = AccentBlue.copy(alpha = 0.7f),
@@ -4261,11 +4495,15 @@ private fun PhotoDetailModal(
   onRescan: () -> Unit,
   onToggleFavorite: () -> Unit,
   onSetFilter: (String) -> Unit,
+  onLoadCities: () -> Unit,
+  onToggleAutoCollage: () -> Unit,
+  onTogglePlayMotion: () -> Unit,
   onHideCurrent: () -> Unit,
   onClearHidden: () -> Unit,
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
+  LaunchedEffect(Unit) { onLoadCities() }
   val cur = state.currentPhoto
   val isCurrentFav = cur != null && cur.url in state.favoritePhotoUrls
   var filterDraft by remember(state.config.photoFilterText) { mutableStateOf(state.config.photoFilterText) }
@@ -4326,6 +4564,16 @@ private fun PhotoDetailModal(
             },
             label = { Text("🕰 那年今日", fontSize = 11.sp) }
           )
+          FilterChip(
+            selected = state.config.photoAutoCollage,
+            onClick = onToggleAutoCollage,
+            label = { Text("竖图双拼", fontSize = 11.sp) }
+          )
+          FilterChip(
+            selected = state.config.photoPlayMotion,
+            onClick = onTogglePlayMotion,
+            label = { Text("LIVE 微动", fontSize = 11.sp) }
+          )
           if (state.videoCount > 0) {
             FilterChip(
               selected = state.config.photoFilterText == "type:video" || state.config.photoFilterText == "仅视频",
@@ -4350,6 +4598,23 @@ private fun PhotoDetailModal(
             modifier = Modifier.weight(1f)
           )
           TextButton(onClick = { onSetFilter(filterDraft) }) { Text("过滤") }
+        }
+        if (state.cachedCities.isNotEmpty()) {
+          Text("📍 足迹城市墙（点击只看该城市回忆）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
+          Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            state.cachedCities.forEach { city ->
+              val tag = "loc:${city.name}"
+              val selected = state.config.photoFilterText.equals(tag, ignoreCase = true)
+              FilterChip(
+                selected = selected,
+                onClick = { onSetFilter(if (selected) "" else tag) },
+                label = { Text("${city.name} (${city.count})", fontSize = 11.sp) }
+              )
+            }
+          }
         }
       }
     },

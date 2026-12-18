@@ -44,12 +44,23 @@ data class HeartbeatPayload(
 )
 
 @Serializable
+data class FamilyNoteDto(
+  val id: String = "",
+  val text: String = "",
+  val author: String = "",
+  @SerialName("target_device") val targetDevice: String = "",
+  @SerialName("created_at") val createdAt: Double = 0.0,
+  @SerialName("expires_at") val expiresAt: Double = 0.0
+)
+
+@Serializable
 data class HeartbeatResponse(
   val ok: Boolean = false,
   @SerialName("device_id") val deviceId: String = "",
   @SerialName("server_revision") val serverRevision: Int = 0,
   @SerialName("config_update") val configUpdate: FramePadConfig? = null,
   val commands: List<ServerQueuedCommand> = emptyList(),
+  val notes: List<FamilyNoteDto> = emptyList(),
   val error: String? = null
 )
 

@@ -187,6 +187,27 @@
     <div class="card" style="margin-top:14px">
       <div class="svc-head">
         <div>
+          <h2 style="margin:0">家庭留言板贴纸（同步展示在平板电子相框）</h2>
+          <div class="svc-meta" style="margin:4px 0 0">发送一条简短提醒（如“今晚晚归 / 快递在门口”），平板将在相框角落半透明贴出。</div>
+        </div>
+      </div>
+      <div class="row">
+        <div><label>留言内容</label><input type="text" id="note_text" placeholder="如：快递在门口鞋柜，记得拿一下"></div>
+        <div><label>署名</label><input type="text" id="note_author" value="家人"></div>
+        <div><label>推送目标</label><select id="note_target"><option value="">全屋所有平板</option></select></div>
+        <div><label>有效时长</label>
+          <select id="note_ttl"><option value="1">1 小时</option><option value="6">6 小时</option><option value="24" selected>24 小时</option><option value="0">永久保留</option></select>
+        </div>
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button class="primary" onclick="sendFamilyNote()">发送留言贴纸</button>
+      </div>
+      <div id="noteList" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <div>
           <h2 style="margin:0">全屋公共基础配置模板（继承型平板共享）</h2>
           <div class="svc-meta" style="margin:4px 0 0">相册地址、PVE/NAS/WinPC、HAOS 地址与 Token、天气与 3D 户型图等公共参数在此统一维护。</div>
         </div>
@@ -727,6 +748,47 @@ function renderDevicesTab() {
   const snapSel = document.getElementById("dev_snapshot_sel");
   snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
     snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+
+  const noteSel = document.getElementById("note_target");
+  const prevTarget = noteSel.value;
+  noteSel.innerHTML = `<option value="">全屋所有平板</option>` +
+    devs.map(d => `<option value="${d.id}">${d.name || d.id}</option>`).join("");
+  noteSel.value = prevTarget;
+  const notes = DEV_STATE.family_notes || [];
+  document.getElementById("noteList").innerHTML = notes.length === 0
+    ? `<div class="mono" style="color:var(--muted)">暂无有效家庭留言。</div>`
+    : notes.map(n => `<div class="node-card" style="margin-top:8px;padding:10px"><div class="node-head"><span><b>📌 ${n.text}</b> <span class="mono" style="color:var(--muted)">— ${n.author || "家人"} · ${n.target_device || "全屋"}</span></span><button class="sm danger" onclick="deleteFamilyNote('${n.id}')">撤回</button></div></div>`).join("");
+}
+
+async function sendFamilyNote() {
+  const text = document.getElementById("note_text").value.trim();
+  if (!text) { toast("请输入留言内容", true); return; }
+  const res = await fetchJson("/api/notes/add", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      text,
+      author: document.getElementById("note_author").value.trim() || "家人",
+      target_device: document.getElementById("note_target").value,
+      ttl_hours: Number(document.getElementById("note_ttl").value || 24),
+    })
+  });
+  if (res.ok) {
+    document.getElementById("note_text").value = "";
+    toast("家庭留言已发布，平板下一次心跳（≤45s）自动贴出");
+    loadDevices();
+  } else {
+    toast("发布失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteFamilyNote(id) {
+  const res = await fetchJson("/api/notes/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id })
+  });
+  if (res.ok) { toast("已撤回留言"); loadDevices(); }
 }
 
 const LAYOUT_PRESETS = {
@@ -1116,6 +1178,47 @@ function renderDevicesTab() {
   const snapSel = document.getElementById("dev_snapshot_sel");
   snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
     snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+
+  const noteSel = document.getElementById("note_target");
+  const prevTarget = noteSel.value;
+  noteSel.innerHTML = `<option value="">全屋所有平板</option>` +
+    devs.map(d => `<option value="${d.id}">${d.name || d.id}</option>`).join("");
+  noteSel.value = prevTarget;
+  const notes = DEV_STATE.family_notes || [];
+  document.getElementById("noteList").innerHTML = notes.length === 0
+    ? `<div class="mono" style="color:var(--muted)">暂无有效家庭留言。</div>`
+    : notes.map(n => `<div class="node-card" style="margin-top:8px;padding:10px"><div class="node-head"><span><b>📌 ${n.text}</b> <span class="mono" style="color:var(--muted)">— ${n.author || "家人"} · ${n.target_device || "全屋"}</span></span><button class="sm danger" onclick="deleteFamilyNote('${n.id}')">撤回</button></div></div>`).join("");
+}
+
+async function sendFamilyNote() {
+  const text = document.getElementById("note_text").value.trim();
+  if (!text) { toast("请输入留言内容", true); return; }
+  const res = await fetchJson("/api/notes/add", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      text,
+      author: document.getElementById("note_author").value.trim() || "家人",
+      target_device: document.getElementById("note_target").value,
+      ttl_hours: Number(document.getElementById("note_ttl").value || 24),
+    })
+  });
+  if (res.ok) {
+    document.getElementById("note_text").value = "";
+    toast("家庭留言已发布，平板下一次心跳（≤45s）自动贴出");
+    loadDevices();
+  } else {
+    toast("发布失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteFamilyNote(id) {
+  const res = await fetchJson("/api/notes/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id })
+  });
+  if (res.ok) { toast("已撤回留言"); loadDevices(); }
 }
 
 const LAYOUT_PRESETS = {
@@ -1520,6 +1623,47 @@ function renderDevicesTab() {
   const snapSel = document.getElementById("dev_snapshot_sel");
   snapSel.innerHTML = `<option value="">选择历史快照 (共 ${snaps.length} 份)...</option>` +
     snaps.map(s => `<option value="${s.name}">${s.name} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
+
+  const noteSel = document.getElementById("note_target");
+  const prevTarget = noteSel.value;
+  noteSel.innerHTML = `<option value="">全屋所有平板</option>` +
+    devs.map(d => `<option value="${d.id}">${d.name || d.id}</option>`).join("");
+  noteSel.value = prevTarget;
+  const notes = DEV_STATE.family_notes || [];
+  document.getElementById("noteList").innerHTML = notes.length === 0
+    ? `<div class="mono" style="color:var(--muted)">暂无有效家庭留言。</div>`
+    : notes.map(n => `<div class="node-card" style="margin-top:8px;padding:10px"><div class="node-head"><span><b>📌 ${n.text}</b> <span class="mono" style="color:var(--muted)">— ${n.author || "家人"} · ${n.target_device || "全屋"}</span></span><button class="sm danger" onclick="deleteFamilyNote('${n.id}')">撤回</button></div></div>`).join("");
+}
+
+async function sendFamilyNote() {
+  const text = document.getElementById("note_text").value.trim();
+  if (!text) { toast("请输入留言内容", true); return; }
+  const res = await fetchJson("/api/notes/add", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      text,
+      author: document.getElementById("note_author").value.trim() || "家人",
+      target_device: document.getElementById("note_target").value,
+      ttl_hours: Number(document.getElementById("note_ttl").value || 24),
+    })
+  });
+  if (res.ok) {
+    document.getElementById("note_text").value = "";
+    toast("家庭留言已发布，平板下一次心跳（≤45s）自动贴出");
+    loadDevices();
+  } else {
+    toast("发布失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function deleteFamilyNote(id) {
+  const res = await fetchJson("/api/notes/delete", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id })
+  });
+  if (res.ok) { toast("已撤回留言"); loadDevices(); }
 }
 
 const LAYOUT_PRESETS = {

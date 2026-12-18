@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,10 +77,12 @@ import com.framepad.data.settings.LayoutConfigHelper
 import com.framepad.data.settings.LayoutPreset
 import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
+import com.framepad.service.AppReleaseInfo
+import com.framepad.service.AppUpdateHelper
 import kotlinx.coroutines.launch
 
 private enum class HaosPickerField {
-  CONTROLS, INDOOR_TEMP, HUMIDITY, OUTDOOR_TEMP, WEATHER, OCCUPANCY, CHARGER_SWITCH
+  CONTROLS, INDOOR_TEMP, HUMIDITY, OUTDOOR_TEMP, WEATHER, OCCUPANCY, DOORBELL, CHARGER_SWITCH
 }
 
 @Composable
@@ -123,6 +126,8 @@ fun SettingsDialog(
   var photoVideoMuted by remember(config) { mutableStateOf(config.photoVideoMuted) }
   var photoVideoMaxSec by remember(config) { mutableStateOf(config.photoVideoMaxSec.toString()) }
   var photoFilterText by remember(config) { mutableStateOf(config.photoFilterText) }
+  var photoAutoCollage by remember(config) { mutableStateOf(config.photoAutoCollage) }
+  var photoPlayMotion by remember(config) { mutableStateOf(config.photoPlayMotion) }
   var icsUrl by remember(config) { mutableStateOf(config.icsUrl) }
   var haosBaseUrl by remember(config) { mutableStateOf(config.haosBaseUrl) }
   var haosToken by remember(config) { mutableStateOf(config.haosToken) }
@@ -132,6 +137,8 @@ fun SettingsDialog(
   var haosOutdoorTempEntityId by remember(config) { mutableStateOf(config.haosOutdoorTempEntityId) }
   var haosWeatherEntityId by remember(config) { mutableStateOf(config.haosWeatherEntityId) }
   var haosOccupancyEntityId by remember(config) { mutableStateOf(config.haosOccupancyEntityId) }
+  var haosDoorbellEntityId by remember(config) { mutableStateOf(config.haosDoorbellEntityId) }
+  var haosProactiveAlerts by remember(config) { mutableStateOf(config.haosProactiveAlerts) }
   var haosChargerSwitchId by remember(config) { mutableStateOf(config.haosChargerSwitchId) }
   var haosFloorplanYaml by remember(config) { mutableStateOf(config.haosFloorplanYaml) }
   var liveHaosOverview by remember(haosOverview) { mutableStateOf(haosOverview) }
@@ -197,6 +204,18 @@ fun SettingsDialog(
   var serverProfiles by remember { mutableStateOf<List<ServerDeviceProfile>>(emptyList()) }
   var syncBusy by remember { mutableStateOf(false) }
   var syncStatusText by remember { mutableStateOf<String?>(null) }
+  val appCtx = LocalContext.current
+  val currentAppVersion = remember(appCtx) {
+    runCatching {
+      @Suppress("DEPRECATION")
+      appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "0.0.0"
+    }.getOrDefault("0.0.0")
+  }
+  var updateChecking by remember { mutableStateOf(false) }
+  var updateDownloading by remember { mutableStateOf(false) }
+  var updateProgress by remember { mutableFloatStateOf(0f) }
+  var latestRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+  var updateStatusMsg by remember { mutableStateOf<String?>(null) }
 
   val mediaPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_IMAGES
@@ -296,7 +315,15 @@ fun SettingsDialog(
                 Checkbox(checked = photoVideoMuted, onCheckedChange = { photoVideoMuted = it })
                 Text("视频默认静音轮播（可在相框随时开启声音）", fontSize = 12.sp)
               }
-              OutlinedTextField(value = photoFilterText, onValueChange = { photoFilterText = it }, label = { Text("相册过滤词（留空显示全部，填 ★ 只看收藏）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoAutoCollage, onCheckedChange = { photoAutoCollage = it })
+                Text("竖图智能双拼同框（连续竖拍照片左右并排展示）", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoPlayMotion, onCheckedChange = { photoPlayMotion = it })
+                Text("动态照片微动播放（自动播放 MVIMG 内嵌小视频）", fontSize = 12.sp)
+              }
+              OutlinedTextField(value = photoFilterText, onValueChange = { photoFilterText = it }, label = { Text("相册过滤词（留空显示全部，★ 收藏，on_this_day 那年今日）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = icsUrl, onValueChange = { icsUrl = it }, label = { Text("ICS 日程订阅链接（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
             3 -> {
@@ -471,6 +498,17 @@ fun SettingsDialog(
                   onClear = { haosChargerSwitchId = "" },
                   modifier = Modifier.weight(1f)
                 )
+              }
+              HaosPickerFieldRow(
+                title = "门铃 / 玄关监控弹屏触发实体（触发时弹出监控画面 30 秒）",
+                summary = haosDoorbellEntityId.takeIf { it.isNotBlank() }?.let { ov?.displayLabel(it) ?: it } ?: "未启用来人自动弹屏",
+                hasValue = haosDoorbellEntityId.isNotBlank(),
+                onPick = { activeHaosPicker = HaosPickerField.DOORBELL },
+                onClear = { haosDoorbellEntityId = "" }
+              )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = haosProactiveAlerts, onCheckedChange = { haosProactiveAlerts = it })
+                Text("启用关键事件主动提醒（洗衣完成 / 打印完成 / UPS停电 / 下雨未关窗）", fontSize = 12.sp)
               }
               OutlinedTextField(
                 value = haosFloorplanYaml,
@@ -814,6 +852,78 @@ fun SettingsDialog(
                 Checkbox(checked = guestLockEnabled, onCheckedChange = { guestLockEnabled = it })
                 Text("开启壁挂访客只读锁（隐藏设置/删图/删日程，长按解锁）", fontSize = 12.sp)
               }
+              Surface(
+                color = Color(0xFF13203A),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                border = BorderStroke(0.8.dp, Color(0xFF34D399).copy(alpha = 0.35f))
+              ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                    Text("在线版本升级（当前 v$currentAppVersion）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF34D399))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      OutlinedButton(
+                        enabled = !updateChecking && !updateDownloading,
+                        onClick = {
+                          updateChecking = true
+                          updateStatusMsg = "正在查询 GitHub Releases..."
+                          uiScope.launch {
+                            AppUpdateHelper.checkLatestRelease(currentAppVersion)
+                              .onSuccess { rel ->
+                                latestRelease = rel
+                                updateStatusMsg = if (rel.hasNewerVersion) {
+                                  "发现新版本 ${rel.tagName}（${String.format(java.util.Locale.US, "%.1f", rel.apkSizeBytes / (1024f * 1024f))} MB）"
+                                } else {
+                                  "已是最新版本 (${rel.tagName})"
+                                }
+                              }
+                              .onFailure { err ->
+                                updateStatusMsg = "检查失败：${err.message}"
+                              }
+                            updateChecking = false
+                          }
+                        }
+                      ) {
+                        Text(if (updateChecking) "检查中..." else "检查 GitHub 新版本", fontSize = 11.sp)
+                      }
+                      if (latestRelease != null && !updateDownloading) {
+                        Button(
+                          onClick = {
+                            val rel = latestRelease ?: return@Button
+                            updateDownloading = true
+                            updateProgress = 0f
+                            updateStatusMsg = "正在下载 ${rel.apkName}..."
+                            uiScope.launch {
+                              AppUpdateHelper.downloadAndInstallApk(appCtx, rel.apkDownloadUrl) { p ->
+                                updateProgress = p
+                              }.onSuccess {
+                                updateStatusMsg = "下载完成，已拉起系统安装器（如签名不同请先卸载旧版）"
+                              }.onFailure { err ->
+                                updateStatusMsg = "安装失败：${err.message}"
+                              }
+                              updateDownloading = false
+                            }
+                          }
+                        ) {
+                          Text("下载并安装", fontSize = 11.sp)
+                        }
+                      }
+                    }
+                  }
+                  if (updateDownloading) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                      progress = { updateProgress },
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                  }
+                  updateStatusMsg?.let { msg ->
+                    Text(msg, fontSize = 11.sp, color = if ("失败" in msg) Color(0xFFF87171) else Color(0xFF94A3B8))
+                  }
+                }
+              }
               OutlinedButton(
                 onClick = onRunDiagnostics,
                 enabled = !isRunningDiagnostics,
@@ -881,6 +991,8 @@ fun SettingsDialog(
             photoVideoMuted = photoVideoMuted,
             photoVideoMaxSec = photoVideoMaxSec.toIntOrNull() ?: 30,
             photoFilterText = photoFilterText,
+            photoAutoCollage = photoAutoCollage,
+            photoPlayMotion = photoPlayMotion,
             icsUrl = icsUrl,
             haosBaseUrl = haosBaseUrl,
             haosToken = haosToken,
@@ -890,6 +1002,8 @@ fun SettingsDialog(
             haosOutdoorTempEntityId = haosOutdoorTempEntityId,
             haosWeatherEntityId = haosWeatherEntityId,
             haosOccupancyEntityId = haosOccupancyEntityId,
+            haosDoorbellEntityId = haosDoorbellEntityId,
+            haosProactiveAlerts = haosProactiveAlerts,
             haosChargerSwitchId = haosChargerSwitchId,
             haosFloorplanYaml = haosFloorplanYaml,
             autoBrightnessSchedule = autoBrightness,
@@ -951,7 +1065,7 @@ fun SettingsDialog(
       HaosPickerField.INDOOR_TEMP, HaosPickerField.OUTDOOR_TEMP -> HaosPickerCategory.TEMPERATURE
       HaosPickerField.HUMIDITY -> HaosPickerCategory.HUMIDITY
       HaosPickerField.WEATHER -> HaosPickerCategory.WEATHER
-      HaosPickerField.OCCUPANCY -> HaosPickerCategory.OCCUPANCY
+      HaosPickerField.OCCUPANCY, HaosPickerField.DOORBELL -> HaosPickerCategory.OCCUPANCY
       HaosPickerField.CHARGER_SWITCH -> HaosPickerCategory.CHARGER_SWITCH
     }
     val currentSelection = when (pickerField) {
@@ -961,6 +1075,7 @@ fun SettingsDialog(
       HaosPickerField.OUTDOOR_TEMP -> listOfNotNull(haosOutdoorTempEntityId.takeIf { it.isNotBlank() })
       HaosPickerField.WEATHER -> listOfNotNull(haosWeatherEntityId.takeIf { it.isNotBlank() })
       HaosPickerField.OCCUPANCY -> listOfNotNull(haosOccupancyEntityId.takeIf { it.isNotBlank() })
+      HaosPickerField.DOORBELL -> listOfNotNull(haosDoorbellEntityId.takeIf { it.isNotBlank() })
       HaosPickerField.CHARGER_SWITCH -> listOfNotNull(haosChargerSwitchId.takeIf { it.isNotBlank() })
     }
     val title = when (pickerField) {
@@ -970,6 +1085,7 @@ fun SettingsDialog(
       HaosPickerField.OUTDOOR_TEMP -> "选择室外温度传感器"
       HaosPickerField.WEATHER -> "选择天气预报实体"
       HaosPickerField.OCCUPANCY -> "选择人体存在 / 移动传感器"
+      HaosPickerField.DOORBELL -> "选择门铃 / 玄关触发实体"
       HaosPickerField.CHARGER_SWITCH -> "选择充电保护智能插座"
     }
     HaosEntityPickerDialog(
@@ -987,6 +1103,7 @@ fun SettingsDialog(
           HaosPickerField.OUTDOOR_TEMP -> haosOutdoorTempEntityId = single
           HaosPickerField.WEATHER -> haosWeatherEntityId = single
           HaosPickerField.OCCUPANCY -> haosOccupancyEntityId = single
+          HaosPickerField.DOORBELL -> haosDoorbellEntityId = single
           HaosPickerField.CHARGER_SWITCH -> haosChargerSwitchId = single
         }
         activeHaosPicker = null

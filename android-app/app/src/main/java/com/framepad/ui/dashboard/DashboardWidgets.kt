@@ -123,6 +123,8 @@ internal data class WidgetCallbacks(
   val onSendPcCommand: (String, Int?) -> Unit,
   val onSendWol: () -> Unit,
   val onToggleHaosEntity: (String) -> Unit,
+  val onSetHaosNumberValue: (String, Int) -> Unit,
+  val onPressHaosButton: (String, String) -> Unit,
   val onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   val onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   val onDeleteCustomEvent: (String) -> Unit,
@@ -458,6 +460,8 @@ private fun DashboardWidgetCard(
     DashboardWidgetType.HOME_APPLIANCES -> HomeAppliancesWidget(
       uiState = state,
       floatingStyle = floatingStyle,
+      onSetHaosNumberValue = callbacks.onSetHaosNumberValue,
+      onPressHaosButton = callbacks.onPressHaosButton,
       onClick = {
         if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
         else callbacks.onOpenDetail(DashboardDetailTarget.HAOS)
@@ -1660,13 +1664,16 @@ private fun CompactStatusCardWidget(
 private fun HomeAppliancesWidget(
   uiState: DashboardUiState,
   floatingStyle: FloatingStyle?,
+  onSetHaosNumberValue: (String, Int) -> Unit,
+  onPressHaosButton: (String, String) -> Unit,
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
     is SourceState.Online -> {
-      val items = state.data.appliances?.items.orEmpty()
+      val apSummary = state.data.appliances
+      val items = apSummary?.items.orEmpty()
       val activeCount = items.count { it.isActive }
-      val accent = if (activeCount > 0) FrameAccentAmber else FrameAccentBlue
+      val accent = if (apSummary?.networkHealthy == false) FrameAccentRed else if (activeCount > 0) FrameAccentAmber else FrameAccentBlue
       WidgetShell(accentColor = accent, floatingStyle = floatingStyle, onClick = onClick) {
         Column(
           modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -1679,12 +1686,21 @@ private fun HomeAppliancesWidget(
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               Icon(Icons.Outlined.Home, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-              Text("家电与 UPS", color = FrameTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Text("家电 · 网络 · UPS", color = FrameTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             BreathingStatusPill(
               text = if (activeCount > 0) "${activeCount} 项运行中" else "${items.size} 项就绪",
               color = if (activeCount > 0) FrameAccentAmber else FrameAccentGreen,
               pulse = activeCount > 0
+            )
+          }
+          apSummary?.networkStatusText?.let { netTxt ->
+            Text(
+              text = "🌐 网关路由：$netTxt",
+              color = if (apSummary.networkHealthy) FrameAccentGreen else FrameAccentAmber,
+              fontSize = 10.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
           if (items.isEmpty()) {
@@ -1710,17 +1726,44 @@ private fun HomeAppliancesWidget(
                   maxLines = 1
                 )
               }
+              if (ap.category == "heater" && !ap.tempNumberEntityId.isNullOrBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                  listOf(40, 42, 45, 48).forEach { deg ->
+                    FilterChip(
+                      selected = ap.targetTempC == deg,
+                      onClick = { onSetHaosNumberValue(ap.tempNumberEntityId, deg) },
+                      label = { Text("${deg}°C", fontSize = 10.sp) }
+                    )
+                  }
+                }
+              } else if (ap.category == "washer" && (!ap.pauseButtonEntityId.isNullOrBlank() || !ap.startButtonEntityId.isNullOrBlank())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  if (ap.isActive && !ap.pauseButtonEntityId.isNullOrBlank()) {
+                    FilterChip(
+                      selected = false,
+                      onClick = { onPressHaosButton(ap.pauseButtonEntityId, "暂停洗衣") },
+                      label = { Text("暂停洗衣", fontSize = 10.sp) }
+                    )
+                  } else if (!ap.isActive && !ap.startButtonEntityId.isNullOrBlank()) {
+                    FilterChip(
+                      selected = false,
+                      onClick = { onPressHaosButton(ap.startButtonEntityId, "开始洗衣") },
+                      label = { Text("开始洗涤", fontSize = 10.sp) }
+                    )
+                  }
+                }
+              }
             }
           }
         }
       }
     }
     else -> CompactStatusCardWidget(
-      title = "家电与 UPS",
+      title = "家电 · 网络 · UPS",
       icon = Icons.Outlined.Home,
       accent = FrameAccentBlue,
       badge = if (state is SourceState.Offline) "离线" else "未配置",
-      subtitle = "接入 HAOS 后自动汇总洗衣机、热水器、3D打印机与 UPS",
+      subtitle = "接入 HAOS 后自动汇总洗衣机、热水器、3D打印机、路由器与 UPS",
       pulse = false,
       floatingStyle = floatingStyle,
       onClick = onClick

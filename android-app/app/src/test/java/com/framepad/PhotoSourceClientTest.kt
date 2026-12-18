@@ -170,6 +170,7 @@ class PhotoSourceClientTest {
     val server = MockWebServer()
     server.enqueue(MockResponse().setBody("media/2022/12/IMG_20221218_110000.jpg\n"))
     server.enqueue(MockResponse().setBody("media/2024/05/IMG_20240501_100000.jpg\n"))
+    server.enqueue(MockResponse().setBody("media/2023/05/IMG_20230528_150245.jpg\n"))
     server.start()
 
     try {
@@ -183,6 +184,16 @@ class PhotoSourceClientTest {
       assertEquals(1, r2.items.size)
       val req2 = server.takeRequest()
       assertTrue(req2.path.orEmpty().contains("q=2024"))
+
+      val r3 = PhotoSourceClient().loadCatalog(PhotoProtocol.HTTP_INDEX, indexUrl, "", "", filterText = "loc:镇江")
+      assertEquals(1, r3.items.size)
+      val req3 = server.takeRequest()
+      assertTrue(req3.path.orEmpty().contains("loc="))
+
+      assertEquals(
+        "http://10.1.1.31/framepad-photos/motion/media/2023/05/MVIMG_20230528_150245.jpg",
+        PhotoSourceClient.buildMotionUrl("http://10.1.1.31/framepad-photos/thumb/media/2023/05/MVIMG_20230528_150245.jpg")
+      )
     } finally {
       server.shutdown()
     }

@@ -48,8 +48,16 @@ def _geo_db() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS geo_cache (grid_key TEXT PRIMARY KEY, location_name TEXT, updated_at REAL)"
     )
     conn.execute(
-        "CREATE TABLE IF NOT EXISTS file_meta_cache (file_key TEXT PRIMARY KEY, meta_json TEXT, updated_at REAL)"
+        "CREATE TABLE IF NOT EXISTS file_meta_cache (file_key TEXT PRIMARY KEY, meta_json TEXT, updated_at REAL, rel_path TEXT DEFAULT '', location_name TEXT DEFAULT '')"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS bad_media (rel_path TEXT PRIMARY KEY, reason TEXT, updated_at REAL)"
+    )
+    for col in ("rel_path TEXT DEFAULT ''", "location_name TEXT DEFAULT ''"):
+        try:
+            conn.execute(f"ALTER TABLE file_meta_cache ADD COLUMN {col}")
+        except sqlite3.OperationalError:
+            pass
     return conn
 
 
@@ -231,18 +239,89 @@ def resolve_any_media_file(rel_or_url: str, pcfg: dict) -> tuple[str | None, boo
     return cand_real, is_video
 
 
+def _find_motion_mp4_offset(src: str) -> int | None:
+    """Finds the byte offset of an embedded MP4 trailer inside Motion Photos (e.g. MVIMG_*.jpg)."""
+    if not src.lower().endswith((".jpg", ".jpeg")):
+        return None
+    try:
+        sz = os.path.getsize(src)
+        if sz < 256 * 1024:
+            return None
+        scan_tail = min(sz, 12 * 1024 * 1024)
+        start_pos = sz - scan_tail
+        with open(src, "rb") as f:
+            f.seek(start_pos)
+            buf = f.read(scan_tail)
+        pos = 0
+        while True:
+            idx = buf.find(b"ftyp", pos)
+            if idx < 0:
+                return None
+            if idx >= 4 and idx + 8 <= len(buf):
+                box_sz = struct.unpack(">I", buf[idx - 4:idx])[0]
+                brand = buf[idx + 4:idx + 8]
+                if 16 <= box_sz <= 64 and brand in (b"mp42", b"isom", b"iso2", b"M4V ", b"mp41", b"qt  "):
+                    return start_pos + idx - 4
+            pos = idx + 4
+    except Exception:
+        return None
+
+
+def extract_motion_photo_bytes(rel_encoded: str, pcfg: dict) -> bytes | None:
+    src = resolve_media_file(rel_encoded, pcfg)
+    if not src:
+        return None
+    offset = _find_motion_mp4_offset(src)
+    if offset is None:
+        return None
+    try:
+        with open(src, "rb") as f:
+            f.seek(offset)
+            return f.read()
+    except OSError:
+        return None
+
+
+def _normalized_rel_from_input(rel_or_url: str, pcfg: dict) -> str:
+    raw = rel_or_url.strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urlparse(raw).path
+    raw = unquote(raw).lstrip("/")
+    web_prefix = str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+    if web_prefix and raw.startswith(web_prefix + "/"):
+        raw = raw[len(web_prefix) + 1:]
+    if raw.startswith("thumb/"):
+        raw = raw[len("thumb/"):]
+    return raw
+
+
 def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
     src, is_video = resolve_any_media_file(rel_or_url, pcfg)
     if not src:
         return None
+    rel_norm = _normalized_rel_from_input(rel_or_url, pcfg)
     st = os.stat(src)
     file_key = hashlib.sha1(f"{src}|{st.st_mtime_ns}".encode("utf-8")).hexdigest()
     with _GEO_LOCK:
         try:
             with closing(_geo_db()) as conn:
-                row = conn.execute("SELECT meta_json FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
+                row = conn.execute("SELECT meta_json, rel_path FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
                 if row and row[0]:
-                    return json.loads(row[0])
+                    cached = json.loads(row[0])
+                    if "hasMotion" not in cached:
+                        cached["hasMotion"] = (not is_video) and (_find_motion_mp4_offset(src) is not None)
+                        conn.execute(
+                            "UPDATE file_meta_cache SET meta_json = ?, rel_path = ?, location_name = ? WHERE file_key = ?",
+                            (json.dumps(cached, ensure_ascii=False), rel_norm, cached.get("locationName") or "", file_key),
+                        )
+                        conn.commit()
+                    elif not row[1] and rel_norm:
+                        conn.execute(
+                            "UPDATE file_meta_cache SET rel_path = ?, location_name = ? WHERE file_key = ?",
+                            (rel_norm, cached.get("locationName") or "", file_key),
+                        )
+                        conn.commit()
+                    return cached
         except Exception:
             pass
 
@@ -284,25 +363,83 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
         captured_at = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
 
     location_name = _reverse_geocode(lat, lon) if (lat is not None and lon is not None) else ""
+    has_motion = (not is_video) and (_find_motion_mp4_offset(src) is not None)
     meta = {
         "capturedAt": captured_at,
         "locationName": location_name,
         "cameraModel": camera,
         "lat": round(lat, 5) if lat is not None else None,
         "lon": round(lon, 5) if lon is not None else None,
+        "hasMotion": has_motion,
     }
     if location_name or captured_at:
         with _GEO_LOCK:
             try:
                 with closing(_geo_db()) as conn:
                     conn.execute(
-                        "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at) VALUES (?, ?, ?)",
-                        (file_key, json.dumps(meta, ensure_ascii=False), time.time()),
+                        "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at, rel_path, location_name) VALUES (?, ?, ?, ?, ?)",
+                        (file_key, json.dumps(meta, ensure_ascii=False), time.time(), rel_norm, location_name),
                     )
                     conn.commit()
             except Exception:
                 pass
     return meta
+
+
+def list_cached_cities(limit: int = 30) -> list[dict]:
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                rows = conn.execute(
+                    "SELECT location_name, COUNT(*) AS cnt FROM file_meta_cache "
+                    "WHERE location_name != '' AND rel_path != '' "
+                    "GROUP BY location_name ORDER BY cnt DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+                return [{"name": r[0], "count": r[1]} for r in rows]
+        except Exception:
+            return []
+
+
+def lookup_paths_by_location(loc_query: str) -> set[str]:
+    q = (loc_query or "").strip()
+    if not q:
+        return set()
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                rows = conn.execute(
+                    "SELECT rel_path FROM file_meta_cache WHERE location_name LIKE ? AND rel_path != ''",
+                    (f"%{q}%",),
+                ).fetchall()
+                return {str(r[0]) for r in rows if r[0]}
+        except Exception:
+            return set()
+
+
+def _record_bad_media(rel_norm: str, reason: str) -> None:
+    if not rel_norm:
+        return
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO bad_media(rel_path, reason, updated_at) VALUES (?, ?, ?)",
+                    (rel_norm, reason[:200], time.time()),
+                )
+                conn.commit()
+        except Exception:
+            pass
+
+
+def _load_bad_media_set() -> set[str]:
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                rows = conn.execute("SELECT rel_path FROM bad_media").fetchall()
+                return {str(r[0]) for r in rows if r[0]}
+        except Exception:
+            return set()
 
 
 def get_key_lock(key: str) -> threading.Lock:
@@ -494,7 +631,11 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
             maybe_evict_thumbs(int(pcfg.get("thumb_cache_max_mb", 512) or 512))
             with open(thumb_path, "rb") as f:
                 return f.read(), "image/jpeg"
-        except Exception:
+        except Exception as exc:
+            ext = os.path.splitext(src)[1].lower()
+            if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+                _record_bad_media(unquote(rel_encoded).lstrip("/"), str(exc))
+                return None
             mime, _ = mimetypes.guess_type(src)
             with open(src, "rb") as f:
                 return f.read(), (mime or "application/octet-stream")
@@ -569,8 +710,10 @@ def interleave_media(photo_urls: list[str], video_urls: list[str]) -> list[str]:
     return out
 
 
-def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "") -> list[str]:
+def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "", loc: str = "", bad_set: set[str] | None = None) -> list[str]:
     out = entries
+    if bad_set:
+        out = [rel for rel in out if unquote(rel).lstrip("/") not in bad_set]
     q_norm = (q or "").strip().lower()
     if q_norm:
         out = [rel for rel in out if q_norm in unquote(rel).lower()]
@@ -579,6 +722,11 @@ def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "") -> l
         mm, dd = mmdd_clean[:2], mmdd_clean[2:]
         pat = re.compile(rf"(?:19|20)\d{{2}}[-_/]?{mm}[-_/]?{dd}(?:[^0-9]|$)")
         out = [rel for rel in out if pat.search(rel)]
+    loc_clean = (loc or "").strip()
+    if loc_clean:
+        matched_rels = lookup_paths_by_location(loc_clean)
+        loc_low = loc_clean.lower()
+        out = [rel for rel in out if (unquote(rel).lstrip("/") in matched_rels) or (loc_low in unquote(rel).lower())]
     return out
 
 
@@ -635,6 +783,37 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
 
+        if path == "/cities" or path == f"{web_prefix}/cities":
+            cities = list_cached_cities()
+            payload = json.dumps({"ok": True, "cities": cities}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
+        motion_rel = None
+        if path.startswith("/motion/"):
+            motion_rel = path[len("/motion/"):]
+        elif path.startswith(f"{web_prefix}/motion/"):
+            motion_rel = path[len(f"{web_prefix}/motion/"):]
+
+        if motion_rel is not None:
+            mp4_bytes = extract_motion_photo_bytes(motion_rel, pcfg)
+            if mp4_bytes is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(len(mp4_bytes)))
+            self.send_header("Cache-Control", "public, max-age=604800")
+            self.end_headers()
+            self.wfile.write(mp4_bytes)
+            return
+
         if path not in ("/", "/photos.txt"):
             self.send_response(404)
             self.end_headers()
@@ -670,8 +849,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
 
         q_filter = qs.get("q", [""])[0]
         mmdd_filter = qs.get("mmdd", [""])[0]
-        filtered_items = filter_catalog_entries(items, q_filter, mmdd_filter) if (q_filter or mmdd_filter) else items
-        filtered_videos = filter_catalog_entries(videos, q_filter, mmdd_filter) if (q_filter or mmdd_filter) else videos
+        loc_filter = qs.get("loc", [""])[0]
+        bad_set = _load_bad_media_set()
+        filtered_items = filter_catalog_entries(items, q_filter, mmdd_filter, loc_filter, bad_set)
+        filtered_videos = filter_catalog_entries(videos, q_filter, mmdd_filter, loc_filter, None)
         if not filtered_videos:
             v_target = 0
             p_target = limit

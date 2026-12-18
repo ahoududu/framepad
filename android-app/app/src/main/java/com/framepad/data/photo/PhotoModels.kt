@@ -31,7 +31,13 @@ data class PhotoItem(
   val mediaType: MediaType = MediaType.IMAGE,
   val capturedAt: String = "",
   val locationName: String = "",
-  val cameraModel: String = ""
+  val cameraModel: String = "",
+  val motionUrl: String = ""
+)
+
+data class CityFootprint(
+  val name: String,
+  val count: Int
 )
 
 data class PhotoLibraryState(

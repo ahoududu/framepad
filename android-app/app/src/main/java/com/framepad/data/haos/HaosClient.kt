@@ -48,7 +48,8 @@ data class HaosWatchConfig(
   val outdoorTempEntityId: String = "",
   val weatherEntityId: String = "",
   val occupancyEntityId: String,
-  val chargerSwitchId: String
+  val chargerSwitchId: String,
+  val doorbellEntityId: String = ""
 )
 
 class HaosClient(
@@ -207,6 +208,18 @@ class HaosClient(
       if (parsedData != null) put("service_data", parsedData)
       put("target", buildJsonObject { put("entity_id", entityId.trim()) })
     }.toString()
+  }
+
+  fun setNumberValue(entityId: String, value: Int) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    callServiceWithData(cleanId, "number", "set_value", """{"value":$value}""")
+  }
+
+  fun pressButton(entityId: String) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    callService(cleanId, "button", "press")
   }
 
   fun callServiceWithData(entityId: String, domain: String, service: String, serviceDataJson: String?) {
@@ -444,6 +457,10 @@ class HaosClient(
     val occupied = config.occupancyEntityId.takeIf { it.isNotBlank() }?.let { id ->
       stateMap[id]?.state?.equals("on", ignoreCase = true)
     }
+    val doorbellTriggered = config.doorbellEntityId.takeIf { it.isNotBlank() }?.let { id ->
+      val st = stateMap[id]?.state?.lowercase()
+      st == "on" || st == "has one" || st == "true" || st == "ringing" || st == "motion"
+    }
     val chargerState = config.chargerSwitchId.takeIf { it.isNotBlank() }?.let { stateMap[it]?.state }
 
     val securityAlerts = stateMap.values
@@ -571,6 +588,7 @@ class HaosClient(
       energySummary = energySummary,
       appliances = appliancesSummary,
       isOccupied = occupied,
+      doorbellTriggered = doorbellTriggered,
       chargerSwitchState = chargerState,
       securityAlerts = securityAlerts,
       areas = areaList,
@@ -980,12 +998,26 @@ class HaosClient(
         leftMin?.takeIf { it > 0 }?.let { "剩余 ${it} 分钟" },
         mode?.takeIf { it.isNotBlank() && it != "unknown" }?.let { "模式 $it" }
       ).joinToString(" · ").ifBlank { "门锁已就绪" }
-      list.add(HaosApplianceItem("洗衣机", statusTxt, detail, isActive = isRunning, category = "washer"))
+      val pauseBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_pause") }
+      val startBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_start_wash") }
+      list.add(
+        HaosApplianceItem(
+          title = "洗衣机",
+          statusText = statusTxt,
+          detailText = detail,
+          isActive = isRunning,
+          category = "washer",
+          rawState = runVal,
+          pauseButtonEntityId = pauseBtn,
+          startButtonEntityId = startBtn
+        )
+      )
     }
 
     val heaterOut = findActiveBySuffix("_outwatertemp")?.state
     val heaterIn = findActiveBySuffix("_inwatertemp")?.state
-    val heaterTarget = findActiveBySuffix("_targettemp")?.state
+    val heaterTargetNum = findActiveBySuffix("_targettemp")
+    val heaterTarget = heaterTargetNum?.state
     val heaterFlame = findActiveBySuffix("_flamestatus")?.state?.equals("on", true) == true
     val heaterFlow = findActiveBySuffix("_flowstatus")?.state?.equals("on", true) == true
     if (heaterOut != null || heaterTarget != null) {
@@ -999,7 +1031,18 @@ class HaosClient(
         heaterTarget?.let { "设定 ${it}°C" },
         heaterIn?.let { "进水 ${it}°C" }
       ).joinToString(" · ")
-      list.add(HaosApplianceItem("燃气热水器", statusTxt, detail, isActive = heaterFlame || heaterFlow, category = "heater"))
+      list.add(
+        HaosApplianceItem(
+          title = "燃气热水器",
+          statusText = statusTxt,
+          detailText = detail,
+          isActive = heaterFlame || heaterFlow,
+          category = "heater",
+          rawState = if (heaterFlame) "heating" else "idle",
+          targetTempC = heaterTarget?.toDoubleOrNull()?.roundToInt(),
+          tempNumberEntityId = heaterTargetNum?.entityId?.takeIf { it.startsWith("number.") }
+        )
+      )
     }
 
     val printStatus = findActiveBySuffix("_print_status")
@@ -1025,7 +1068,7 @@ class HaosClient(
         nozzle?.let { "喷嘴 ${it}°C" },
         bed?.let { "热床 ${it}°C" }
       ).joinToString(" · ")
-      list.add(HaosApplianceItem("拓竹 A1 打印机", statusTxt, detail, isActive = active, category = "printer"))
+      list.add(HaosApplianceItem("拓竹 A1 打印机", statusTxt, detail, isActive = active, category = "printer", rawState = stLower))
     }
 
     val upsStatus = validState("sensor.qnapups_status_2") ?: validState("sensor.qnapups_status")
@@ -1045,12 +1088,42 @@ class HaosClient(
           statusText = if (onBattery) "⚠ 电池供电" else (upsStatus?.state ?: "Online"),
           detailText = detail,
           isActive = onBattery,
-          category = "ups"
+          category = "ups",
+          rawState = if (onBattery) "on_battery" else "online"
         )
       )
     }
 
-    return if (list.isEmpty()) null else HaosAppliancesSummary(list)
+    // Home Network & Rain/Window cross-check
+    val wanStatus = findActiveBySuffix("_wan_status_2") ?: findActiveBySuffix("_wan_status")
+    val lanGw = findActiveBySuffix("_langw_status_2") ?: findActiveBySuffix("_langw2_status_2")
+    val netOk = (wanStatus == null || wanStatus.state.equals("up", true) || wanStatus.state.equals("online", true)) &&
+      (lanGw == null || lanGw.state.equals("online", true) || lanGw.state.equals("up", true))
+    val netTxt = if (wanStatus != null || lanGw != null) {
+      listOfNotNull(
+        wanStatus?.let { "WAN ${it.state}" },
+        lanGw?.let { "网关 ${it.state}" }
+      ).joinToString(" · ")
+    } else null
+
+    val rainHit = stateMap.values.any { dto ->
+      val fn = dto.attributes.str("friendly_name").orEmpty()
+      ("雨水" in fn || "雨感" in fn || "rain" in dto.entityId.lowercase()) &&
+        dto.state.equals("on", true)
+    }
+    val openWinCnt = stateMap.values.count { dto ->
+      dto.entityId.startsWith("binary_sensor.") &&
+        dto.attributes.str("device_class")?.equals("window", true) == true &&
+        dto.state.equals("on", true)
+    }
+
+    return if (list.isEmpty() && netTxt == null) null else HaosAppliancesSummary(
+      items = list,
+      networkStatusText = netTxt,
+      networkHealthy = netOk,
+      rainDetected = rainHit,
+      openWindowsCount = openWinCnt
+    )
   }
 
   internal fun hvacModeLabel(mode: String): String = when (mode.lowercase()) {

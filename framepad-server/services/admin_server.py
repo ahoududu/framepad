@@ -283,7 +283,17 @@ location = {web_prefix}/meta {{
     proxy_set_header Host $http_host;
 }}
 
+location = {web_prefix}/cities {{
+    proxy_pass http://127.0.0.1:61210/cities$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
 location {web_prefix}/thumb/ {{
+    proxy_pass http://127.0.0.1:61210;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/motion/ {{
     proxy_pass http://127.0.0.1:61210;
     proxy_set_header Host $http_host;
 }}
@@ -335,7 +345,17 @@ location /framepad-admin/ {{
         proxy_set_header Host $http_host;
     }}
 
+    location = /cities {{
+        proxy_pass http://127.0.0.1:61210/cities$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
     location /thumb/ {{
+        proxy_pass http://127.0.0.1:61210;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /motion/ {{
         proxy_pass http://127.0.0.1:61210;
         proxy_set_header Host $http_host;
     }}
@@ -739,6 +759,29 @@ class AdminHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 res = _device_mod.import_bundle(body)
                 self._send_json({"ok": True, **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/notes/add":
+            try:
+                body = self._read_json()
+                note = _device_mod.add_family_note(
+                    body.get("text") or "",
+                    author=body.get("author") or "家人",
+                    target_device=body.get("target_device") or "",
+                    ttl_hours=int(body.get("ttl_hours", 24) or 0),
+                )
+                self._send_json({"ok": True, "note": note})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/notes/delete":
+            try:
+                body = self._read_json()
+                ok = _device_mod.delete_family_note(body.get("id") or "")
+                self._send_json({"ok": ok})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return

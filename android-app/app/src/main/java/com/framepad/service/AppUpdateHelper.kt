@@ -1,0 +1,138 @@
+package com.framepad.service
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import com.framepad.data.network.HttpClientFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+
+data class AppReleaseInfo(
+  val tagName: String,
+  val versionName: String,
+  val releaseNotes: String,
+  val apkDownloadUrl: String,
+  val apkName: String,
+  val apkSizeBytes: Long,
+  val hasNewerVersion: Boolean
+)
+
+@Serializable
+private data class GitHubReleaseDto(
+  @SerialName("tag_name") val tagName: String = "",
+  val name: String = "",
+  val body: String = "",
+  val assets: List<GitHubAssetDto> = emptyList()
+)
+
+@Serializable
+private data class GitHubAssetDto(
+  val name: String = "",
+  val size: Long = 0L,
+  @SerialName("browser_download_url") val downloadUrl: String = ""
+)
+
+object AppUpdateHelper {
+  private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+  private const val REPO_LATEST_URL = "https://api.github.com/repos/ahoududu/framepad/releases/latest"
+
+  suspend fun checkLatestRelease(currentVersionName: String): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
+    runCatching {
+      val req = Request.Builder()
+        .url(REPO_LATEST_URL)
+        .header("User-Agent", "FramePad-Android/$currentVersionName")
+        .header("Accept", "application/vnd.github+json")
+        .get()
+        .build()
+
+      HttpClientFactory.shared.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("GitHub API HTTP ${resp.code}")
+        val body = resp.body?.string().orEmpty()
+        val dto = json.decodeFromString<GitHubReleaseDto>(body)
+        val remoteVer = dto.tagName.trim().removePrefix("v").removePrefix("V")
+        val apkAsset = dto.assets.firstOrNull {
+          it.name.endsWith(".apk", true) && "release" in it.name.lowercase()
+        } ?: dto.assets.firstOrNull { it.name.endsWith(".apk", true) }
+          ?: error("当前 Release 未包含 APK 安装包")
+
+        AppReleaseInfo(
+          tagName = dto.tagName,
+          versionName = remoteVer,
+          releaseNotes = dto.body,
+          apkDownloadUrl = apkAsset.downloadUrl,
+          apkName = apkAsset.name,
+          apkSizeBytes = apkAsset.size,
+          hasNewerVersion = compareSemVer(remoteVer, currentVersionName) > 0
+        )
+      }
+    }
+  }
+
+  suspend fun downloadAndInstallApk(
+    context: Context,
+    downloadUrl: String,
+    onProgress: (Float) -> Unit
+  ): Result<File> = withContext(Dispatchers.IO) {
+    runCatching {
+      val updDir = File(context.cacheDir, "updates").apply { mkdirs() }
+      val apkFile = File(updDir, "framepad-update.apk")
+      val tmpFile = File(updDir, "framepad-update.apk.tmp")
+
+      val req = Request.Builder().url(downloadUrl).get().build()
+      HttpClientFactory.imageClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("下载失败 HTTP ${resp.code}")
+        val body = resp.body ?: error("响应体为空")
+        val total = body.contentLength()
+        body.byteStream().use { input ->
+          FileOutputStream(tmpFile).use { output ->
+            val buf = ByteArray(16 * 1024)
+            var copied = 0L
+            while (true) {
+              val n = input.read(buf)
+              if (n <= 0) break
+              output.write(buf, 0, n)
+              copied += n
+              if (total > 0L) {
+                onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+              }
+            }
+          }
+        }
+      }
+      if (!tmpFile.renameTo(apkFile)) {
+        tmpFile.copyTo(apkFile, overwrite = true)
+        tmpFile.delete()
+      }
+      onProgress(1f)
+      launchApkInstaller(context, apkFile)
+      apkFile
+    }
+  }
+
+  fun launchApkInstaller(context: Context, apkFile: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(uri, "application/vnd.android.package-archive")
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(intent)
+  }
+
+  internal fun compareSemVer(remote: String, local: String): Int {
+    val rParts = remote.trim().removePrefix("v").removePrefix("V").split('.').map { it.toIntOrNull() ?: 0 }
+    val lParts = local.trim().removePrefix("v").removePrefix("V").split('.').map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(rParts.size, lParts.size)
+    for (i in 0 until maxLen) {
+      val r = rParts.getOrElse(i) { 0 }
+      val l = lParts.getOrElse(i) { 0 }
+      if (r != l) return r.compareTo(l)
+    }
+    return 0
+  }
+}

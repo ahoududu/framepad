@@ -190,4 +190,34 @@ class HaosAndBrightnessTest {
     assertEquals("打印中 65%", items[2].statusText)
     assertEquals("Online", items[3].statusText)
   }
+
+  @Test
+  fun `builds appliance controls network status and rain window warning`() {
+    val statesJson = """
+      [
+        {"entity_id":"sensor.pfsense_interface_wan_status_2","state":"no carrier","attributes":{}},
+        {"entity_id":"sensor.pfsense_gateway_langw_status_2","state":"online","attributes":{}},
+        {"entity_id":"sensor.haier_outwatertemp","state":"42.0","attributes":{}},
+        {"entity_id":"number.haier_targettemp","state":"42","attributes":{}},
+        {"entity_id":"sensor.mibx2_run_status","state":"washing","attributes":{}},
+        {"entity_id":"button.mibx2_pause","state":"unknown","attributes":{}},
+        {"entity_id":"binary_sensor.rain_sensor","state":"on","attributes":{"friendly_name":"领普雨水传感器"}},
+        {"entity_id":"binary_sensor.balcony_win","state":"on","attributes":{"device_class":"window","friendly_name":"阳台窗"}}
+      ]
+    """.trimIndent()
+    val ov = HaosClient().buildSnapshotForTest(
+      statesJson,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "", doorbellEntityId = "binary_sensor.rain_sensor")
+    )
+    assertTrue(ov.doorbellTriggered == true)
+    val ap = ov.appliances!!
+    assertTrue(!ap.networkHealthy)
+    assertTrue(ap.rainDetected)
+    assertEquals(1, ap.openWindowsCount)
+    val heater = ap.items.first { it.category == "heater" }
+    assertEquals(42, heater.targetTempC)
+    assertEquals("number.haier_targettemp", heater.tempNumberEntityId)
+    val washer = ap.items.first { it.category == "washer" }
+    assertEquals("button.mibx2_pause", washer.pauseButtonEntityId)
+  }
 }

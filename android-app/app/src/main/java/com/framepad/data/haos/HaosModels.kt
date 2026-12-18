@@ -120,11 +120,20 @@ data class HaosApplianceItem(
   val statusText: String,
   val detailText: String,
   val isActive: Boolean = false,
-  val category: String = "appliance" // washer, heater, printer, ups
+  val category: String = "appliance", // washer, heater, printer, ups
+  val rawState: String = "",
+  val targetTempC: Int? = null,
+  val tempNumberEntityId: String? = null,
+  val pauseButtonEntityId: String? = null,
+  val startButtonEntityId: String? = null
 )
 
 data class HaosAppliancesSummary(
-  val items: List<HaosApplianceItem> = emptyList()
+  val items: List<HaosApplianceItem> = emptyList(),
+  val networkStatusText: String? = null,
+  val networkHealthy: Boolean = true,
+  val rainDetected: Boolean = false,
+  val openWindowsCount: Int = 0
 )
 
 data class HaosOverview(
@@ -137,6 +146,7 @@ data class HaosOverview(
   val energySummary: HaosEnergySummary? = null,
   val appliances: HaosAppliancesSummary? = null,
   val isOccupied: Boolean? = null,
+  val doorbellTriggered: Boolean? = null,
   val chargerSwitchState: String? = null,
   val securityAlerts: List<String> = emptyList(),
   val areas: List<String> = emptyList(),

@@ -398,13 +398,69 @@ class PhotoSourceClient(
     val supportsQuery = lower.endsWith("photos.txt") || lower.endsWith("/framepad-photos")
     if (!supportsQuery) return baseUrl
     val sep = if ('?' in baseUrl) '&' else '?'
-    return if (isOnThisDayFilter(cleanFilter)) {
-      val mmdd = LocalDate.now().format(DateTimeFormatter.ofPattern("MMdd"))
-      "$baseUrl${sep}mmdd=$mmdd"
-    } else {
-      val enc = URLEncoder.encode(cleanFilter, "UTF-8")
-      "$baseUrl${sep}q=$enc"
+    return when {
+      isOnThisDayFilter(cleanFilter) -> {
+        val mmdd = LocalDate.now().format(DateTimeFormatter.ofPattern("MMdd"))
+        "$baseUrl${sep}mmdd=$mmdd"
+      }
+      cleanFilter.startsWith("loc:", ignoreCase = true) -> {
+        val loc = cleanFilter.substring(4).trim()
+        val enc = URLEncoder.encode(loc, "UTF-8")
+        "$baseUrl${sep}loc=$enc"
+      }
+      else -> {
+        val enc = URLEncoder.encode(cleanFilter, "UTF-8")
+        "$baseUrl${sep}q=$enc"
+      }
     }
+  }
+
+  suspend fun fetchCachedCities(sourceBaseUrl: String, headers: Map<String, String> = emptyMap()): List<CityFootprint> =
+    withContext(Dispatchers.IO) {
+      val endpoints = buildEndpointCandidatesFor(sourceBaseUrl, "", "cities")
+      for (ep in endpoints) {
+        val reqBuilder = Request.Builder().url(ep).get()
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val parsed = runCatching {
+          client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string().orEmpty()
+            json.decodeFromString<CitiesResponseDto>(body).cities.map { CityFootprint(it.name, it.count) }
+          }
+        }.getOrNull()
+        if (parsed != null) return@withContext parsed
+      }
+      emptyList()
+    }
+
+  private fun buildEndpointCandidatesFor(sourceBaseUrl: String, mediaUrl: String, suffixPath: String): List<String> {
+    val candidates = linkedSetOf<String>()
+    val cleanSource = sourceBaseUrl.trim().trimEnd('/')
+    if (cleanSource.startsWith("http://", true) || cleanSource.startsWith("https://", true)) {
+      val base = when {
+        cleanSource.endsWith("/photos.txt", true) ||
+          cleanSource.endsWith("/photos.json", true) ||
+          cleanSource.endsWith("/index.json", true) -> cleanSource.substringBeforeLast('/')
+        else -> cleanSource
+      }
+      if (base.isNotBlank()) candidates.add("$base/$suffixPath")
+    }
+    if (mediaUrl.isNotBlank()) {
+      runCatching {
+        val uri = URI(mediaUrl)
+        val scheme = uri.scheme
+        val authority = uri.rawAuthority
+        if (!scheme.isNullOrBlank() && !authority.isNullOrBlank()) {
+          val mediaIdx = uri.rawPath.orEmpty().indexOf("/media/")
+          if (mediaIdx > 0) {
+            val prefix = uri.rawPath.substring(0, mediaIdx)
+            candidates.add("$scheme://$authority$prefix/$suffixPath")
+          }
+          candidates.add("$scheme://$authority/$suffixPath")
+        }
+      }
+    }
+    return candidates.toList()
   }
 
   private fun parseFilenameCaptureTimeOrBlank(nameOrUrl: String): String = parseFilenameCaptureTime(nameOrUrl)
@@ -415,8 +471,15 @@ class PhotoSourceClient(
     val locationName: String = "",
     val cameraModel: String = "",
     val lat: Double? = null,
-    val lon: Double? = null
+    val lon: Double? = null,
+    val hasMotion: Boolean = false
   )
+
+  @Serializable
+  private data class CityDto(val name: String = "", val count: Int = 0)
+
+  @Serializable
+  private data class CitiesResponseDto(val ok: Boolean = false, val cities: List<CityDto> = emptyList())
 
   internal data class WebDavEntry(
     val href: String,
@@ -444,6 +507,14 @@ class PhotoSourceClient(
     private val COMPACT_TS_REGEX = Regex("""(?:IMG|VID|PXL|MVIMG|Screenshot|WXWorkCapture|mmexport)[_-]?(20\d{2}|19\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})\d{0,2}""", RegexOption.IGNORE_CASE)
     private val DASHED_TS_REGEX = Regex("""(20\d{2}|19\d{2})[-_.](\d{2})[-_.](\d{2})[T _-](\d{2})[:.-](\d{2})""")
     private val DATE_ONLY_REGEX = Regex("""\b(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])\b""")
+
+    fun buildMotionUrl(mediaUrl: String): String {
+      return when {
+        "/thumb/media/" in mediaUrl -> mediaUrl.replaceFirst("/thumb/media/", "/motion/media/")
+        "/media/" in mediaUrl -> mediaUrl.replaceFirst("/media/", "/motion/media/")
+        else -> ""
+      }
+    }
 
     fun isOnThisDayFilter(raw: String): Boolean {
       val norm = raw.trim()

@@ -43,6 +43,8 @@ class SettingsRepository(private val context: Context) {
     val photoHiddenUrlsJson = stringPreferencesKey("photo_hidden_urls_json")
     val photoFavoritesJson = stringPreferencesKey("photo_favorites_json")
     val photoFilterText = stringPreferencesKey("photo_filter_text")
+    val photoAutoCollage = booleanPreferencesKey("photo_auto_collage")
+    val photoPlayMotion = booleanPreferencesKey("photo_play_motion")
     val icsUrl = stringPreferencesKey("ics_url")
     val customEventsJson = stringPreferencesKey("custom_events_json")
     val haosBaseUrl = stringPreferencesKey("haos_base_url")
@@ -53,6 +55,8 @@ class SettingsRepository(private val context: Context) {
     val haosOutdoorTempEntityId = stringPreferencesKey("haos_outdoor_temp_entity_id")
     val haosWeatherEntityId = stringPreferencesKey("haos_weather_entity_id")
     val haosOccupancyEntityId = stringPreferencesKey("haos_occupancy_entity_id")
+    val haosDoorbellEntityId = stringPreferencesKey("haos_doorbell_entity_id")
+    val haosProactiveAlerts = booleanPreferencesKey("haos_proactive_alerts")
     val haosChargerSwitchId = stringPreferencesKey("haos_charger_switch_id")
     val haosFloorplanYaml = stringPreferencesKey("haos_floorplan_yaml")
     val autoBrightnessSchedule = booleanPreferencesKey("auto_brightness_schedule")
@@ -134,6 +138,8 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoHiddenUrlsJson] = next.photoHiddenUrlsJson
       prefs[Keys.photoFavoritesJson] = next.photoFavoritesJson
       prefs[Keys.photoFilterText] = next.photoFilterText.trim()
+      prefs[Keys.photoAutoCollage] = next.photoAutoCollage
+      prefs[Keys.photoPlayMotion] = next.photoPlayMotion
       prefs[Keys.icsUrl] = next.icsUrl.trim()
       prefs[Keys.customEventsJson] = next.customEventsJson
       prefs[Keys.haosBaseUrl] = next.haosBaseUrl.trim().trimEnd('/')
@@ -144,6 +150,8 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.haosOutdoorTempEntityId] = next.haosOutdoorTempEntityId.trim()
       prefs[Keys.haosWeatherEntityId] = next.haosWeatherEntityId.trim()
       prefs[Keys.haosOccupancyEntityId] = next.haosOccupancyEntityId.trim()
+      prefs[Keys.haosDoorbellEntityId] = next.haosDoorbellEntityId.trim()
+      prefs[Keys.haosProactiveAlerts] = next.haosProactiveAlerts
       prefs[Keys.haosChargerSwitchId] = next.haosChargerSwitchId.trim()
       prefs[Keys.haosFloorplanYaml] = next.haosFloorplanYaml.trim()
       prefs[Keys.autoBrightnessSchedule] = next.autoBrightnessSchedule
@@ -235,6 +243,8 @@ class SettingsRepository(private val context: Context) {
       photoHiddenUrlsJson = prefs[Keys.photoHiddenUrlsJson] ?: defaults.photoHiddenUrlsJson,
       photoFavoritesJson = prefs[Keys.photoFavoritesJson] ?: defaults.photoFavoritesJson,
       photoFilterText = prefs[Keys.photoFilterText] ?: defaults.photoFilterText,
+      photoAutoCollage = prefs[Keys.photoAutoCollage] ?: defaults.photoAutoCollage,
+      photoPlayMotion = prefs[Keys.photoPlayMotion] ?: defaults.photoPlayMotion,
       icsUrl = prefs[Keys.icsUrl] ?: defaults.icsUrl,
       customEventsJson = prefs[Keys.customEventsJson] ?: defaults.customEventsJson,
       haosBaseUrl = prefs[Keys.haosBaseUrl] ?: defaults.haosBaseUrl,
@@ -245,6 +255,8 @@ class SettingsRepository(private val context: Context) {
       haosOutdoorTempEntityId = prefs[Keys.haosOutdoorTempEntityId] ?: defaults.haosOutdoorTempEntityId,
       haosWeatherEntityId = prefs[Keys.haosWeatherEntityId] ?: defaults.haosWeatherEntityId,
       haosOccupancyEntityId = prefs[Keys.haosOccupancyEntityId] ?: defaults.haosOccupancyEntityId,
+      haosDoorbellEntityId = prefs[Keys.haosDoorbellEntityId] ?: defaults.haosDoorbellEntityId,
+      haosProactiveAlerts = prefs[Keys.haosProactiveAlerts] ?: defaults.haosProactiveAlerts,
       haosChargerSwitchId = prefs[Keys.haosChargerSwitchId] ?: defaults.haosChargerSwitchId,
       haosFloorplanYaml = prefs[Keys.haosFloorplanYaml] ?: defaults.haosFloorplanYaml,
       autoBrightnessSchedule = prefs[Keys.autoBrightnessSchedule] ?: defaults.autoBrightnessSchedule,
