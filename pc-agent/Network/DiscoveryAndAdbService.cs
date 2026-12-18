@@ -63,13 +63,13 @@ public sealed class DiscoveryAndAdbService : IDisposable
 
             try
             {
-                var devicesOut = await RunProcessAsync(adbExe, "devices", ct);
-                var onlineSerials = devicesOut
+                var (exitDev, devicesOut) = await RunProcessAsync(adbExe, "devices", ct);
+                var onlineSerials = exitDev == 0 ? devicesOut
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Select(l => l.Trim().Split('\t'))
                     .Where(parts => parts.Length == 2 && parts[1].Equals("device", StringComparison.OrdinalIgnoreCase))
                     .Select(parts => parts[0])
-                    .ToList();
+                    .ToList() : new List<string>();
 
                 if (onlineSerials.Count == 0)
                 {
@@ -77,11 +77,15 @@ public sealed class DiscoveryAndAdbService : IDisposable
                 }
                 else
                 {
+                    var revOk = 0;
                     foreach (var serial in onlineSerials)
                     {
-                        await RunProcessAsync(adbExe, $"-s {serial} reverse tcp:{_wsPort} tcp:{_wsPort}", ct);
+                        var (rc, _) = await RunProcessAsync(adbExe, $"-s {serial} reverse tcp:{_wsPort} tcp:{_wsPort}", ct);
+                        if (rc == 0) revOk++;
                     }
-                    LastAdbStatus = $"已为 {onlineSerials.Count} 台设备保持 reverse:{_wsPort}";
+                    LastAdbStatus = revOk > 0
+                        ? $"已为 {revOk}/{onlineSerials.Count} 台设备保持 reverse:{_wsPort}"
+                        : "ADB 设备在线但 reverse 通道创建失败";
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -93,7 +97,7 @@ public sealed class DiscoveryAndAdbService : IDisposable
         }
     }
 
-    private static async Task<string> RunProcessAsync(string fileName, string args, CancellationToken ct)
+    private static async Task<(int exitCode, string stdout)> RunProcessAsync(string fileName, string args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {
@@ -105,16 +109,39 @@ public sealed class DiscoveryAndAdbService : IDisposable
             RedirectStandardError = true
         };
         using var proc = Process.Start(psi);
-        if (proc is null) return string.Empty;
-        var output = await proc.StandardOutput.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct);
-        return output;
+        if (proc is null) return (-1, string.Empty);
+        using var cmdCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cmdCts.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            var outTask = proc.StandardOutput.ReadToEndAsync(cmdCts.Token);
+            var errTask = proc.StandardError.ReadToEndAsync(cmdCts.Token);
+            await proc.WaitForExitAsync(cmdCts.Token);
+            var output = await outTask;
+            _ = await errTask;
+            return (proc.ExitCode, output);
+        }
+        catch
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            return (-1, string.Empty);
+        }
     }
 
     private static string ResolveAdbPath()
     {
-        const string sdkDefault = @"D:\soft\AndroidSdk\platform-tools\adb.exe";
-        return File.Exists(sdkDefault) ? sdkDefault : "adb";
+        var localSdk = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Android", "Sdk", "platform-tools", "adb.exe");
+        if (File.Exists(localSdk)) return localSdk;
+        var envSdk = Environment.GetEnvironmentVariable("ANDROID_HOME") ?? Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT");
+        if (!string.IsNullOrWhiteSpace(envSdk))
+        {
+            var p = Path.Combine(envSdk.Trim(), "platform-tools", "adb.exe");
+            if (File.Exists(p)) return p;
+        }
+        const string devSdk = @"D:\soft\AndroidSdk\platform-tools\adb.exe";
+        return File.Exists(devSdk) ? devSdk : "adb";
     }
 
     private static string? ResolveExistingExecutable(string exeNameOrPath)

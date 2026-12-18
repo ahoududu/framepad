@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +95,9 @@ internal fun True3DFloorplanStage(
     }
   }
 
+  val latestOrbitDrag by rememberUpdatedState(onOrbitDrag)
+  val latestToggleEntity by rememberUpdatedState(onToggleEntity)
+
   BoxWithConstraints(
     modifier = modifier
       .clip(RoundedCornerShape(16.dp))
@@ -105,7 +110,7 @@ internal fun True3DFloorplanStage(
       .pointerInput(Unit) {
         detectDragGestures { change, dragAmount ->
           change.consume()
-          onOrbitDrag(dragAmount.x, dragAmount.y)
+          latestOrbitDrag(dragAmount.x, dragAmount.y)
         }
       }
   ) {
@@ -140,8 +145,8 @@ internal fun True3DFloorplanStage(
             if (hit != null) {
               val dx = offset.x - hit.bulbPt.x
               val dy = offset.y - hit.bulbPt.y
-              if (sqrt(dx * dx + dy * dy) <= maxHitPx) {
-                onToggleEntity(hit.resolvedId)
+              if (dx * dx + dy * dy <= maxHitPx * maxHitPx) {
+                latestToggleEntity(hit.resolvedId)
               }
             }
           }
@@ -256,16 +261,18 @@ internal fun True3DFloorplanStage(
     projectedLamps.forEach { lamp ->
       val bulbDp = if (lamp.isOn) 30.dp else 24.dp
       val bulbPx = with(density) { bulbDp.toPx() }
+      val slotHalfPx = with(density) { 42.dp.toPx() }
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
+          .width(84.dp)
           .offset {
             IntOffset(
-              x = (lamp.bulbPt.x - bulbPx * 0.5f).roundToInt(),
+              x = (lamp.bulbPt.x - slotHalfPx).roundToInt(),
               y = (lamp.bulbPt.y - bulbPx * 0.5f).roundToInt()
             )
           }
-          .clickable { onToggleEntity(lamp.resolvedId) }
+          .clickable { latestToggleEntity(lamp.resolvedId) }
       ) {
         Box(
           contentAlignment = Alignment.Center,

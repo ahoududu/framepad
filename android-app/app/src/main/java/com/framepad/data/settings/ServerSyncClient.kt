@@ -97,7 +97,7 @@ private data class UploadResponse(
 )
 
 class ServerSyncClient(
-  private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = false },
+  private val json: Json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true },
   private val client: OkHttpClient = HttpClientFactory.shared
 ) {
 

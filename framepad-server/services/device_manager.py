@@ -1,7 +1,9 @@
 import concurrent.futures
 import copy
 import datetime
+import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -155,8 +157,35 @@ def _default_store() -> dict:
 
 
 def _normalize_device_id(raw: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip()).strip("-_").lower()
-    return cleaned[:48] or "tablet-default"
+    raw_str = (raw or "").strip()
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_str).strip("-_").lower()
+    if cleaned:
+        return cleaned[:48]
+    if raw_str:
+        digest = hashlib.sha1(raw_str.encode("utf-8")).hexdigest()[:8]
+        return f"tablet-{digest}"
+    return "tablet-default"
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_bool(val, default: bool = True) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        v = val.strip().lower()
+        if v in ("true", "1", "yes", "on"):
+            return True
+        if v in ("false", "0", "no", "off", ""):
+            return False
+    return default
 
 
 def _load_unlocked() -> dict:
@@ -168,8 +197,32 @@ def _load_unlocked() -> dict:
     try:
         with open(DEVICES_PATH, "r", encoding="utf-8") as f:
             raw = json.load(f)
-    except Exception:
-        return _default_store()
+    except Exception as exc:
+        # Preserve corrupted file and recover from latest valid snapshot before refusing overwrite
+        corrupt_bak = f"{DEVICES_PATH}.corrupt-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.replace(DEVICES_PATH, corrupt_bak)
+        except OSError:
+            pass
+        if os.path.isdir(SNAPSHOT_DIR):
+            snaps = sorted(
+                (fn for fn in os.listdir(SNAPSHOT_DIR) if fn.startswith("devices-") and fn.endswith(".json")),
+                reverse=True,
+            )
+            for sfn in snaps:
+                try:
+                    with open(os.path.join(SNAPSHOT_DIR, sfn), "r", encoding="utf-8") as sf:
+                        raw_snap = json.load(sf)
+                    if isinstance(raw_snap, dict) and isinstance(raw_snap.get("devices"), dict):
+                        _save_unlocked(raw_snap)
+                        raw = raw_snap
+                        break
+                except Exception:
+                    continue
+            else:
+                raise RuntimeError(f"devices.json 损坏且无可用快照恢复: {exc}") from exc
+        else:
+            raise RuntimeError(f"devices.json 解析失败: {exc}") from exc
     base = _default_store()
     if isinstance(raw, dict):
         base["sync_token"] = str(raw.get("sync_token", "") or "")
@@ -187,7 +240,7 @@ def _save_unlocked(store: dict, snapshot_reason: str | None = None) -> None:
     if snapshot_reason and os.path.exists(DEVICES_PATH):
         try:
             os.makedirs(SNAPSHOT_DIR, exist_ok=True)
-            ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:19]
             safe_reason = re.sub(r"[^a-zA-Z0-9_-]+", "-", snapshot_reason)[:24] or "auto"
             snap_path = os.path.join(SNAPSHOT_DIR, f"devices-{ts}-{safe_reason}.json")
             with open(DEVICES_PATH, "rb") as rf, open(snap_path, "wb") as wf:
@@ -410,7 +463,7 @@ def save_device_profile(payload: dict) -> tuple[dict, list[str]]:
         if "room" in payload:
             existing["room"] = str(payload["room"] or "").strip()
         if "use_common" in payload:
-            existing["use_common"] = bool(payload["use_common"])
+            existing["use_common"] = _parse_bool(payload["use_common"], True)
 
         if isinstance(payload.get("overrides"), dict):
             clean_ovr, warnings = validate_tablet_config_patch(payload["overrides"])
@@ -481,12 +534,19 @@ def restore_snapshot(filename: str) -> dict:
     if not path.startswith(snap_dir_real + os.sep) or not os.path.isfile(path):
         raise FileNotFoundError("快照文件不存在")
     with _LOCK:
+        cur_store = _load_unlocked()
+        cur_max_rev = max([_safe_int(d.get("revision", 0), 0) for d in cur_store.get("devices", {}).values()], default=0)
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
         if not isinstance(raw, dict) or not isinstance(raw.get("devices"), dict):
             raise ValueError("快照文件格式无效")
-        _save_unlocked(raw, snapshot_reason="pre-restore")
         now = time.time()
+        for did, dev in raw["devices"].items():
+            if isinstance(dev, dict):
+                restored_rev = _safe_int(dev.get("revision", 0), 0)
+                dev["revision"] = min(9999999, max(cur_max_rev + 1, restored_rev + 1))
+                dev["updated_at"] = now
+        _save_unlocked(raw, snapshot_reason="pre-restore")
         return {
             "sync_token": raw.get("sync_token", ""),
             "common_config": raw.get("common_config", {}),
@@ -515,18 +575,20 @@ def import_bundle(raw: dict) -> dict:
             "id": did,
             "name": str(v.get("name") or did).strip(),
             "room": str(v.get("room") or "").strip(),
-            "use_common": bool(v.get("use_common", True)),
+            "use_common": _parse_bool(v.get("use_common", True), True),
             "overrides": clean_ovr,
-            "revision": max(1, int(v.get("revision", 1) or 1) + 1),
+            "revision": min(9999999, max(1, _safe_int(v.get("revision", 1), 1) + 1)),
             "updated_at": now,
             "last_heartbeat": v.get("last_heartbeat") if isinstance(v.get("last_heartbeat"), dict) else {},
             "pending_commands": [],
         }
+    clean_notes = [n for n in (raw.get("family_notes") or []) if isinstance(n, dict) and n.get("id") and n.get("text")]
     with _LOCK:
         store = {
             "sync_token": str(raw.get("sync_token") or "").strip(),
             "common_config": clean_common,
             "devices": new_devices,
+            "family_notes": clean_notes,
         }
         _save_unlocked(store, snapshot_reason="import")
     return {"devices_count": len(new_devices), "warnings": warnings}
@@ -546,10 +608,11 @@ def delete_device_profile(device_id: str) -> bool:
 def record_upload_from_tablet(device_id: str, name: str, room: str, cfg: dict) -> dict:
     now = time.time()
     dev_id = _normalize_device_id(device_id)
+    clean_cfg, _ = validate_tablet_config_patch(cfg if isinstance(cfg, dict) else {})
     with _LOCK:
         store = _load_unlocked()
-        if not store.get("common_config") and isinstance(cfg, dict) and cfg:
-            store["common_config"] = copy.deepcopy(cfg)
+        if not store.get("common_config") and clean_cfg:
+            store["common_config"] = copy.deepcopy(clean_cfg)
         existing = store["devices"].get(dev_id) or {
             "id": dev_id,
             "name": name or dev_id,
@@ -566,9 +629,9 @@ def record_upload_from_tablet(device_id: str, name: str, room: str, cfg: dict) -
         if room:
             existing["room"] = room.strip()
         if existing.get("use_common", True):
-            existing["overrides"] = diff_against_common(cfg, store.get("common_config", {}))
+            existing["overrides"] = diff_against_common(clean_cfg, store.get("common_config", {}))
         else:
-            existing["overrides"] = copy.deepcopy(cfg)
+            existing["overrides"] = copy.deepcopy(clean_cfg)
         next_rev = max(1, int(existing.get("revision", 0) or 0) + 1)
         existing["revision"] = next_rev
         existing["updated_at"] = now
@@ -599,7 +662,7 @@ def get_device_config_for_tablet(device_id: str) -> dict | None:
 def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
     now = time.time()
     dev_id = _normalize_device_id(payload.get("device_id") or payload.get("id") or "")
-    applied_rev = int(payload.get("applied_revision", 0) or 0)
+    applied_rev = max(0, _safe_int(payload.get("applied_revision", 0), 0))
 
     with _LOCK:
         store = _load_unlocked()
@@ -619,14 +682,23 @@ def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
             }
             store["devices"][dev_id] = dev
 
-        ip_val = str(payload.get("ip") or remote_ip or "").strip()
+        # Prefer authoritative remote_ip from socket over self-reported IP to prevent SSRF/token leak.
+        safe_remote = str(remote_ip or "").strip()
+        cand_ip = safe_remote or str(payload.get("ip") or "").strip()
+        try:
+            ip_obj = ipaddress.ip_address(cand_ip)
+            ip_val = str(ip_obj) if not ip_obj.is_loopback else safe_remote
+        except ValueError:
+            ip_val = safe_remote
+        raw_port = _safe_int(payload.get("http_port", 0), 0)
+        safe_port = raw_port if raw_port in (0, 18080) else 0
         hb = {
             "at": now,
             "ip": ip_val,
-            "http_port": int(payload.get("http_port", 0) or 0),
-            "model": str(payload.get("model") or "").strip(),
-            "app_version": str(payload.get("app_version") or "").strip(),
-            "battery_pct": int(payload.get("battery_pct", -1) if payload.get("battery_pct") is not None else -1),
+            "http_port": safe_port,
+            "model": str(payload.get("model") or "").strip()[:64],
+            "app_version": str(payload.get("app_version") or "").strip()[:32],
+            "battery_pct": max(-1, min(100, _safe_int(payload.get("battery_pct", -1), -1))),
             "charging": bool(payload.get("charging", False)),
             "applied_revision": applied_rev,
             "current_photo": str(payload.get("current_photo") or "").strip()[:120],
@@ -641,12 +713,10 @@ def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
         ]
         dev["pending_commands"] = []
 
-        server_rev = int(dev.get("revision", 0) or 0)
+        server_rev = _safe_int(dev.get("revision", 0), 0)
         config_update = None
         if server_rev > applied_rev:
-            eff = compute_effective_config(store.get("common_config", {}), dev)
-            if eff:
-                config_update = eff
+            config_update = compute_effective_config(store.get("common_config", {}), dev)
 
         _save_unlocked(store)
         return {

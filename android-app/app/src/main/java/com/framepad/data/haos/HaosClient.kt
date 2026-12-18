@@ -67,12 +67,22 @@ class HaosClient(
   private val hourlyForecastCache = ConcurrentHashMap<String, List<HaosWeatherForecastItem>>()
   private val registrySyncDone = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
   private val cmdId = AtomicInteger(10)
+  @Volatile
   private var activeSocket: WebSocket? = null
   private var loopJob: Job? = null
+  @Volatile
   private var currentConfig: HaosWatchConfig? = null
 
   fun start(scope: CoroutineScope, config: HaosWatchConfig) {
     stop()
+    stateMap.clear()
+    areaNameMap.clear()
+    deviceAreaMap.clear()
+    entityAreaMap.clear()
+    forecastRequestMap.clear()
+    dailyForecastCache.clear()
+    hourlyForecastCache.clear()
+    registrySyncDone.clear()
     currentConfig = config
     val cleanBase = config.baseUrl.trim().trimEnd('/')
     if (cleanBase.isEmpty() || config.token.isBlank()) {
@@ -83,21 +93,31 @@ class HaosClient(
     val wsUrl = toWsUrl(cleanBase)
     loopJob = scope.launch(Dispatchers.IO) {
       var backoffMs = 1500L
+      var lastAuthFailed = false
       while (isActive) {
         _state.value = SourceState.Connecting
         val closed = CompletableDeferred<String>()
-        val req = Request.Builder().url(wsUrl).build()
+        val req = runCatching { Request.Builder().url(wsUrl).build() }.getOrElse { ex ->
+          _state.value = SourceState.Offline("HAOS 地址无效: ${ex.message}")
+          delay(10_000L)
+          continue
+        }
         val client = HttpClientFactory.createClient(trustSelfSigned = true)
 
         val ws = client.newWebSocket(
           req,
           object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
-              handleIncoming(webSocket, text, config) { backoffMs = 1500L }
+              if (webSocket !== activeSocket) return
+              handleIncoming(webSocket, text, config) {
+                backoffMs = 1500L
+                lastAuthFailed = false
+              }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-              closed.complete(reason.ifBlank { "HAOS 连接关闭 ($code)" })
+              if (reason == "invalid token") lastAuthFailed = true
+              closed.complete(if (reason == "invalid token") "HAOS Token 无效" else reason.ifBlank { "HAOS 连接关闭 ($code)" })
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -107,12 +127,12 @@ class HaosClient(
         )
         activeSocket = ws
         val reason = closed.await()
-        activeSocket = null
+        if (activeSocket === ws) activeSocket = null
 
         val prev = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData
         val prevAt = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs
         _state.value = SourceState.Offline(reason, prev, prevAt)
-        delay(backoffMs)
+        delay(if (lastAuthFailed) 30_000L else backoffMs)
         backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
       }
     }
@@ -150,9 +170,10 @@ class HaosClient(
   }
 
   fun setClimateHvacMode(entityId: String, hvacMode: String) {
-    val cleanMode = hvacMode.trim().replace("\"", "")
+    val cleanMode = hvacMode.trim()
     if (cleanMode.isEmpty()) return
-    callServiceWithData(entityId, "climate", "set_hvac_mode", """{"hvac_mode":"$cleanMode"}""")
+    val escapedMode = json.encodeToString(cleanMode)
+    callServiceWithData(entityId, "climate", "set_hvac_mode", """{"hvac_mode":$escapedMode}""")
   }
 
   fun setFanPercentage(entityId: String, percentage: Int) {
@@ -233,8 +254,8 @@ class HaosClient(
       val msg = json.decodeFromString<HaosIncomingMessage>(text)
       when (msg.type) {
         "auth_required" -> {
-          val safeToken = config.token.replace("\"", "")
-          webSocket.send("""{"type":"auth","access_token":"$safeToken"}""")
+          val tokenJson = json.encodeToString(config.token.trim())
+          webSocket.send("""{"type":"auth","access_token":$tokenJson}""")
         }
         "auth_ok" -> {
           onAuthed()
@@ -249,8 +270,11 @@ class HaosClient(
           webSocket.close(1000, "invalid token")
         }
         "result" -> {
-          if (msg.success == true && msg.result != null) {
-            when (msg.id) {
+          val reqId = msg.id
+          if (msg.success != true || msg.result == null) {
+            if (reqId != null) forecastRequestMap.remove(reqId)
+          } else {
+            when (reqId) {
               1 -> {
                 val states = json.decodeFromJsonElement<List<HaosStateDto>>(msg.result)
                 stateMap.clear()
@@ -284,7 +308,6 @@ class HaosClient(
                 if (stateMap.isNotEmpty()) publishSnapshot(config)
               }
               else -> {
-                val reqId = msg.id
                 val target = if (reqId != null) forecastRequestMap.remove(reqId) else null
                 if (target != null) {
                   val (wEntityId, fType) = target
@@ -319,9 +342,15 @@ class HaosClient(
 
   suspend fun fetchTemperatureHistory(hours: Int = 24): HaosTempHistoryData = withContext(Dispatchers.IO) {
     val cfg = currentConfig ?: return@withContext HaosTempHistoryData(hours = hours, errorMessage = "尚未配置 HAOS")
-    val cleanBase = cfg.baseUrl.trim().trimEnd('/')
-    if (cleanBase.isEmpty() || cfg.token.isBlank()) {
+    val rawBase = cfg.baseUrl.trim().trimEnd('/')
+    if (rawBase.isEmpty() || cfg.token.isBlank()) {
       return@withContext HaosTempHistoryData(hours = hours, errorMessage = "HAOS 地址或 Token 未配置")
+    }
+    val cleanBase = when {
+      rawBase.startsWith("http://", true) || rawBase.startsWith("https://", true) -> rawBase
+      rawBase.startsWith("ws://", true) -> "http://${rawBase.drop(5)}"
+      rawBase.startsWith("wss://", true) -> "https://${rawBase.drop(6)}"
+      else -> "http://$rawBase"
     }
 
     val indoorId = resolveHistoryEntityId(cfg.tempEntityId, "temperature", preferOutdoor = false)
@@ -340,13 +369,12 @@ class HaosClient(
     val url = "$cleanBase/api/history/period/$startIso?filter_entity_id=$filterParam&minimal_response&no_attributes"
 
     val client = HttpClientFactory.createClient(trustSelfSigned = true)
-    val req = Request.Builder()
-      .url(url)
-      .header("Authorization", "Bearer ${cfg.token.trim()}")
-      .get()
-      .build()
-
     runCatching {
+      val req = Request.Builder()
+        .url(url)
+        .header("Authorization", "Bearer ${cfg.token.trim()}")
+        .get()
+        .build()
       client.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) error("HAOS HTTP ${resp.code}")
         val body = resp.body?.string().orEmpty()
@@ -750,7 +778,8 @@ class HaosClient(
     listOf("daily", "hourly").forEach { ftype ->
       val id = cmdId.incrementAndGet()
       forecastRequestMap[id] = targetId to ftype
-      val payload = """{"id":$id,"type":"call_service","domain":"weather","service":"get_forecasts","service_data":{"type":"$ftype"},"target":{"entity_id":"$targetId"},"return_response":true}"""
+      val escapedId = json.encodeToString(targetId)
+      val payload = """{"id":$id,"type":"call_service","domain":"weather","service":"get_forecasts","service_data":{"type":"$ftype"},"target":{"entity_id":$escapedId},"return_response":true}"""
       ws.send(payload)
     }
   }

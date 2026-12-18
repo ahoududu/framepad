@@ -94,7 +94,7 @@ object LocalPhotoScanner {
         val exif = ExifInterface(stream)
         val rawDate = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
           ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
-        val capturedAt = rawDate?.trim()?.let { raw ->
+        val capturedAt = rawDate?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
           if (raw.length >= 16) {
             raw.substring(0, 10).replace(':', '-') + " " + raw.substring(11, 16)
           } else {
@@ -126,7 +126,7 @@ object LocalPhotoScanner {
       listOfNotNull(city.takeIf { it.isNotBlank() }, district.takeIf { it.isNotBlank() && it != city })
         .joinToString(" · ")
     }.getOrDefault("")
-    geoCache[key] = resolved
+    if (resolved.isNotBlank()) geoCache[key] = resolved
     return resolved.ifBlank { null }
   }
 }

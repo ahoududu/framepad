@@ -84,33 +84,40 @@ object AppUpdateHelper {
       val apkFile = File(updDir, "framepad-update.apk")
       val tmpFile = File(updDir, "framepad-update.apk.tmp")
 
-      val req = Request.Builder().url(downloadUrl).get().build()
-      HttpClientFactory.imageClient.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) error("下载失败 HTTP ${resp.code}")
-        val body = resp.body ?: error("响应体为空")
-        val total = body.contentLength()
-        body.byteStream().use { input ->
-          FileOutputStream(tmpFile).use { output ->
-            val buf = ByteArray(16 * 1024)
-            var copied = 0L
-            while (true) {
-              val n = input.read(buf)
-              if (n <= 0) break
-              output.write(buf, 0, n)
-              copied += n
-              if (total > 0L) {
-                onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+      try {
+        val req = Request.Builder().url(downloadUrl).get().build()
+        HttpClientFactory.imageClient.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) error("下载失败 HTTP ${resp.code}")
+          val body = resp.body ?: error("响应体为空")
+          val total = body.contentLength()
+          body.byteStream().use { input ->
+            FileOutputStream(tmpFile).use { output ->
+              val buf = ByteArray(16 * 1024)
+              var copied = 0L
+              while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                output.write(buf, 0, n)
+                copied += n
+                if (total > 0L) {
+                  onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                }
               }
             }
           }
         }
-      }
-      if (!tmpFile.renameTo(apkFile)) {
-        tmpFile.copyTo(apkFile, overwrite = true)
+        if (!tmpFile.renameTo(apkFile)) {
+          tmpFile.copyTo(apkFile, overwrite = true)
+          tmpFile.delete()
+        }
+      } catch (t: Throwable) {
         tmpFile.delete()
+        throw t
       }
       onProgress(1f)
-      launchApkInstaller(context, apkFile)
+      withContext(Dispatchers.Main) {
+        launchApkInstaller(context, apkFile)
+      }
       apkFile
     }
   }
@@ -125,14 +132,20 @@ object AppUpdateHelper {
   }
 
   internal fun compareSemVer(remote: String, local: String): Int {
-    val rParts = remote.trim().removePrefix("v").removePrefix("V").split('.').map { it.toIntOrNull() ?: 0 }
-    val lParts = local.trim().removePrefix("v").removePrefix("V").split('.').map { it.toIntOrNull() ?: 0 }
-    val maxLen = maxOf(rParts.size, lParts.size)
+    val cleanR = remote.trim().removePrefix("v").removePrefix("V")
+    val cleanL = local.trim().removePrefix("v").removePrefix("V")
+    val rMain = cleanR.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    val lMain = cleanL.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(rMain.size, lMain.size)
     for (i in 0 until maxLen) {
-      val r = rParts.getOrElse(i) { 0 }
-      val l = lParts.getOrElse(i) { 0 }
+      val r = rMain.getOrElse(i) { 0 }
+      val l = lMain.getOrElse(i) { 0 }
       if (r != l) return r.compareTo(l)
     }
-    return 0
+    val rPre = cleanR.substringAfter('-', "")
+    val lPre = cleanL.substringAfter('-', "")
+    if (rPre.isEmpty() && lPre.isNotEmpty()) return 1
+    if (rPre.isNotEmpty() && lPre.isEmpty()) return -1
+    return rPre.compareTo(lPre)
   }
 }

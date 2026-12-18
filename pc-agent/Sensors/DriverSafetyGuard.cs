@@ -14,7 +14,8 @@ public static class DriverSafetyGuard
     private static readonly string[] VmKeywords =
     {
         "qemu", "kvm", "red hat", "vmware", "virtualbox", "vbox",
-        "innotek", "bochs", "xen", "parallels", "virtual machine", "hvm domu"
+        "innotek", "bochs", "xen", "parallels", "virtual machine", "hvm domu",
+        "amazon", "ec2", "google", "alibaba", "tencent", "nutanix", "bhyve", "openstack", "hyper-v"
     };
 
     private static string StateDir

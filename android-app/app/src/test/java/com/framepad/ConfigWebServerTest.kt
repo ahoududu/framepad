@@ -68,6 +68,10 @@ class ConfigWebServerTest {
       }
       assertEquals(200, authed.responseCode)
       assertEquals("next_photo", lastCmd)
+
+      val loginHtml = URL("http://127.0.0.1:18090/").readText()
+      assertTrue(loginHtml.contains("/login"))
+      assertTrue(!loginHtml.contains("secret-sync-token"))
     } finally {
       server.stop()
       scope.cancel()

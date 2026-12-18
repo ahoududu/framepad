@@ -59,15 +59,22 @@ for u in "${UNITS[@]}"; do
   systemctl disable --now "$u" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$u"
 done
-rm -rf /etc/systemd/system/framepad-photo-scan.timer.d
+rm -rf /etc/systemd/system/framepad-photo-scan.timer.d /etc/systemd/system/glances.service.d
 systemctl daemon-reload
 
 rm -f /etc/nginx/conf.d/framepad-photo.conf /etc/nginx/snippets/framepad-photo-locations.conf
+if [[ -f /etc/nginx/conf.d/kodbox.conf ]] && grep -q "framepad-photo-locations.conf" /etc/nginx/conf.d/kodbox.conf; then
+  sed -i '/framepad-photo-locations\.conf/d' /etc/nginx/conf.d/kodbox.conf
+fi
 if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
   systemctl reload nginx || true
 fi
 
 if [[ $PURGE -eq 1 ]]; then
+  if [[ -z "${INSTALL_DIR:-}" || "$INSTALL_DIR" == "/" || "$INSTALL_DIR" == "/opt" || "$INSTALL_DIR" == "/etc" ]]; then
+    echo "[错误] 拒绝删除高危路径: ${INSTALL_DIR:-<empty>}" >&2
+    exit 1
+  fi
   log "清理安装目录与缓存: $INSTALL_DIR"
   rm -rf "$INSTALL_DIR"
 else

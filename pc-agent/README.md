@@ -17,9 +17,14 @@ pc-agent/
 ├── Network/
 │   ├── WebSocketMetricsServer.cs     # 纯 TCP RFC 6455 WebSocket 服务端（:19800，免 netsh URLACL）
 │   └── DiscoveryAndAdbService.cs     # UDP :19800 广播发现 + adb reverse 自动保活
+├── Assets/
+│   └── framepad.ico                  # 应用、安装向导与系统托盘图标
+├── installer/
+│   ├── FramePad-PcAgent.iss          # Inno Setup Windows 安装向导脚本
+│   └── build-installer.ps1           # 一键编译单体 EXE 并打包 Setup 安装程序
 ├── dev-ws-bridge.js                  # 零依赖 Node.js 轻量桥（仅基础指标与控制）
-├── install.ps1                       # Windows 一键安装 / 升级脚本（需管理员权限）
-├── uninstall.ps1                     # Windows 一键卸载脚本（支持 -Purge）
+├── install.ps1                       # 命令行安装 / 升级脚本（可选，需管理员权限）
+├── uninstall.ps1                     # 命令行卸载脚本（支持 -Purge）
 └── README.md                         # 本文档
 ```
 
@@ -29,12 +34,30 @@ pc-agent/
 
 | 模式 | 运行/编译依赖 | 采集与控制能力 |
 | --- | --- | --- |
-| **DotNet 完整版**（推荐） | 编译需 `.NET 8 SDK`；独立单文件发布后目标机零依赖 | CPU 占用/温度/功耗、GPU 占用/温度/显存、内存、上下行网速、媒体/音量/锁屏控制、UDP 自动发现、USB `adb reverse` 自动保活 |
+| **DotNet 完整版**（推荐） | 目标机需 `.NET 8 Desktop Runtime (x64)`（未装时安装脚本会提示并引导下载，安装后方可继续）；编译需 `.NET 8 SDK` | CPU 占用/温度/功耗、GPU 占用/温度/显存、内存、上下行网速、媒体/音量/锁屏控制、UDP 自动发现、USB `adb reverse` 自动保活 |
 | **NodeBridge 轻量版** | 需安装 `Node.js` | CPU 占用、内存、媒体/音量/锁屏控制、UDP 自动发现（无温度/功耗/GPU/网速/`adb reverse`） |
 
 ---
 
-## 一键安装部署
+## 标准安装向导（推荐）
+
+直接运行打包生成的 **`dist\win-x64\FramePad-PcAgent-Setup.exe`**（双击即可，无需打开 PowerShell）：
+
+1. **`.NET 8` 运行库校验与引导下载**：若目标电脑未安装 `.NET 8 Desktop Runtime (x64)`，安装向导会弹窗提示，支持**直接在线下载并安装微软官方运行库**或打开下载页；**安装校验通过后才会继续安装**。
+2. **自动配置运行环境**：安装到 `C:\Program Files\FramePad.PcAgent\`，按勾选项放行防火墙 `TCP/UDP 19800` 端口、注册高权限开机自启计划任务 `FramePadPcAgent`，并在完成后立即启动托盘服务。
+3. **标准系统卸载**：可在 Windows **「设置 → 应用 → 已安装的应用」** 或开始菜单中一键卸载，自动清理计划任务、防火墙规则与安装目录。
+
+### 从源码打包生成安装程序
+
+```powershell
+cd e:\IdeaProjects\other-project\framepad\pc-agent
+.\installer\build-installer.ps1
+# 产物输出至: pc-agent\dist\win-x64\FramePad-PcAgent-Setup.exe
+```
+
+---
+
+## 命令行安装部署（可选）
 
 ### 1. 环境准备（仅首次源码编译完整版需要）
 
@@ -44,7 +67,7 @@ pc-agent/
 winget install --id Microsoft.DotNet.SDK.8 --exact --accept-package-agreements --accept-source-agreements
 ```
 
-> 若在另一台电脑已经编好 `FramePad.PcAgent.exe`，可直接把单文件拷到目标机用 `-SourceExe` 安装，目标机无需安装 `.NET 8 SDK`。
+> 若在另一台电脑已经编好 `FramePad.PcAgent.exe`（默认轻量单文件，约 3.5 MB），可直接把单文件拷到目标机用 `-SourceExe` 安装，目标机无需安装 `.NET 8 SDK`；若未安装 `.NET 8 Desktop Runtime (x64)`，`install.ps1` 会提示并引导通过 `winget` 或微软官方安装包下载，确认安装完成后再继续部署。
 
 ### 2. 执行一键安装（管理员 PowerShell）
 
@@ -61,11 +84,14 @@ Set-ExecutionPolicy -Scope Process Bypass
 ### 3. 常用安装与卸载参数
 
 ```powershell
-# 强制使用完整版并从源码编译发布（自包含单文件，约 157MB）
+# 强制使用完整版并从源码编译发布（默认轻量依赖型单文件，需 .NET 8 Desktop Runtime）
 .\install.ps1 -Mode DotNet
 
-# 编译为依赖本机 .NET 8 Desktop Runtime 的轻量包
-.\install.ps1 -Mode DotNet -SelfContained:$false
+# 若需目标机完全零依赖的离线自包含单文件（约 157MB，可显式开启）
+.\install.ps1 -Mode DotNet -SelfContained:$true
+
+# 未安装 .NET 8 Desktop Runtime 时自动尝试下载安装后再继续部署
+.\install.ps1 -Mode DotNet -AutoInstallRuntime
 
 # 直接使用已编译好的单文件 EXE 部署（跳过编译，目标机无需 SDK）
 .\install.ps1 -Mode DotNet -SourceExe "E:\path\to\FramePad.PcAgent.exe"

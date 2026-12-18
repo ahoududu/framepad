@@ -15,20 +15,25 @@ if BASE_DIR not in sys.path:
 
 from config.shared_config import ensure_config, get_config_mtime
 
-SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?B)", re.I)
+SIZE_RE = re.compile(r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*([KMGT]i?B|B)", re.I)
 TEMP_RE = re.compile(r"(-?[0-9]+(?:\.[0-9]+)?)\s*C")
 
 
 def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
     ver = str(node.get("version", "v3")).lower()
     host = str(node.get("host", "")).strip()
+    if host.startswith("-"):
+        raise ValueError("SNMP host 格式非法")
     port = int(node.get("port", 161) or 161)
-    target = f"{host}:{port}" if port != 161 else host
+    if ":" in host and not host.startswith("["):
+        target = f"[{host}]:{port}" if port != 161 else host
+    else:
+        target = f"{host}:{port}" if port != 161 else host
     base = ["-On", "-t", str(max(1, int(timeout_sec))), "-r", str(max(0, int(retries)))]
     if ver in ("2c", "v2c", "1", "v1"):
         vflag = "-v1" if ver in ("1", "v1") else "-v2c"
         comm = str(node.get("community", "public") or "public")
-        return [*base, vflag, "-c", comm, target]
+        return [*base, vflag, "-c", comm, "--", target]
 
     sec = str(node.get("security_level", "authPriv") or "authPriv")
     user = str(node.get("username", "framepad") or "framepad")
@@ -41,12 +46,12 @@ def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
         priv_proto = str(node.get("priv_proto", "AES") or "AES")
         priv_pass = str(node.get("priv_pass", "") or "")
         args.extend(["-x", priv_proto, "-X", priv_pass])
-    args.append(target)
+    args.extend(["--", target])
     return args
 
 
-def run_snmp(args: list[str], cmd: str = "snmpwalk") -> str:
-    proc = subprocess.run([cmd, *args], capture_output=True, text=True, timeout=12)
+def run_snmp(args: list[str], cmd: str = "snmpwalk", timeout: int = 18) -> str:
+    proc = subprocess.run([cmd, *args], capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0 and not proc.stdout:
         raise RuntimeError(proc.stderr.strip() or f"{cmd} failed ({proc.returncode})")
     return proc.stdout
@@ -85,8 +90,8 @@ def parse_size_bytes(val: str | None) -> int:
     m = SIZE_RE.search(val)
     if not m:
         return 0
-    num = float(m.group(1))
-    unit = m.group(2).upper()
+    num = float(m.group(1).replace(",", ""))
+    unit = m.group(2).upper().replace("IB", "B")
     mult = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3, "TB": 1024**4}.get(unit, 1)
     return int(num * mult)
 
@@ -420,6 +425,8 @@ class SnapshotStore:
         else:
             with self._lock:
                 self.nodes_status = statuses
+                if enabled_nodes:
+                    self.ready = False
         return poll_sec
 
 
@@ -486,7 +493,6 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     cfg = ensure_config()
     port = int(cfg.get("snmp", {}).get("listen_port", 61208) or 61208)
-    STORE.refresh_once(cfg)
     t = threading.Thread(target=poller_loop, daemon=True)
     t.start()
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)

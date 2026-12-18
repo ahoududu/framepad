@@ -81,9 +81,14 @@ def ensure_config() -> dict:
         if not os.path.exists(CONFIG_PATH):
             save_config_unlocked(DEFAULT_CONFIG)
             return copy.deepcopy(DEFAULT_CONFIG)
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        return deep_merge(DEFAULT_CONFIG, raw)
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if not isinstance(raw, dict):
+                raise ValueError("config root must be JSON object")
+            return deep_merge(DEFAULT_CONFIG, raw)
+        except Exception:
+            return copy.deepcopy(DEFAULT_CONFIG)
 
 
 def save_config_unlocked(cfg: dict) -> None:
@@ -156,12 +161,23 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     _clamp_int(photo, "video_ratio_pct", 0, 100, 15)
     if photo.get("default_sort") not in ("shuffle", "sequential"):
         photo["default_sort"] = "shuffle"
-    if photo["listen_port"] in (snmp["listen_port"], 61210, 61211):
-        warnings.append(f"photo.listen_port ({photo['listen_port']}) 与其他服务端口冲突，已回退 61209")
-        photo["listen_port"] = 61209
     if snmp["listen_port"] in (61210, 61211):
         warnings.append(f"snmp.listen_port ({snmp['listen_port']}) 与内部服务端口冲突，已回退 61208")
         snmp["listen_port"] = 61208
+    if photo["listen_port"] in (snmp["listen_port"], 61210, 61211):
+        fallback_photo = 61209 if 61209 != snmp["listen_port"] else 61213
+        warnings.append(f"photo.listen_port ({photo['listen_port']}) 与其他服务端口冲突，已调整为 {fallback_photo}")
+        photo["listen_port"] = fallback_photo
+
+    def _safe_nginx_token(s: str) -> str:
+        return str(s or "").replace("\r", "").replace("\n", "").replace(";", "").replace("{", "").replace("}", "").strip()
+
+    wp = _safe_nginx_token(photo.get("web_prefix", "/framepad-photos")) or "/framepad-photos"
+    if not wp.startswith("/"):
+        wp = "/" + wp
+    photo["web_prefix"] = wp
+    photo["roots"] = [p for p in (_safe_nginx_token(r) for r in (photo.get("roots") or [])) if p] or ["/media/photo"]
+    photo["video_roots"] = [p for p in (_safe_nginx_token(r) for r in (photo.get("video_roots") or [])) if p]
 
     lg = merged["local_glances"]
     _clamp_int(lg, "port", 1024, 65535, 61212)

@@ -9,6 +9,7 @@ namespace FramePad.PcAgent;
 internal static class Program
 {
     private const int WsPort = 19800;
+    private static Mutex? _singleInstanceMutex;
 
     [STAThread]
     private static void Main(string[] args)
@@ -23,9 +24,24 @@ internal static class Program
             return;
         }
 
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\FramePad.PcAgent.Singleton", out var createdNew);
+        if (!createdNew)
+        {
+            _singleInstanceMutex.Dispose();
+            return;
+        }
+
         var authToken = ResolveAgentToken(args);
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayAppContext(WsPort, safety, authToken));
+        try
+        {
+            Application.Run(new TrayAppContext(WsPort, safety, authToken));
+        }
+        finally
+        {
+            try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+            _singleInstanceMutex?.Dispose();
+        }
     }
 
     private static string? ResolveAgentToken(string[] args)
@@ -45,15 +61,27 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly WebSocketMetricsServer _wsServer;
     private readonly DiscoveryAndAdbService _discovery;
     private readonly NotifyIcon _trayIcon;
+    private readonly Icon? _ownedTrayIcon;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _modeItem;
     private readonly CancellationTokenSource _cts = new();
+    private static readonly object _volumeLock = new();
 
     public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null)
     {
-        _collector = new HardwareMetricsCollector(safety);
         _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync, authToken);
-        _discovery = new DiscoveryAndAdbService(port);
+        _wsServer.Start(); // Bind port BEFORE touching hardware drivers so port conflicts never strand lhm_driver.lock
+
+        try
+        {
+            _collector = new HardwareMetricsCollector(safety);
+            _discovery = new DiscoveryAndAdbService(port);
+        }
+        catch
+        {
+            _wsServer.Dispose();
+            throw;
+        }
 
         _statusItem = new ToolStripMenuItem("FramePad PC Agent 启动中...") { Enabled = false };
         _modeItem = new ToolStripMenuItem($"模式: {_collector.SafetyDecision.ModeLabel} ({_collector.SafetyDecision.Reason})") { Enabled = false };
@@ -63,9 +91,10 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApp());
 
+        _ownedTrayIcon = LoadAppTrayIcon();
         _trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = _ownedTrayIcon ?? SystemIcons.Application,
             Text = $"FramePad PC Agent (:{port})",
             ContextMenuStrip = menu,
             Visible = true
@@ -82,10 +111,11 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             try
             {
-                var metrics = _collector.Collect();
+                var metrics = await Task.Run(() => _collector.Collect(), ct);
                 var json = JsonSerializer.Serialize(metrics);
                 await _wsServer.BroadcastJsonAsync(json, ct);
                 _statusItem.Text = $"端口 :19800 | 连接 {_wsServer.ClientCount} | {_discovery.LastAdbStatus}";
+                await Task.Delay(1500, ct);
             }
             catch (OperationCanceledException)
             {
@@ -93,9 +123,8 @@ internal sealed class TrayAppContext : ApplicationContext
             }
             catch
             {
-                // Keep tray loop resilient
+                try { await Task.Delay(1500, ct); } catch (OperationCanceledException) { break; }
             }
-            await Task.Delay(1500, ct);
         }
     }
 
@@ -136,10 +165,13 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private static void SetMasterVolumeApprox(int targetPercent)
     {
-        // Step down 50 times (0..100 in increments of 2) then step up to targetPercent
-        for (var i = 0; i < 50; i++) TapVirtualKey(0xAE); // VK_VOLUME_DOWN
-        var steps = (targetPercent + 1) / 2;
-        for (var i = 0; i < steps; i++) TapVirtualKey(0xAF); // VK_VOLUME_UP
+        lock (_volumeLock)
+        {
+            // Step down 50 times (0..100 in increments of 2) then step up to targetPercent
+            for (var i = 0; i < 50; i++) TapVirtualKey(0xAE); // VK_VOLUME_DOWN
+            var steps = (targetPercent + 1) / 2;
+            for (var i = 0; i < steps; i++) TapVirtualKey(0xAF); // VK_VOLUME_UP
+        }
     }
 
     [DllImport("user32.dll")]
@@ -147,6 +179,36 @@ internal sealed class TrayAppContext : ApplicationContext
 
     [DllImport("user32.dll")]
     private static extern bool LockWorkStation();
+
+    private static Icon? LoadAppTrayIcon()
+    {
+        try
+        {
+            using var stream = typeof(Program).Assembly.GetManifestResourceStream("FramePad.PcAgent.Assets.framepad.ico");
+            if (stream != null)
+            {
+                return new Icon(stream, SystemInformation.SmallIconSize);
+            }
+        }
+        catch
+        {
+            // Fallback to EXE associated icon
+        }
+
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+            {
+                return Icon.ExtractAssociatedIcon(exePath);
+            }
+        }
+        catch
+        {
+            // Fallback to SystemIcons.Application
+        }
+        return null;
+    }
 
     private void ExitApp()
     {
@@ -156,6 +218,8 @@ internal sealed class TrayAppContext : ApplicationContext
         _discovery.Dispose();
         _collector.Dispose();
         _trayIcon.Dispose();
+        _ownedTrayIcon?.Dispose();
+        _cts.Dispose();
         ExitThread();
     }
 }

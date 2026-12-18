@@ -47,8 +47,10 @@ object BrightnessScheduler {
       else -> (config.nightBrightnessPct.coerceIn(3, 50) / 100f) to "夜间 ${config.nightBrightnessPct}%"
     }
 
+    val nightOrClockKeepAwake = config.autoNightClockMode || config.autoNightUnoccupiedMinutes > 0
     val keepAwake = when {
       !userKeepScreenOn -> false
+      haosOccupied == false && nightOrClockKeepAwake -> true
       haosOccupied == false -> false
       haosOccupied == true -> true
       !autoScheduleEnabled -> true

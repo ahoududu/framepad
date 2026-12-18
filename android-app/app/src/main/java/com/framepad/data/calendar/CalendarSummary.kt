@@ -7,9 +7,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Calendar
@@ -210,7 +213,7 @@ object CalendarSummary {
       val rule = rec.effectiveRule
       val targetDate = nextOccurrenceDate(parsed, rule, today)
       val diff = ChronoUnit.DAYS.between(today, targetDate)
-      if (diff < -1) return@mapNotNull null
+      if (diff < 0) return@mapNotNull null
       val titleSuffix = when (rule) {
         EventRepeatRule.NONE -> ""
         EventRepeatRule.WEEKLY -> " · 每周"
@@ -299,34 +302,55 @@ object CalendarSummary {
   }
 
   fun parseIcsEvents(icsText: String, today: LocalDate = LocalDate.now()): List<AgendaEvent> {
+    val unfoldedLines = mutableListOf<String>()
+    for (raw in icsText.lineSequence()) {
+      val cleanRaw = raw.trimEnd('\r')
+      if ((cleanRaw.startsWith(" ") || cleanRaw.startsWith("\t")) && unfoldedLines.isNotEmpty()) {
+        unfoldedLines[unfoldedLines.lastIndex] = unfoldedLines.last() + cleanRaw.drop(1)
+      } else {
+        unfoldedLines.add(cleanRaw)
+      }
+    }
+
     val events = mutableListOf<AgendaEvent>()
     var inEvent = false
+    var inAlarm = false
     var summary = ""
     var dtStart = ""
+    var uid = ""
 
-    for (rawLine in icsText.lineSequence()) {
+    for (rawLine in unfoldedLines) {
       val line = rawLine.trim()
       when {
         line == "BEGIN:VEVENT" -> {
           inEvent = true
+          inAlarm = false
           summary = ""
           dtStart = ""
+          uid = ""
         }
         line == "END:VEVENT" -> {
           if (inEvent && summary.isNotBlank() && dtStart.length >= 8) {
             parseIcsDateTime(dtStart)?.let { (date, timeLbl) ->
               val diff = ChronoUnit.DAYS.between(today, date)
               if (diff in 0..90) {
-                events.add(AgendaEvent("ics-$summary-$date", summary, date, timeLbl, diff))
+                val safeId = if (uid.isNotBlank()) "ics-$uid-$date" else "ics-$summary-$date-${events.size}"
+                events.add(AgendaEvent(safeId, summary, date, timeLbl, diff))
               }
             }
           }
           inEvent = false
+          inAlarm = false
         }
-        inEvent && line.startsWith("SUMMARY:", ignoreCase = true) -> {
+        inEvent && line == "BEGIN:VALARM" -> inAlarm = true
+        inEvent && line == "END:VALARM" -> inAlarm = false
+        inEvent && !inAlarm && line.startsWith("UID:", ignoreCase = true) -> {
+          uid = line.substringAfter(':').trim()
+        }
+        inEvent && !inAlarm && line.startsWith("SUMMARY:", ignoreCase = true) -> {
           summary = line.substringAfter(':').trim()
         }
-        inEvent && line.startsWith("DTSTART", ignoreCase = true) -> {
+        inEvent && !inAlarm && line.startsWith("DTSTART", ignoreCase = true) -> {
           dtStart = line.substringAfter(':').trim()
         }
       }
@@ -349,7 +373,9 @@ object CalendarSummary {
     }
 
   private fun parseIcsDateTime(raw: String): Pair<LocalDate, String>? {
-    val digits = raw.filter { it.isDigit() || it == 'T' }
+    val trimmed = raw.trim()
+    val isUtc = trimmed.endsWith("Z", ignoreCase = true)
+    val digits = trimmed.filter { it.isDigit() || it == 'T' }
     val dateStr = digits.substringBefore('T')
     if (dateStr.length < 8) return null
     val y = dateStr.substring(0, 4).toIntOrNull() ?: return null
@@ -357,8 +383,18 @@ object CalendarSummary {
     val d = dateStr.substring(6, 8).toIntOrNull() ?: return null
     val date = runCatching { LocalDate.of(y, m, d) }.getOrNull() ?: return null
     val timePart = digits.substringAfter('T', "")
-    val timeLabel = if (timePart.length >= 4) "${timePart.substring(0, 2)}:${timePart.substring(2, 4)}" else "全天"
-    return date to timeLabel
+    if (timePart.length >= 4) {
+      val hh = timePart.substring(0, 2).toIntOrNull()?.coerceIn(0, 23) ?: 0
+      val mm = timePart.substring(2, 4).toIntOrNull()?.coerceIn(0, 59) ?: 0
+      if (isUtc) {
+        val ss = if (timePart.length >= 6) timePart.substring(4, 6).toIntOrNull()?.coerceIn(0, 59) ?: 0 else 0
+        val localZoned = Instant.from(LocalDateTime.of(date.year, date.monthValue, date.dayOfMonth, hh, mm, ss).atOffset(ZoneOffset.UTC))
+          .atZone(ZoneId.systemDefault())
+        return localZoned.toLocalDate() to String.format(Locale.US, "%02d:%02d", localZoned.hour, localZoned.minute)
+      }
+      return date to String.format(Locale.US, "%02d:%02d", hh, mm)
+    }
+    return date to "全天"
   }
 
   private fun describeLunar(date: LocalDate): Pair<String, String?> {

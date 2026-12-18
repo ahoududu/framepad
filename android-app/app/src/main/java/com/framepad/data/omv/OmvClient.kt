@@ -33,9 +33,14 @@ class OmvClient(
       val quicklook = getJson<GlancesQuicklookDto>("$cleanBase/api/4/quicklook")
       val fetchedSensors = runCatching { getJson<List<GlancesSensorDto>>("$cleanBase/api/4/sensors") }
         .getOrNull()
-        ?.filter { it.type.contains("temperature", ignoreCase = true) || it.value in 1.0..120.0 }
+        ?.filter {
+          val t = it.type.lowercase()
+          val isTempType = t.contains("temperature") || t.contains("temp") || t == "battery" && false
+          val looksLikeNonTemp = t.contains("percent") || t.contains("volt") || t.contains("fan") || t.contains("rpm") || t.contains("power") || t.contains("watt") || t.contains("current")
+          (isTempType || (!looksLikeNonTemp && t.isBlank())) && it.value in -30.0..130.0
+        }
         ?.map { OmvSensorItem(it.label, round1(it.value), it.type) }
-      val sensors = if (!fetchedSensors.isNullOrEmpty()) fetchedSensors else previous?.sensors.orEmpty()
+      val sensors = if (fetchedSensors != null) fetchedSensors else previous?.sensors.orEmpty()
 
       val fetchedFs = runCatching { getJson<List<GlancesFsDto>>("$cleanBase/api/4/fs") }
         .getOrNull()
@@ -72,16 +77,11 @@ class OmvClient(
         ),
         updatedAtMs = System.currentTimeMillis()
       )
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+      throw ce
     } catch (ex: Exception) {
-      if (previous != null && previous.probeReady) {
-        return@withContext SourceState.Offline(
-          reason = ex.message ?: "连接失败",
-          lastData = previous,
-          lastUpdatedAtMs = previousUpdatedAt
-        )
-      }
       val workbenchOk = checkHttpAlive(workbenchUrl)
-      if (workbenchOk) {
+      if (workbenchOk && previous == null) {
         SourceState.Online(
           data = OmvOverview(
             cpuPercent = 0.0,
@@ -98,8 +98,9 @@ class OmvClient(
           detailNote = "NAS 在线 · 待启探针 :61208"
         )
       } else {
+        val baseReason = ex.message ?: "连接失败"
         SourceState.Offline(
-          reason = ex.message ?: "连接失败",
+          reason = if (workbenchOk) "$baseReason（NAS 管理页可达，探针暂离线）" else baseReason,
           lastData = previous,
           lastUpdatedAtMs = previousUpdatedAt
         )
@@ -108,11 +109,12 @@ class OmvClient(
   }
 
   private fun checkHttpAlive(url: String): Boolean {
-    val clean = url.trim().trimEnd('/')
-    if (clean.isEmpty()) return false
+    val raw = url.trim().trimEnd('/')
+    if (raw.isEmpty()) return false
+    val clean = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "http://$raw"
     return runCatching {
       val req = Request.Builder().url(clean).head().build()
-      client.newCall(req).execute().use { it.code in 200..499 }
+      HttpClientFactory.createClient(trustSelfSigned = true).newCall(req).execute().use { it.code in 200..499 }
     }.getOrDefault(false)
   }
 

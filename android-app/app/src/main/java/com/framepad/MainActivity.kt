@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
           onToggleWebConfig = viewModel::toggleConfigWebServer,
           onNextPhoto = viewModel::nextPhoto,
           onPrevPhoto = viewModel::prevPhoto,
+          onStepPhoto = viewModel::stepPhoto,
           onPhotoLoadSuccess = viewModel::onPhotoLoadSuccess,
           onPhotoLoadError = viewModel::onPhotoLoadError,
           onTogglePhotoPause = viewModel::togglePhotoPause,

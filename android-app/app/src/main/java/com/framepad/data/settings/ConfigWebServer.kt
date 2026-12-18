@@ -39,7 +39,12 @@ class ConfigWebServer(
 
   fun start(scope: CoroutineScope): String {
     stop()
-    val socket = ServerSocket(port)
+    val socket = runCatching {
+      ServerSocket().apply {
+        reuseAddress = true
+        bind(java.net.InetSocketAddress(port))
+      }
+    }.getOrNull() ?: return "http://${resolveLocalIpv4() ?: "127.0.0.1"}:$port"
     serverSocket = socket
     job = scope.launch(Dispatchers.IO) {
       while (isActive && !socket.isClosed) {
@@ -49,8 +54,10 @@ class ConfigWebServer(
             try {
               handleClient(client)
             } catch (ce: CancellationException) {
+              runCatching { client.close() }
               throw ce
             } catch (_: Exception) {
+              runCatching { client.close() }
             }
           }
         } catch (_: Exception) {
@@ -106,10 +113,10 @@ class ConfigWebServer(
           onCommand?.invoke(cmdReq.command, cmdReq.payload)
           writeJsonResponse(sock, """{"ok":true}""", 200)
         }.onFailure { ex ->
-          writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid command"}"}""", 400)
+          writeJsonResponse(sock, """{"ok":false,"error":${json.encodeToString(ex.message ?: "invalid command")}}""", 400)
         }
       } else if (requestLine.startsWith("POST /api/config")) {
-        if (!isAuthorized(lines, null)) {
+        if (!isAuthorized(lines, null, requireCsrfWhenAuthed = false)) {
           writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
           return
         }
@@ -118,6 +125,9 @@ class ConfigWebServer(
           val cur = getConfig()
           val parsed = json.decodeFromString<FramePadConfig>(body)
           val merged = parsed.copy(
+            photoHiddenUrlsJson = parsed.photoHiddenUrlsJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.photoHiddenUrlsJson,
+            photoFavoritesJson = parsed.photoFavoritesJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.photoFavoritesJson,
+            customEventsJson = parsed.customEventsJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.customEventsJson,
             serverSyncEnabled = if (cur.serverSyncEnabled && !parsed.serverSyncEnabled && parsed.serverSyncUrl.isBlank()) true else parsed.serverSyncEnabled,
             serverSyncUrl = parsed.serverSyncUrl.ifBlank { cur.serverSyncUrl },
             serverDeviceId = parsed.serverDeviceId.ifBlank { cur.serverDeviceId },
@@ -127,12 +137,12 @@ class ConfigWebServer(
           saveConfig(merged)
           writeJsonResponse(sock, """{"ok":true}""", 200)
         }.onFailure { ex ->
-          writeJsonResponse(sock, """{"ok":false,"error":"${ex.message ?: "invalid json"}"}""", 400)
+          writeJsonResponse(sock, """{"ok":false,"error":${json.encodeToString(ex.message ?: "invalid json")}}""", 400)
         }
       } else if (requestLine.startsWith("POST /save")) {
         val body = readBody(input, contentLength)
-        val params = parseForm(body)
-        if (!isAuthorized(lines, params["_csrf"])) {
+        val params = runCatching { parseForm(body) }.getOrDefault(emptyMap())
+        if (!isAuthorized(lines, params["_csrf"], requireCsrfWhenAuthed = true)) {
           writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
           return
         }
@@ -151,14 +161,14 @@ class ConfigWebServer(
           omvWorkbenchUrl = params["omvWorkbenchUrl"] ?: cur.omvWorkbenchUrl,
           pveBaseUrl = params["pveBaseUrl"] ?: cur.pveBaseUrl,
           pveNode = params["pveNode"] ?: cur.pveNode,
-          pveToken = params["pveToken"] ?: cur.pveToken,
+          pveToken = params["pveToken"]?.takeIf { it.isNotBlank() } ?: cur.pveToken,
           pveTrustSelfSigned = params["pveTrustSelfSigned"] == "on",
           photoProtocol = proto,
           photoSortOrder = sort,
           photoScaleMode = scale,
           photoSourceUrl = params["photoSourceUrl"] ?: cur.photoSourceUrl,
           photoUsername = params["photoUsername"] ?: cur.photoUsername,
-          photoPassword = params["photoPassword"] ?: cur.photoPassword,
+          photoPassword = params["photoPassword"]?.takeIf { it.isNotBlank() } ?: cur.photoPassword,
           photoIntervalSec = params["photoIntervalSec"]?.toIntOrNull() ?: cur.photoIntervalSec,
           photoIncludeVideos = params["photoIncludeVideos"] == "on",
           photoVideoMuted = params["photoVideoMuted"] == "on",
@@ -168,7 +178,7 @@ class ConfigWebServer(
           photoPlayMotion = params["photoPlayMotion"] == "on",
           icsUrl = params["icsUrl"] ?: cur.icsUrl,
           haosBaseUrl = params["haosBaseUrl"] ?: cur.haosBaseUrl,
-          haosToken = params["haosToken"] ?: cur.haosToken,
+          haosToken = params["haosToken"]?.takeIf { it.isNotBlank() } ?: cur.haosToken,
           haosEntityIds = params["haosEntityIds"] ?: cur.haosEntityIds,
           haosTempEntityId = params["haosTempEntityId"] ?: cur.haosTempEntityId,
           haosHumidityEntityId = params["haosHumidityEntityId"] ?: cur.haosHumidityEntityId,
@@ -208,25 +218,55 @@ class ConfigWebServer(
           serverSyncEnabled = params["serverSyncEnabled"] == "on",
           serverSyncUrl = params["serverSyncUrl"] ?: cur.serverSyncUrl,
           serverDeviceId = params["serverDeviceId"] ?: cur.serverDeviceId,
-          serverSyncToken = params["serverSyncToken"] ?: cur.serverSyncToken
+          serverSyncToken = params["serverSyncToken"]?.takeIf { it.isNotBlank() } ?: cur.serverSyncToken
         )
         saveConfig(updated)
         writeHtmlResponse(sock, renderPage(updated, saved = true))
       } else if (requestLine.startsWith("GET /api/config")) {
         val querySession = requestLine.substringAfter('?', "").substringBefore(' ')
           .split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
-        if (!isAuthorized(lines, querySession)) {
+        if (!isAuthorized(lines, querySession, requireCsrfWhenAuthed = false)) {
           writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
           return
         }
         writeJsonResponse(sock, json.encodeToString(getConfig()), 200)
+      } else if (requestLine.startsWith("POST /login")) {
+        val body = readBody(input, contentLength)
+        val params = runCatching { parseForm(body) }.getOrDefault(emptyMap())
+        val expectedSync = getConfig().serverSyncToken.trim()
+        val supplied = params["sync_token"].orEmpty().trim()
+        if (expectedSync.isEmpty() || fixedTimeEquals(supplied, expectedSync)) {
+          writeHtmlResponse(
+            sock,
+            renderPage(getConfig(), saved = false),
+            extraHeaders = if (expectedSync.isNotEmpty()) listOf("Set-Cookie: framepad_sync=${java.net.URLEncoder.encode(expectedSync, "UTF-8")}; Path=/; HttpOnly; SameSite=Strict") else emptyList()
+          )
+        } else {
+          writeHtmlResponse(sock, renderLoginPage(errorMsg = "sync_token 校验失败，请重试"))
+        }
       } else {
-        writeHtmlResponse(sock, renderPage(getConfig(), saved = false))
+        val queryToken = requestLine.substringAfter('?', "").substringBefore(' ')
+          .split('&').firstOrNull { it.startsWith("token=") }?.substringAfter('=')
+          ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+        val expectedSync = getConfig().serverSyncToken.trim()
+        if (expectedSync.isNotEmpty() && !hasValidSyncCredential(lines, queryToken)) {
+          writeHtmlResponse(sock, renderLoginPage())
+        } else {
+          writeHtmlResponse(sock, renderPage(getConfig(), saved = false))
+        }
       }
     }
   }
 
-  private fun isAuthorized(headerLines: List<String>, sessionToken: String?): Boolean {
+  private fun extractCookieSyncToken(headerLines: List<String>): String {
+    val cookieLine = headerLines.firstOrNull { it.startsWith("Cookie:", ignoreCase = true) }
+      ?.substringAfter(':') ?: return ""
+    val pair = cookieLine.split(';').map { it.trim() }.firstOrNull { it.startsWith("framepad_sync=") } ?: return ""
+    val raw = pair.substringAfter('=')
+    return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw).trim()
+  }
+
+  private fun hasValidSyncCredential(headerLines: List<String>, queryToken: String? = null): Boolean {
     val expectedSync = getConfig().serverSyncToken.trim()
     if (expectedSync.isEmpty()) return true
     val providedSync = headerLines
@@ -235,6 +275,18 @@ class ConfigWebServer(
       ?.trim()
       .orEmpty()
     if (fixedTimeEquals(providedSync, expectedSync)) return true
+    if (!queryToken.isNullOrBlank() && fixedTimeEquals(queryToken.trim(), expectedSync)) return true
+    val cookieTok = extractCookieSyncToken(headerLines)
+    if (fixedTimeEquals(cookieTok, expectedSync)) return true
+    return false
+  }
+
+  private fun isAuthorized(headerLines: List<String>, sessionToken: String?, requireCsrfWhenAuthed: Boolean = false): Boolean {
+    val expectedSync = getConfig().serverSyncToken.trim()
+    if (expectedSync.isNotEmpty()) {
+      if (!hasValidSyncCredential(headerLines)) return false
+      if (!requireCsrfWhenAuthed) return true
+    }
     val hdrSession = headerLines
       .firstOrNull { it.startsWith("X-FramePad-Session:", ignoreCase = true) }
       ?.substringAfter(':')
@@ -242,7 +294,7 @@ class ConfigWebServer(
       .orEmpty()
     if (fixedTimeEquals(hdrSession, sessionCsrfToken)) return true
     if (!sessionToken.isNullOrBlank() && fixedTimeEquals(sessionToken.trim(), sessionCsrfToken)) return true
-    return false
+    return expectedSync.isNotEmpty() && !requireCsrfWhenAuthed
   }
 
   private fun fixedTimeEquals(a: String, b: String): Boolean {
@@ -309,14 +361,29 @@ class ConfigWebServer(
     out.flush()
   }
 
-  private fun writeHtmlResponse(sock: Socket, html: String) {
+  private fun writeHtmlResponse(sock: Socket, html: String, extraHeaders: List<String> = emptyList()) {
     val bytes = html.toByteArray(Charsets.UTF_8)
     val out = sock.getOutputStream()
+    val extra = if (extraHeaders.isEmpty()) "" else extraHeaders.joinToString("\r\n", postfix = "\r\n")
     out.write(
-      ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+      ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\n${extra}Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
     )
     out.write(bytes)
     out.flush()
+  }
+
+  private fun renderLoginPage(errorMsg: String = ""): String {
+    val errHtml = if (errorMsg.isNotBlank()) "<div style='padding:10px;background:#7f1d1d;color:#fecaca;border-radius:8px;margin-bottom:14px'>$errorMsg</div>" else ""
+    return """
+      <!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>FramePad 访问认证</title>
+      <style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;max-width:420px;margin:70px auto;padding:0 16px}.box{border:1px solid #334155;border-radius:12px;padding:20px;background:#1e293b}input{width:100%;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;box-sizing:border-box;margin-top:8px}button{margin-top:14px;width:100%;padding:10px;border:0;border-radius:8px;background:#38bdf8;color:#0f172a;font-weight:700;cursor:pointer}</style>
+      </head><body><div class='box'><h3 style='margin-top:0'>FramePad 网页配参台认证</h3>$errHtml
+      <form method='POST' action='/login'>
+        <label>请输入同步密钥 (sync_token)</label>
+        <input type='password' name='sync_token' autofocus required>
+        <button type='submit'>解锁配参台</button>
+      </form></div></body></html>
+    """.trimIndent()
   }
 
   private fun renderPage(cfg: FramePadConfig, saved: Boolean): String {
@@ -366,6 +433,9 @@ class ConfigWebServer(
       buildDatalist("dl_ctl", HaosPickerCategory.CONTROLLABLE)
     val vidChecked = if (cfg.photoIncludeVideos) "checked" else ""
     val vidMuteChecked = if (cfg.photoVideoMuted) "checked" else ""
+    val collageChecked = if (cfg.photoAutoCollage) "checked" else ""
+    val motionChecked = if (cfg.photoPlayMotion) "checked" else ""
+    val alertsChecked = if (cfg.haosProactiveAlerts) "checked" else ""
     val widgetHints = DashboardWidgetType.entries.joinToString(" | ") { "${it.name}(${it.label})" }
 
     return """
@@ -411,7 +481,7 @@ class ConfigWebServer(
         <fieldset><legend>2. Proxmox VE（多节点）</legend>
           <label>PVE API 地址（多台独立 PVE 逗号分隔）</label><input type='text' name='pveBaseUrl' value='${esc(cfg.pveBaseUrl)}'>
           <label>PVE 节点名（留空自动发现，多节点逗号分隔）</label><input type='text' name='pveNode' value='${esc(cfg.pveNode)}'>
-          <label>PVE 只读 Token</label><input type='text' name='pveToken' value='${esc(cfg.pveToken)}'>
+          <label>PVE 只读 Token（留空保持不变）</label><input type='password' name='pveToken' value='' placeholder='${if (cfg.pveToken.isNotBlank()) "已设置（留空保留）" else "未设置"}'>
           <label><input type='checkbox' name='pveTrustSelfSigned' $pveChecked> 允许自签名证书</label>
         </fieldset>
         <fieldset><legend>3. 电子相框与日历</legend>
@@ -422,18 +492,20 @@ class ConfigWebServer(
           </div>
           <label>照片源 URL</label><input type='text' name='photoSourceUrl' value='${esc(cfg.photoSourceUrl)}'>
           <div class='row'><div><label>用户名</label><input type='text' name='photoUsername' value='${esc(cfg.photoUsername)}'></div>
-          <div><label>密码 / API Key</label><input type='password' name='photoPassword' value='${esc(cfg.photoPassword)}'></div></div>
+          <div><label>密码 / API Key（留空保留）</label><input type='password' name='photoPassword' value='' placeholder='${if (cfg.photoPassword.isNotBlank()) "已设置（留空保留）" else "未设置"}'></div></div>
           <div class='row'><div><label>照片轮播间隔（秒）</label><input type='number' name='photoIntervalSec' value='${cfg.photoIntervalSec}'></div>
           <div><label>视频单段上限（秒，0=播完）</label><input type='number' name='photoVideoMaxSec' value='${cfg.photoVideoMaxSec}'></div></div>
           <label><input type='checkbox' name='photoIncludeVideos' $vidChecked> 启用相框视频混播</label>
           <label><input type='checkbox' name='photoVideoMuted' $vidMuteChecked> 视频默认静音播放</label>
+          <label><input type='checkbox' name='photoAutoCollage' $collageChecked> 两张连续竖图自动双拼同屏</label>
+          <label><input type='checkbox' name='photoPlayMotion' $motionChecked> LIVE 动态照片微动播放</label>
           <label>相册过滤关键词（留空显示全部，填 ★ 只看收藏）</label><input type='text' name='photoFilterText' value='${esc(cfg.photoFilterText)}'>
           <label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'>
         </fieldset>
         <fieldset><legend>4. HAOS、电源与告警阈值</legend>
           $haosDatalists
           <label>HAOS 地址</label><input type='text' name='haosBaseUrl' value='${esc(cfg.haosBaseUrl)}'>
-          <label>HAOS Long-Lived Token</label><input type='text' name='haosToken' value='${esc(cfg.haosToken)}'>
+          <label>HAOS Long-Lived Token（留空保持不变）</label><input type='password' name='haosToken' value='' placeholder='${if (cfg.haosToken.isNotBlank()) "已设置（留空保留）" else "未设置"}'>
           <label>快捷控制实体 ID（逗号分隔；支持下拉联想搜索）</label><input type='text' list='dl_ctl' name='haosEntityIds' value='${esc(cfg.haosEntityIds)}'>
           <div class='row'><div><label>室内温度实体</label><input type='text' list='dl_temp' name='haosTempEntityId' value='${esc(cfg.haosTempEntityId)}'></div>
           <div><label>湿度实体</label><input type='text' list='dl_hum' name='haosHumidityEntityId' value='${esc(cfg.haosHumidityEntityId)}'></div></div>
@@ -441,6 +513,8 @@ class ConfigWebServer(
           <div><label>天气预报实体</label><input type='text' list='dl_weather' name='haosWeatherEntityId' value='${esc(cfg.haosWeatherEntityId)}'></div></div>
           <div class='row'><div><label>人体传感器</label><input type='text' list='dl_occ' name='haosOccupancyEntityId' value='${esc(cfg.haosOccupancyEntityId)}'></div>
           <div><label>充电插座实体</label><input type='text' list='dl_sw' name='haosChargerSwitchId' value='${esc(cfg.haosChargerSwitchId)}'></div></div>
+          <label>门铃 / 玄关触发实体</label><input type='text' list='dl_occ' name='haosDoorbellEntityId' value='${esc(cfg.haosDoorbellEntityId)}'>
+          <label><input type='checkbox' name='haosProactiveAlerts' $alertsChecked> 启用家居主动播报告警横幅</label>
           <label>全屋灯光户型图 YAML（HA picture-elements）</label><textarea name='haosFloorplanYaml' rows='4' style='width:100%;padding:8px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;box-sizing:border-box;margin-top:4px'>${esc(cfg.haosFloorplanYaml)}</textarea>
           <div class='row'><div><label>CPU 告警 %</label><input type='number' name='cpuAlertThresholdPct' value='${cfg.cpuAlertThresholdPct}'></div>
           <div><label>温度告警 °C</label><input type='number' name='tempAlertThresholdC' value='${cfg.tempAlertThresholdC}'></div>
@@ -483,7 +557,7 @@ class ConfigWebServer(
           <label><input type='checkbox' name='serverSyncEnabled' $syncChecked> 启用服务端自动心跳同步</label>
           <div class='row'><div><label>控制中心地址</label><input type='text' name='serverSyncUrl' value='${esc(cfg.serverSyncUrl)}'></div>
           <div><label>设备档案 ID</label><input type='text' name='serverDeviceId' value='${esc(cfg.serverDeviceId)}'></div></div>
-          <label>同步鉴权密钥 (sync_token)</label><input type='password' name='serverSyncToken' value='${esc(cfg.serverSyncToken)}'>
+          <label>同步鉴权密钥 (sync_token，留空保持不变)</label><input type='password' name='serverSyncToken' value='' placeholder='${if (cfg.serverSyncToken.isNotBlank()) "已设置（留空保留）" else "未设置"}'>
         </fieldset>
         <button type='submit'>保存并应用到平板</button>
       </form></body></html>

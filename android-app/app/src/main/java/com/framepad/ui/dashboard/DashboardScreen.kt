@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -235,6 +236,7 @@ fun DashboardScreen(
   onToggleWebConfig: () -> Unit,
   onNextPhoto: () -> Unit,
   onPrevPhoto: () -> Unit,
+  onStepPhoto: (Int) -> Unit,
   onPhotoLoadSuccess: () -> Unit,
   onPhotoLoadError: () -> Unit,
   onTogglePhotoPause: () -> Unit,
@@ -297,7 +299,7 @@ fun DashboardScreen(
   ) {
     WidgetCallbacks(
       onOpenDetail = { detailTarget = it },
-      onOpenSettings = { showSettingsTab = it },
+      onOpenSettings = { if (!state.config.guestLockEnabled) showSettingsTab = it },
       onSendPcCommand = onSendPcCommand,
       onSendWol = onSendWol,
       onToggleHaosEntity = onToggleHaosEntity,
@@ -359,13 +361,15 @@ fun DashboardScreen(
               onFloatingCanvasTap = { floatingDockVisible = !floatingDockVisible },
               onNextPhoto = onNextPhoto,
               onPrevPhoto = onPrevPhoto,
+              onStepPhoto = onStepPhoto,
+              onClearPhotoFilter = { onSetPhotoFilter("") },
               onPhotoLoadSuccess = onPhotoLoadSuccess,
               onPhotoLoadError = onPhotoLoadError,
               onTogglePause = onTogglePhotoPause,
               onToggleVideoMute = onToggleVideoMute,
               onToggleFavorite = onToggleFavoritePhoto,
               onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
-              onOpenPhotoSettings = { showSettingsTab = 2 }
+              onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
             )
             AnimatedVisibility(
               visible = !state.floatingHudHidden,
@@ -477,13 +481,15 @@ fun DashboardScreen(
                 onFloatingCanvasTap = null,
                 onNextPhoto = onNextPhoto,
                 onPrevPhoto = onPrevPhoto,
+                onStepPhoto = onStepPhoto,
+                onClearPhotoFilter = { onSetPhotoFilter("") },
                 onPhotoLoadSuccess = onPhotoLoadSuccess,
                 onPhotoLoadError = onPhotoLoadError,
                 onTogglePause = onTogglePhotoPause,
                 onToggleVideoMute = onToggleVideoMute,
                 onToggleFavorite = onToggleFavoritePhoto,
                 onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
-                onOpenPhotoSettings = { showSettingsTab = 2 }
+                onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
               )
             } else {
               PhotoFramePanel(
@@ -499,13 +505,15 @@ fun DashboardScreen(
                 onFloatingCanvasTap = null,
                 onNextPhoto = onNextPhoto,
                 onPrevPhoto = onPrevPhoto,
+                onStepPhoto = onStepPhoto,
+                onClearPhotoFilter = { onSetPhotoFilter("") },
                 onPhotoLoadSuccess = onPhotoLoadSuccess,
                 onPhotoLoadError = onPhotoLoadError,
                 onTogglePause = onTogglePhotoPause,
                 onToggleVideoMute = onToggleVideoMute,
                 onToggleFavorite = onToggleFavoritePhoto,
                 onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
-                onOpenPhotoSettings = { showSettingsTab = 2 }
+                onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
               )
               StackedWidgetColumn(
                 state = state,
@@ -543,7 +551,11 @@ fun DashboardScreen(
             onStartCleanLock = { onStartCleanLock(15) },
             onUnlockGuestLock = { onToggleGuestLock(false) },
             onHaosChipClick = {
-              if (state.haosState is SourceState.Unconfigured) showSettingsTab = 3 else detailTarget = DashboardDetailTarget.HAOS
+              if (state.haosState is SourceState.Unconfigured) {
+                if (!state.config.guestLockEnabled) showSettingsTab = 3
+              } else {
+                detailTarget = DashboardDetailTarget.HAOS
+              }
             },
             onOpenFloorplanLights = {
               detailTarget = DashboardDetailTarget.FLOORPLAN_LIGHTS
@@ -617,7 +629,7 @@ fun DashboardScreen(
         onSendWol = onSendWol,
         onEditConfig = {
           detailTarget = null
-          showSettingsTab = 0
+          if (!state.config.guestLockEnabled) showSettingsTab = 0
         },
         onDismiss = { detailTarget = null }
       )
@@ -628,7 +640,7 @@ fun DashboardScreen(
         onRetry = onRefresh,
         onEditConfig = {
           detailTarget = null
-          showSettingsTab = 1
+          if (!state.config.guestLockEnabled) showSettingsTab = 1
         },
         onDismiss = { detailTarget = null }
       )
@@ -639,7 +651,7 @@ fun DashboardScreen(
         onRetry = onRefresh,
         onEditConfig = {
           detailTarget = null
-          showSettingsTab = 0
+          if (!state.config.guestLockEnabled) showSettingsTab = 0
         },
         onDismiss = { detailTarget = null }
       )
@@ -765,25 +777,64 @@ fun DashboardScreen(
       )
     }
 
-    // Family sticky note pills overlay (top-right inside screen if not night mode)
+    // Proactive home event alerts & family sticky notes stacked cleanly at top-center
     val visibleNotes = remember(state.familyNotes, state.dismissedNoteIds) {
       state.familyNotes.filter { it.id !in state.dismissedNoteIds }
     }
-    if (!state.nightClockMode && visibleNotes.isNotEmpty()) {
+    if (!state.nightClockMode && (state.activeHomeAlert != null || visibleNotes.isNotEmpty())) {
       Column(
         modifier = Modifier
-          .align(Alignment.TopStart)
-          .padding(start = 18.dp, top = 16.dp),
+          .align(Alignment.TopCenter)
+          .padding(top = 12.dp, start = 18.dp, end = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
+        state.activeHomeAlert?.let { alert ->
+          val bgCol = when (alert.severity) {
+            "urgent" -> Color(0xEE7F1D1D)
+            "warn" -> Color(0xEE78350F)
+            else -> Color(0xEE0F2942)
+          }
+          val borderCol = when (alert.severity) {
+            "urgent" -> AccentRed
+            "warn" -> AccentAmber
+            else -> AccentBlue
+          }
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = bgCol,
+            border = BorderStroke(1.2.dp, borderCol)
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              Column {
+                Text(alert.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                if (alert.detail.isNotBlank()) {
+                  Text(alert.detail, color = Color(0xFFE2E8F0), fontSize = 11.sp)
+                }
+              }
+              TextButton(onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onDismissHomeAlert()
+              }) {
+                Text("知道了", color = borderCol, fontWeight = FontWeight.SemiBold)
+              }
+            }
+          }
+        }
+
         visibleNotes.take(2).forEach { note ->
           Surface(
             shape = RoundedCornerShape(12.dp),
-            color = Color(0xCC451A03),
-            border = BorderStroke(0.9.dp, AccentAmber.copy(alpha = 0.65f))
+            color = Color(0xD9451A03),
+            border = BorderStroke(0.9.dp, AccentAmber.copy(alpha = 0.7f)),
+            modifier = Modifier.widthIn(max = 520.dp)
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -791,56 +842,25 @@ fun DashboardScreen(
                 text = "📌 ${note.text} (${note.author.ifBlank { "家人" }})",
                 color = Color(0xFFFEF3C7),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
               )
               Text(
                 text = "✕",
                 color = AccentAmber,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
-                  .clickable { onDismissFamilyNote(note.id) }
-                  .padding(horizontal = 4.dp)
+                  .clip(RoundedCornerShape(6.dp))
+                  .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDismissFamilyNote(note.id)
+                  }
+                  .padding(horizontal = 6.dp, vertical = 2.dp)
               )
             }
-          }
-        }
-      }
-    }
-
-    // Proactive home event alert banner (washer done / printer done / UPS battery / rain+window)
-    state.activeHomeAlert?.let { alert ->
-      val bgCol = when (alert.severity) {
-        "urgent" -> Color(0xEE7F1D1D)
-        "warn" -> Color(0xEE78350F)
-        else -> Color(0xEE0F2942)
-      }
-      val borderCol = when (alert.severity) {
-        "urgent" -> AccentRed
-        "warn" -> AccentAmber
-        else -> AccentBlue
-      }
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = bgCol,
-        border = BorderStroke(1.2.dp, borderCol),
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .padding(top = 14.dp)
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Column {
-            Text(alert.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            if (alert.detail.isNotBlank()) {
-              Text(alert.detail, color = Color(0xFFE2E8F0), fontSize = 11.sp)
-            }
-          }
-          TextButton(onClick = onDismissHomeAlert) {
-            Text("知道了", color = borderCol, fontWeight = FontWeight.SemiBold)
           }
         }
       }
@@ -852,11 +872,11 @@ fun DashboardScreen(
       val targetCam = cams.firstOrNull { cam -> cam.friendlyName == doorName } ?: cams.firstOrNull()
       if (targetCam != null) {
         val ctx = LocalContext.current
-        var camTick by remember { mutableIntStateOf(0) }
+        var camTick by remember(targetCam.entityId) { mutableStateOf(System.currentTimeMillis()) }
         LaunchedEffect(targetCam.entityId) {
           while (true) {
             delay(2_500L)
-            camTick++
+            camTick = System.currentTimeMillis()
           }
         }
         val cleanBase = remember(state.config.haosBaseUrl) {
@@ -984,6 +1004,17 @@ private fun NightStandbyScreen(
   }
 }
 
+private fun formatActivePhotoFilterLabel(raw: String): String {
+  val norm = raw.trim()
+  return when {
+    norm == "★" || norm == "⭐" || norm == "收藏" || norm.equals("fav", ignoreCase = true) -> "★ 收藏"
+    PhotoSourceClient.isOnThisDayFilter(norm) -> "🕰 那年今日"
+    norm.equals("type:video", ignoreCase = true) || norm == "仅视频" -> "🎬 仅视频"
+    norm.startsWith("loc:", ignoreCase = true) -> "📍 ${norm.drop(4)}"
+    else -> "🔍 $norm"
+  }
+}
+
 @Composable
 private fun PhotoFramePanel(
   state: DashboardUiState,
@@ -993,6 +1024,8 @@ private fun PhotoFramePanel(
   onFloatingCanvasTap: (() -> Unit)? = null,
   onNextPhoto: () -> Unit,
   onPrevPhoto: () -> Unit,
+  onStepPhoto: (Int) -> Unit = { delta -> if (delta >= 0) onNextPhoto() else onPrevPhoto() },
+  onClearPhotoFilter: () -> Unit = {},
   onPhotoLoadSuccess: () -> Unit,
   onPhotoLoadError: () -> Unit,
   onTogglePause: () -> Unit,
@@ -1007,6 +1040,24 @@ private fun PhotoFramePanel(
   var showControls by remember { mutableStateOf(false) }
   val haptic = LocalHapticFeedback.current
 
+  val current = state.currentPhoto
+  val isCurrentFav = current != null && current.url in state.favoritePhotoUrls
+  val knownPortraitMap = remember { mutableStateMapOf<String, Boolean>() }
+  val items = state.photoLibrary.items
+  val nextItem = if (items.size > 1) items[(state.photoIndex + 1) % items.size] else null
+  val isDualCollage = state.config.photoAutoCollage &&
+    current != null && current.mediaType == MediaType.IMAGE &&
+    nextItem != null && nextItem.mediaType == MediaType.IMAGE &&
+    knownPortraitMap[current.url] == true &&
+    knownPortraitMap[nextItem.url] == true
+  val navStep = if (isDualCollage && items.size > 2) 2 else 1
+  val latestNavStep by rememberUpdatedState(navStep)
+  val latestOnStepPhoto by rememberUpdatedState(onStepPhoto)
+  val latestOnFloatingCanvasTap by rememberUpdatedState(onFloatingCanvasTap)
+  val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
+  val latestOnShowPhotoInfo by rememberUpdatedState(onShowPhotoInfo)
+  val latestPlayMotionActive = state.config.photoPlayMotion && current != null && current.motionUrl.isNotBlank() && current.mediaType == MediaType.IMAGE
+
   val animatedDragX by animateFloatAsState(
     targetValue = if (isDragging) (dragDelta * 0.22f).coerceIn(-65f, 65f) else 0f,
     animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -1016,14 +1067,14 @@ private fun PhotoFramePanel(
   val infinite = rememberInfiniteTransition(label = "ken_burns")
   val ambientScale by infinite.animateFloat(
     initialValue = 1.0f,
-    targetValue = if (state.photoPaused) 1.0f else 1.035f,
+    targetValue = if (state.photoPaused || latestPlayMotionActive) 1.0f else 1.035f,
     animationSpec = infiniteRepeatable(animation = tween(14000, easing = LinearEasing), repeatMode = RepeatMode.Reverse),
     label = "ambient_zoom"
   )
 
-  LaunchedEffect(showControls) {
+  LaunchedEffect(showControls, state.photoIndex, state.photoPaused, state.config.photoVideoMuted, isCurrentFav) {
     if (showControls) {
-      delay(4500L)
+      delay(5500L)
       showControls = false
     }
   }
@@ -1034,13 +1085,14 @@ private fun PhotoFramePanel(
         detectTapGestures(
           onTap = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            if (onFloatingCanvasTap != null) onFloatingCanvasTap()
+            val canvasTap = latestOnFloatingCanvasTap
+            if (canvasTap != null) canvasTap()
             else showControls = !showControls
           },
-          onDoubleTap = { onDoubleTap() },
+          onDoubleTap = { latestOnDoubleTap() },
           onLongPress = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            onShowPhotoInfo()
+            latestOnShowPhotoInfo()
           }
         )
       }
@@ -1064,8 +1116,8 @@ private fun PhotoFramePanel(
           },
           onDragEnd = {
             isDragging = false
-            if (dragDelta < -75f) onNextPhoto()
-            else if (dragDelta > 75f) onPrevPhoto()
+            if (dragDelta < -75f) latestOnStepPhoto(latestNavStep)
+            else if (dragDelta > 75f) latestOnStepPhoto(-latestNavStep)
             dragDelta = 0f
           }
         )
@@ -1075,17 +1127,7 @@ private fun PhotoFramePanel(
     border = if (isFloatingCanvas) null else BorderStroke(1.dp, if (showControls) AccentBlue.copy(alpha = 0.55f) else CardBorder)
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
-      val current = state.currentPhoto
-      val isCurrentFav = current != null && current.url in state.favoritePhotoUrls
       var videoProgress by remember(current?.url) { mutableStateOf(0L to 0L) }
-      val knownPortraitMap = remember { mutableStateMapOf<String, Boolean>() }
-      val items = state.photoLibrary.items
-      val nextItem = if (items.size > 1) items[(state.photoIndex + 1) % items.size] else null
-      val isDualCollage = state.config.photoAutoCollage &&
-        current != null && current.mediaType == MediaType.IMAGE &&
-        nextItem != null && nextItem.mediaType == MediaType.IMAGE &&
-        knownPortraitMap[current.url] == true &&
-        knownPortraitMap[nextItem.url] != false
       val preloadCtx = LocalContext.current
       LaunchedEffect(state.photoIndex, state.photoLibrary.items, state.config.photoScaleMode) {
         if (items.size > 1) {
@@ -1134,6 +1176,7 @@ private fun PhotoFramePanel(
                 scaleMode = state.config.photoScaleMode,
                 paused = state.photoPaused,
                 muted = state.config.photoVideoMuted,
+                loop = items.size <= 1,
                 onPrepared = { onPhotoLoadSuccess() },
                 onProgress = { pos, dur -> videoProgress = pos to dur },
                 onCompleted = { onNextPhoto() },
@@ -1147,7 +1190,7 @@ private fun PhotoFramePanel(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
               ) {
                 listOfNotNull(photo, nextItem).forEach { panelPhoto ->
-                  Box(modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))) {
+                  Box(modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))) {
                     AsyncImage(
                       model = ImageRequest.Builder(ctx)
                         .data(panelPhoto.url)
@@ -1161,12 +1204,40 @@ private fun PhotoFramePanel(
                       onSuccess = { res ->
                         val dw = res.result.drawable.intrinsicWidth
                         val dh = res.result.drawable.intrinsicHeight
-                        if (dw > 0 && dh > 0) knownPortraitMap[panelPhoto.url] = dh > dw
+                        if (dw > 0 && dh > 0) {
+                          if (knownPortraitMap.size > 400) knownPortraitMap.clear()
+                          knownPortraitMap[panelPhoto.url] = dh > dw
+                        }
                         if (panelPhoto.url == photo.url) onPhotoLoadSuccess()
                       },
                       onError = { if (panelPhoto.url == photo.url) onPhotoLoadError() },
                       modifier = Modifier.fillMaxSize()
                     )
+                    if (panelPhoto.url != photo.url) {
+                      val rightMeta = listOfNotNull(
+                        panelPhoto.locationName.takeIf { it.isNotBlank() }?.let { "📍 $it" },
+                        panelPhoto.capturedAt.takeIf { it.isNotBlank() }?.let { "🕒 $it" }
+                      ).joinToString(" · ")
+                      if (rightMeta.isNotBlank()) {
+                        Surface(
+                          shape = RoundedCornerShape(999.dp),
+                          color = Color(0x990B1120),
+                          border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f)),
+                          modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                        ) {
+                          Text(
+                            text = rightMeta,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                          )
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -1208,7 +1279,10 @@ private fun PhotoFramePanel(
                   imageLoading = false
                   val dw = res.result.drawable.intrinsicWidth
                   val dh = res.result.drawable.intrinsicHeight
-                  if (dw > 0 && dh > 0) knownPortraitMap[photo.url] = dh > dw
+                  if (dw > 0 && dh > 0) {
+                    if (knownPortraitMap.size > 400) knownPortraitMap.clear()
+                    knownPortraitMap[photo.url] = dh > dw
+                  }
                   onPhotoLoadSuccess()
                 },
                 onError = {
@@ -1224,6 +1298,7 @@ private fun PhotoFramePanel(
                   scaleMode = state.config.photoScaleMode,
                   paused = state.photoPaused,
                   muted = true,
+                  isMotionOverlay = true,
                   onPrepared = {},
                   onProgress = { _, _ -> },
                   onCompleted = { playMotionNow = false },
@@ -1239,7 +1314,11 @@ private fun PhotoFramePanel(
                   modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(14.dp)
-                    .clickable { playMotionNow = !playMotionNow }
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      playMotionNow = !playMotionNow
+                    }
                 ) {
                   Text(
                     text = if (playMotionNow) "LIVE 播放中" else "LIVE 实况",
@@ -1304,7 +1383,7 @@ private fun PhotoFramePanel(
           ) {
             OverlayActionChip(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一张", TextPrimary) {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onPrevPhoto()
+              onStepPhoto(-navStep)
             }
             OverlayActionChip(
               icon = if (state.photoPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
@@ -1316,7 +1395,7 @@ private fun PhotoFramePanel(
             }
             OverlayActionChip(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一张", TextPrimary) {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onNextPhoto()
+              onStepPhoto(navStep)
             }
             OverlayActionChip(Icons.Outlined.Info, "详情", AccentBlue, onShowPhotoInfo)
             if (current != null) {
@@ -1347,53 +1426,85 @@ private fun PhotoFramePanel(
         }
       }
 
-      if (!isFloatingCanvas && current?.mediaType == MediaType.VIDEO && !showControls) {
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = Color(0xAA0F172A),
+      val hasActiveFilterPill = state.config.photoFilterText.isNotBlank() && (!isFloatingCanvas || !state.floatingHudHidden) && !showControls
+      val hasVideoBadge = !isFloatingCanvas && current?.mediaType == MediaType.VIDEO && !showControls
+      val hasPausedBadge = state.photoPaused && !showControls
+      if (hasActiveFilterPill || hasVideoBadge || hasPausedBadge) {
+        Row(
           modifier = Modifier
             .align(Alignment.TopEnd)
-            .padding(14.dp)
-            .clickable(onClick = onToggleVideoMute)
+            .padding(14.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-          ) {
-            Icon(
-              imageVector = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
-              contentDescription = null,
-              tint = AccentBlue,
-              modifier = Modifier.size(16.dp)
-            )
-            val timeTag = if (videoProgress.second > 0L) {
-              " · ${formatDurationMs(videoProgress.first)}/${formatDurationMs(videoProgress.second)}"
-            } else ""
-            Text(
-              text = (if (state.config.photoVideoMuted) "视频·静音" else "视频·有声") + timeTag,
-              color = TextPrimary,
-              fontSize = 11.sp
-            )
+          if (hasActiveFilterPill) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = Color(0xBB0B1120),
+              border = BorderStroke(0.7.dp, AccentBlue.copy(alpha = 0.65f)),
+              modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onClearPhotoFilter()
+                }
+            ) {
+              Text(
+                text = "${formatActivePhotoFilterLabel(state.config.photoFilterText)}  ✕",
+                color = AccentBlue,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+              )
+            }
           }
-        }
-      }
-
-      if (state.photoPaused && !showControls) {
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = Color(0xAA0F172A),
-          modifier = Modifier
-            .align(Alignment.TopEnd)
-            .padding(14.dp)
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-          ) {
-            Icon(Icons.Outlined.PauseCircle, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
-            Text("已暂停", color = AccentAmber, fontSize = 12.sp)
+          if (hasVideoBadge) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = Color(0xAA0F172A),
+              modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onToggleVideoMute()
+                }
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(
+                  imageVector = if (state.config.photoVideoMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                  contentDescription = null,
+                  tint = AccentBlue,
+                  modifier = Modifier.size(16.dp)
+                )
+                val timeTag = if (videoProgress.second > 0L) {
+                  " · ${formatDurationMs(videoProgress.first)}/${formatDurationMs(videoProgress.second)}"
+                } else ""
+                Text(
+                  text = (if (state.config.photoVideoMuted) "视频·静音" else "视频·有声") + timeTag,
+                  color = TextPrimary,
+                  fontSize = 11.sp
+                )
+              }
+            }
+          }
+          if (hasPausedBadge) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = Color(0xAA0F172A)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(Icons.Outlined.PauseCircle, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
+                Text("已暂停", color = AccentAmber, fontSize = 12.sp)
+              }
+            }
           }
         }
       }
@@ -1585,6 +1696,8 @@ private fun VideoMediaPlayer(
   scaleMode: PhotoScaleMode,
   paused: Boolean,
   muted: Boolean,
+  loop: Boolean = false,
+  isMotionOverlay: Boolean = false,
   onPrepared: () -> Unit,
   onProgress: (Long, Long) -> Unit,
   onCompleted: () -> Unit,
@@ -1598,17 +1711,16 @@ private fun VideoMediaPlayer(
   val latestOnError by rememberUpdatedState(onError)
   val latestPaused by rememberUpdatedState(paused)
   val latestMuted by rememberUpdatedState(muted)
+  val latestLoop by rememberUpdatedState(loop)
   val latestScale by rememberUpdatedState(scaleMode)
 
   var buffering by remember(url) { mutableStateOf(true) }
   var playerRef by remember(url) { mutableStateOf<MediaPlayer?>(null) }
+  var surfaceRef by remember(url) { mutableStateOf<Surface?>(null) }
   var textureRef by remember(url) { mutableStateOf<TextureView?>(null) }
   var videoSize by remember(url) { mutableStateOf(0 to 0) }
   var isPrepared by remember(url) { mutableStateOf(false) }
   var ambientBitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-  val bufA = remember(url) { Bitmap.createBitmap(72, 45, Bitmap.Config.ARGB_8888) }
-  val bufB = remember(url) { Bitmap.createBitmap(72, 45, Bitmap.Config.ARGB_8888) }
-  var useBufA by remember(url) { mutableStateOf(true) }
   val lastSampleMs = remember(url) { longArrayOf(0L) }
 
   fun updateTransform(tv: TextureView, vw: Int, vh: Int, mode: PhotoScaleMode) {
@@ -1685,37 +1797,36 @@ private fun VideoMediaPlayer(
       ambientBitmap = null
       val mp = playerRef
       playerRef = null
-      runCatching {
-        mp?.setSurface(null)
-        mp?.stop()
-        mp?.release()
-      }
-      runCatching {
-        if (!bufA.isRecycled) bufA.recycle()
-        if (!bufB.isRecycled) bufB.recycle()
-      }
+      val surf = surfaceRef
+      surfaceRef = null
+      runCatching { mp?.setSurface(null) }
+      runCatching { mp?.stop() }
+      runCatching { mp?.release() }
+      runCatching { surf?.release() }
     }
   }
 
   Box(
-    modifier = modifier.background(
+    modifier = if (isMotionOverlay) modifier else modifier.background(
       Brush.linearGradient(listOf(Color(0xFF0A1426), Color(0xFF0F1B33), Color(0xFF080D1A)))
     ),
     contentAlignment = Alignment.Center
   ) {
-    ambientBitmap?.let { bmp ->
-      val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.fillMaxSize().blur(28.dp).alpha(0.55f)
-      } else {
-        Modifier.fillMaxSize().alpha(0.38f)
+    if (!isMotionOverlay) {
+      ambientBitmap?.let { bmp ->
+        val bgModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          Modifier.fillMaxSize().blur(28.dp).alpha(0.55f)
+        } else {
+          Modifier.fillMaxSize().alpha(0.38f)
+        }
+        Image(
+          bitmap = bmp,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          modifier = bgModifier
+        )
+        Box(modifier = Modifier.fillMaxSize().background(Color(0x33000000)))
       }
-      Image(
-        bitmap = bmp,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = bgModifier
-      )
-      Box(modifier = Modifier.fillMaxSize().background(Color(0x33000000)))
     }
 
     val aspect = if (videoSize.first > 0 && videoSize.second > 0) {
@@ -1732,24 +1843,33 @@ private fun VideoMediaPlayer(
     AndroidView(
       factory = { context ->
         TextureView(context).apply {
+          isOpaque = !isMotionOverlay
           textureRef = this
           surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
               val surf = Surface(surfaceTexture)
               val mp = MediaPlayer()
+              surfaceRef = surf
               playerRef = mp
               try {
                 mp.setSurface(surf)
                 mp.setDataSource(ctx, Uri.parse(url), headers)
                 mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                  videoSize = vw to vh
-                  updateTransform(this@apply, vw, vh, latestScale)
+                  if (playerRef === mp) {
+                    videoSize = vw to vh
+                    updateTransform(this@apply, vw, vh, latestScale)
+                  }
                 }
                 mp.setOnPreparedListener { readyMp ->
+                  if (playerRef !== readyMp) {
+                    runCatching { readyMp.release() }
+                    return@setOnPreparedListener
+                  }
                   isPrepared = true
                   buffering = false
                   val v = if (latestMuted) 0f else 1f
                   readyMp.setVolume(v, v)
+                  readyMp.isLooping = latestLoop
                   videoSize = readyMp.videoWidth to readyMp.videoHeight
                   updateTransform(this@apply, readyMp.videoWidth, readyMp.videoHeight, latestScale)
                   latestOnPrepared()
@@ -1766,7 +1886,10 @@ private fun VideoMediaPlayer(
                 mp.prepareAsync()
               } catch (_: Exception) {
                 buffering = false
+                if (playerRef === mp) playerRef = null
+                if (surfaceRef === surf) surfaceRef = null
                 runCatching { mp.release() }
+                runCatching { surf.release() }
                 latestOnError()
               }
             }
@@ -1780,25 +1903,23 @@ private fun VideoMediaPlayer(
               isPrepared = false
               val mp = playerRef
               playerRef = null
-              runCatching {
-                mp?.setSurface(null)
-                mp?.release()
-              }
+              val surf = surfaceRef
+              surfaceRef = null
+              runCatching { mp?.setSurface(null) }
+              runCatching { mp?.stop() }
+              runCatching { mp?.release() }
+              runCatching { surf?.release() }
               return true
             }
 
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-              if (!isPrepared || latestPaused || !isAvailable || width <= 0 || height <= 0) return
+              if (isMotionOverlay || !isPrepared || latestPaused || !isAvailable || width <= 0 || height <= 0) return
               val now = System.currentTimeMillis()
               if (lastSampleMs[0] == 0L || now - lastSampleMs[0] >= 800L) {
                 lastSampleMs[0] = now
-                val target = if (useBufA) bufA else bufB
-                if (!target.isRecycled) {
-                  val captured = runCatching { getBitmap(target) }.getOrNull()
-                  if (captured != null) {
-                    useBufA = !useBufA
-                    ambientBitmap = captured.asImageBitmap()
-                  }
+                val fresh = runCatching { getBitmap(72, 45) }.getOrNull()
+                if (fresh != null) {
+                  ambientBitmap = fresh.asImageBitmap()
                 }
               }
             }
@@ -1808,7 +1929,7 @@ private fun VideoMediaPlayer(
       modifier = videoModifier
     )
 
-    if (buffering) {
+    if (buffering && !isMotionOverlay) {
       Column(
         modifier = Modifier.align(Alignment.Center),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -3446,9 +3567,9 @@ private fun FloorplanLightsModal(
                   resolvedElements.firstOrNull { "灯带" in it.first.name }?.second
                 }
                 val nightPathIds = remember(resolvedElements) {
-                  resolvedElements.filter { it.first.name in setOf("玄关灯", "走廊灯", "厕所灯") }.map { it.second }
+                  resolvedElements.filter { it.first.name in setOf("玄关灯", "走廊灯", "厕所灯") }.map { it.second }.distinct()
                 }
-                val allOffIds = resolvedElements.filter { !it.third }.map { it.second }
+                val allOffIds = resolvedElements.filter { !it.third }.map { it.second }.distinct()
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                   OutlinedButton(
@@ -4170,10 +4291,11 @@ private fun TempHistoryModal(
           )
         }
 
-        if (!history?.errorMessage.isNullOrBlank()) {
+        val historyErr = history?.errorMessage
+        if (!historyErr.isNullOrBlank()) {
           Surface(shape = RoundedCornerShape(10.dp), color = AccentRed.copy(alpha = 0.14f), border = BorderStroke(0.6.dp, AccentRed.copy(alpha = 0.4f))) {
             Text(
-              text = "历史曲线查询提示：${history?.errorMessage}",
+              text = "历史曲线查询提示：$historyErr",
               color = AccentRed,
               fontSize = 12.sp,
               modifier = Modifier.padding(10.dp)
@@ -4662,7 +4784,9 @@ private fun BrightnessControlModal(
 ) {
   val isAuto = state.manualBrightnessOverride == null
   var sliderVal by remember(state.effectiveBrightness) {
-    mutableFloatStateOf(state.effectiveBrightness.takeIf { it > 0f } ?: 0.6f)
+    mutableFloatStateOf(
+      if (state.effectiveBrightness >= 0f) state.effectiveBrightness.coerceIn(0.05f, 1.0f) else 0.6f
+    )
   }
 
   AlertDialog(
@@ -4710,13 +4834,15 @@ private fun BrightnessControlModal(
             Spacer(Modifier.width(4.dp))
             Text("擦屏锁 15s", fontSize = 12.sp)
           }
-          OutlinedButton(
-            onClick = { onToggleGuestLock(!state.config.guestLockEnabled) },
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(if (state.config.guestLockEnabled) "解除只读锁" else "访客只读锁", fontSize = 12.sp)
+          if (!state.config.guestLockEnabled) {
+            OutlinedButton(
+              onClick = { onToggleGuestLock(true) },
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("访客只读锁", fontSize = 12.sp)
+            }
           }
         }
       }

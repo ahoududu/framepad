@@ -447,7 +447,9 @@ def get_key_lock(key: str) -> threading.Lock:
         lock = _KEY_LOCKS.get(key)
         if lock is None:
             if len(_KEY_LOCKS) > 1024:
-                _KEY_LOCKS.clear()
+                stale = [k for k, lk in _KEY_LOCKS.items() if not lk.locked()][:512]
+                for k in stale:
+                    _KEY_LOCKS.pop(k, None)
             lock = threading.Lock()
             _KEY_LOCKS[key] = lock
         return lock
@@ -584,6 +586,14 @@ def resolve_media_file(rel_encoded: str, pcfg: dict) -> str | None:
         return None
     root_real = os.path.realpath(roots[idx])
     sub_rel = unquote(sub_encoded).lstrip("/")
+    skip_dirs = {str(x) for x in pcfg.get("skip_dirs", [])}
+    rel_parts = [p for p in sub_rel.replace("\\", "/").split("/") if p]
+    if any(p.startswith(".") or p in skip_dirs for p in rel_parts):
+        return None
+    allowed_exts = {str(e).lower() for e in pcfg.get("allowed_exts", [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"])}
+    ext = os.path.splitext(sub_rel)[1].lower()
+    if ext not in allowed_exts:
+        return None
     cand_real = os.path.realpath(os.path.join(root_real, sub_rel))
     if not cand_real.startswith(root_real + os.sep):
         return None
@@ -605,19 +615,22 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
     if os.path.isfile(thumb_path):
         try:
             os.utime(thumb_path, None)
-        except OSError:
+            with open(thumb_path, "rb") as f:
+                return f.read(), "image/jpeg"
+        except FileNotFoundError:
             pass
-        with open(thumb_path, "rb") as f:
-            return f.read(), "image/jpeg"
 
     lock = get_key_lock(key)
     with lock:
         if os.path.isfile(thumb_path):
-            with open(thumb_path, "rb") as f:
-                return f.read(), "image/jpeg"
+            try:
+                with open(thumb_path, "rb") as f:
+                    return f.read(), "image/jpeg"
+            except FileNotFoundError:
+                pass
+        tmp = f"{thumb_path}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             os.makedirs(os.path.dirname(thumb_path), exist_ok=True)
-            tmp = f"{thumb_path}.{os.getpid()}.{threading.get_ident()}.tmp"
             with Image.open(src) as img:
                 img = ImageOps.exif_transpose(img)
                 if img.mode not in ("RGB", "L"):
@@ -632,13 +645,13 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
             with open(thumb_path, "rb") as f:
                 return f.read(), "image/jpeg"
         except Exception as exc:
-            ext = os.path.splitext(src)[1].lower()
-            if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
-                _record_bad_media(unquote(rel_encoded).lstrip("/"), str(exc))
-                return None
-            mime, _ = mimetypes.guess_type(src)
-            with open(src, "rb") as f:
-                return f.read(), (mime or "application/octet-stream")
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            _record_bad_media(unquote(rel_encoded).lstrip("/"), str(exc))
+            return None
 
 
 class CatalogCache:
@@ -670,6 +683,9 @@ class CatalogCache:
                 with open(CATALOG_PATH, "r", encoding="utf-8") as f:
                     self._items = [line.strip() for line in f if line.strip()]
                 self._mtime = st_mtime
+            elif st_mtime < 0 and self._items:
+                self._items = []
+                self._mtime = -1.0
             if v_mtime > 0 and v_mtime != self._vmtime:
                 with open(VIDEO_CATALOG_PATH, "r", encoding="utf-8") as f:
                     self._videos = [line.strip() for line in f if line.strip()]
@@ -721,7 +737,7 @@ def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "", loc:
     if len(mmdd_clean) == 4:
         mm, dd = mmdd_clean[:2], mmdd_clean[2:]
         pat = re.compile(rf"(?:19|20)\d{{2}}[-_/]?{mm}[-_/]?{dd}(?:[^0-9]|$)")
-        out = [rel for rel in out if pat.search(rel)]
+        out = [rel for rel in out if pat.search(unquote(rel))]
     loc_clean = (loc or "").strip()
     if loc_clean:
         matched_rels = lookup_paths_by_location(loc_clean)
@@ -874,7 +890,8 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
 
         normalized_p = [rel if rel.startswith("media") else "media/" + rel.lstrip("/") for rel in sampled_p]
         if use_thumb and normalized_p:
-            preload_n = max(0, min(30, int(pcfg.get("preload_count", 12) or 12)))
+            raw_preload = pcfg.get("preload_count", 12)
+            preload_n = max(0, min(30, int(12 if raw_preload is None else raw_preload)))
             if preload_n > 0:
                 _WARM_EXECUTOR.submit(warm_thumbs_async, normalized_p[:preload_n], pcfg)
 

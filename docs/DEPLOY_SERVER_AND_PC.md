@@ -36,20 +36,18 @@ sudo bash install.sh --scan
 
 ---
 
-## 二、Windows PC 端一键部署（`pc-agent`）
+## 二、Windows PC 端安装部署（`pc-agent`）
 
 适用系统：Windows 10 / 11 x64。
 
-```powershell
-# 1. 如需从源码编译完整版且未装 .NET 8 SDK，先安装一次 SDK：
-winget install --id Microsoft.DotNet.SDK.8 --exact --accept-package-agreements --accept-source-agreements
+- **方式 A（推荐，图形化安装向导）**：直接双击运行 `pc-agent\dist\win-x64\FramePad-PcAgent-Setup.exe`（或从源码运行 `.\pc-agent\installer\build-installer.ps1` 构建安装包）。
+  - 安装程序自带 `.NET 8 Desktop Runtime (x64)` 检测，未安装时会提示并引导下载安装后再继续，同时自动配置防火墙 `TCP/UDP 19800`、高权限开机自启与 Windows 系统卸载入口。
+- **方式 B（命令行脚本）**：如需在无图形界面环境通过 PowerShell 部署或使用 Node.js 轻量桥，可执行：
 
-# 2. 以管理员身份打开 PowerShell 执行一键安装：
+```powershell
 cd e:\IdeaProjects\other-project\framepad\pc-agent
 Set-ExecutionPolicy -Scope Process Bypass
 .\install.ps1
 ```
-
-- 脚本会自动构建发布到 `C:\Program Files\FramePad.PcAgent\`、放行防火墙 `TCP/UDP 19800`、注册高权限开机自启计划任务 `FramePadPcAgent`，并立即校验 `:19800` 端口。
 - **若使用火绒等安全软件且 CPU 温度/功耗显示 `0`**：在「漏洞驱动拦截 → 例外驱动」中按 **SHA1** 放行 `WinRing0x64.sys`（`d25340ae8e92a6d29f599fef426a2bc1b5217299`）并重启 `FramePadPcAgent` 计划任务。
 - 详细参数（如 `-Mode NodeBridge`、`-SourceExe`、`uninstall.ps1`、排坑指南）见 [pc-agent/README.md](../pc-agent/README.md)。

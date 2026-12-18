@@ -157,9 +157,10 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.autoBrightnessSchedule] = next.autoBrightnessSchedule
       prefs[Keys.dayStartHour] = next.dayStartHour.coerceIn(5, 11)
       prefs[Keys.dayBrightnessPct] = next.dayBrightnessPct.coerceIn(10, 100)
-      prefs[Keys.eveningStartHour] = next.eveningStartHour.coerceIn(16, 22)
+      val eveningStart = next.eveningStartHour.coerceIn(16, 22)
+      prefs[Keys.eveningStartHour] = eveningStart
       prefs[Keys.eveningBrightnessPct] = next.eveningBrightnessPct.coerceIn(5, 80)
-      prefs[Keys.nightStartHour] = next.nightStartHour.coerceIn(21, 23)
+      prefs[Keys.nightStartHour] = next.nightStartHour.coerceIn((eveningStart + 1).coerceAtMost(23), 23)
       prefs[Keys.nightBrightnessPct] = next.nightBrightnessPct.coerceIn(3, 50)
       prefs[Keys.autoNightClockMode] = next.autoNightClockMode
       prefs[Keys.autoNightUnoccupiedMinutes] = next.autoNightUnoccupiedMinutes.coerceIn(0, 240)

@@ -12,7 +12,7 @@ object WolSender {
 
   fun parseMacBytes(mac: String): ByteArray? {
     val hex = mac.trim().replace(":", "").replace("-", "").replace(".", "")
-    if (hex.length != 12) return null
+    if (hex.length != 12 || hex.any { !it.isDigit() && it.lowercaseChar() !in 'a'..'f' }) return null
     val bytes = ByteArray(6)
     for (i in 0 until 6) {
       val v = hex.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: return null
@@ -49,16 +49,20 @@ object WolSender {
           }
         }
       }
+      var sentCount = 0
+      var lastErr: Throwable? = null
       DatagramSocket().use { sock ->
         sock.broadcast = true
         targets.forEach { addr ->
           runCatching {
-            val pkt = DatagramPacket(payload, payload.size, addr, port)
+            val pkt = DatagramPacket(payload, payload.size, addr, port.coerceIn(1, 65535))
             sock.send(pkt)
-          }
+          }.onSuccess { sentCount++ }
+            .onFailure { lastErr = it }
         }
       }
-      "已向 $mac 发送 WOL 魔术包 (${targets.size} 广播目标)"
+      if (sentCount == 0) throw (lastErr ?: IllegalStateException("网络不可达，无法发送 WOL 魔术包"))
+      "已向 $mac 发送 WOL 魔术包 ($sentCount/${targets.size} 广播目标)"
     }
   }
 }

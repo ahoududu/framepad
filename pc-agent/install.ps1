@@ -11,7 +11,7 @@ FramePad Windows PC Agent 一键安装 / 升级脚本
   Set-ExecutionPolicy -Scope Process Bypass
   .\install.ps1
   .\install.ps1 -Mode NodeBridge
-  .\install.ps1 -SelfContained:$false
+  .\install.ps1 -SelfContained:$true
 #>
 [CmdletBinding()]
 param(
@@ -20,7 +20,8 @@ param(
     [string]$InstallDir = "$env:ProgramFiles\FramePad.PcAgent",
     [string]$TaskName = "FramePadPcAgent",
     [string]$SourceExe = "",
-    [bool]$SelfContained = $true,
+    [bool]$SelfContained = $false,
+    [switch]$AutoInstallRuntime,
     [switch]$SafeMode,
     [switch]$SkipFirewall,
     [switch]$NoStart
@@ -47,11 +48,133 @@ $CsprojPath = Join-Path $ScriptDir "FramePad.PcAgent.csproj"
 $BridgePath = Join-Path $ScriptDir "dev-ws-bridge.js"
 $Port = 19800
 
-function Find-DotNet8Sdk {
+$DotNetDesktopRuntimeDownloadPage = "https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0"
+$DotNetDesktopRuntimeDirectUrl = "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe"
+
+function Resolve-DotNetExe {
+    $programFilesDotnet = Join-Path $env:ProgramFiles "dotnet\dotnet.exe"
+    if (Test-Path $programFilesDotnet -PathType Leaf) {
+        return $programFilesDotnet
+    }
     $cmd = Get-Command dotnet -ErrorAction SilentlyContinue
-    if (-not $cmd) { return $false }
-    $sdks = & dotnet --list-sdks 2>$null
+    if ($cmd -and $cmd.Source -and ($cmd.Source -notlike "*\Program Files (x86)\*")) {
+        return $cmd.Source
+    }
+    return $null
+}
+
+function Find-DotNet8Sdk {
+    $dotnetExe = Resolve-DotNetExe
+    if (-not $dotnetExe) { return $false }
+    $sdks = & $dotnetExe --list-sdks 2>$null
     return [bool]($sdks | Where-Object { $_ -match '^8\.' })
+}
+
+function Test-DotNet8DesktopRuntime {
+    $sharedDir = Join-Path $env:ProgramFiles "dotnet\shared\Microsoft.WindowsDesktop.App"
+    if (Test-Path $sharedDir -PathType Container) {
+        $v8 = Get-ChildItem $sharedDir -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^8\.' }
+        if ($v8) { return $true }
+    }
+    $dotnetExe = Resolve-DotNetExe
+    if ($dotnetExe) {
+        $runtimes = & $dotnetExe --list-runtimes 2>$null
+        if ($runtimes | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App\s+8\.' }) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Install-DotNet8DesktopRuntimeViaInstaller {
+    $installerPath = Join-Path $env:TEMP "windowsdesktop-runtime-8-win-x64.exe"
+    Write-Log "正在从微软官方下载 .NET 8 Desktop Runtime (x64)..."
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $DotNetDesktopRuntimeDirectUrl -OutFile $installerPath -UseBasicParsing
+    Write-Log "已下载安装包，正在启动官方安装程序，请按提示完成安装..."
+    $proc = Start-Process -FilePath $installerPath -PassThru -Wait
+    if ($proc.ExitCode -ne 0) {
+        Write-Warning "安装程序退出码: $($proc.ExitCode)"
+    }
+}
+
+function Ensure-DotNet8DesktopRuntime {
+    if (Test-DotNet8DesktopRuntime) {
+        Write-Log "已检测到 .NET 8 Desktop Runtime (x64)。"
+        return
+    }
+
+    Write-Host ""
+    Write-Warning "未检测到 .NET 8 Desktop Runtime (x64)！"
+    Write-Host "轻量单文件版 FramePad.PcAgent.exe 需要安装 .NET 8 Desktop Runtime (x64) 后才能继续安装和使用。"
+    Write-Host "  官方直链下载 : $DotNetDesktopRuntimeDirectUrl"
+    Write-Host "  微软官方页面 : $DotNetDesktopRuntimeDownloadPage"
+    Write-Host ""
+
+    $wingetCmd = Get-Command winget -ErrorAction SilentlyContinue
+
+    if ($AutoInstallRuntime) {
+        if ($wingetCmd) {
+            Write-Log "正在通过 winget 自动安装 Microsoft.DotNet.DesktopRuntime.8 (x64)..."
+            & winget install --id Microsoft.DotNet.DesktopRuntime.8 --architecture x64 --exact --accept-package-agreements --accept-source-agreements
+        }
+        if (-not (Test-DotNet8DesktopRuntime)) {
+            Install-DotNet8DesktopRuntimeViaInstaller
+        }
+        if (-not (Test-DotNet8DesktopRuntime)) {
+            throw "仍未检测到 .NET 8 Desktop Runtime (x64)，请手动下载安装后再运行 install.ps1：$DotNetDesktopRuntimeDownloadPage"
+        }
+        Write-Log ".NET 8 Desktop Runtime (x64) 安装校验通过。"
+        return
+    }
+
+    while (-not (Test-DotNet8DesktopRuntime)) {
+        Write-Host "请选择操作："
+        if ($wingetCmd) {
+            Write-Host "  [1] 使用 winget 自动下载并安装 .NET 8 Desktop Runtime (x64)（推荐）"
+        }
+        Write-Host "  [2] 自动下载官方安装包 (windowsdesktop-runtime-win-x64.exe) 并启动安装"
+        Write-Host "  [3] 在浏览器打开微软官方下载页，安装完成后按 [3] 重新检测"
+        Write-Host "  [Q] 退出安装（未安装 .NET 8 Desktop Runtime 前无法继续）"
+
+        $choice = Read-Host "请输入选项 [$(if ($wingetCmd) { '1/' } else { '' })2/3/Q]"
+        switch ($choice.Trim().ToUpperInvariant()) {
+            "1" {
+                if (-not $wingetCmd) {
+                    Write-Warning "当前系统未安装 winget，请选择 [2] 或 [3]。"
+                    continue
+                }
+                Write-Log "正在通过 winget 安装 Microsoft.DotNet.DesktopRuntime.8 (x64)..."
+                & winget install --id Microsoft.DotNet.DesktopRuntime.8 --architecture x64 --exact --accept-package-agreements --accept-source-agreements
+            }
+            "2" {
+                try {
+                    Install-DotNet8DesktopRuntimeViaInstaller
+                } catch {
+                    Write-Warning "自动下载安装包失败：$($_.Exception.Message)"
+                    Write-Log "正在尝试打开微软官方下载页..."
+                    Start-Process $DotNetDesktopRuntimeDownloadPage
+                    Read-Host "请在浏览器完成下载并安装后，按回车键重新检测" | Out-Null
+                }
+            }
+            "3" {
+                Start-Process $DotNetDesktopRuntimeDownloadPage
+                Read-Host "请在浏览器完成下载并安装 .NET 8 Desktop Runtime (x64) 后，按回车键重新检测" | Out-Null
+            }
+            "Q" {
+                throw "已取消安装：必须先安装 .NET 8 Desktop Runtime (x64) 才能继续安装和使用 FramePad.PcAgent.exe。"
+            }
+            default {
+                Write-Warning "无效选项，请输入 1 / 2 / 3 或 Q。"
+            }
+        }
+
+        if (-not (Test-DotNet8DesktopRuntime)) {
+            Write-Warning "暂未检测到 .NET 8 Desktop Runtime (x64)，请确认安装完成后再试，或输入 Q 退出。"
+        }
+    }
+
+    Write-Log ".NET 8 Desktop Runtime (x64) 安装校验通过，继续安装..."
 }
 
 function Find-PrebuiltExe {
@@ -91,6 +214,18 @@ if ($selectedMode -eq "Auto") {
 
 Write-Log "安装模式: $selectedMode | 目标目录: $InstallDir"
 
+if ($selectedMode -eq "DotNet") {
+    $usingPrebuiltOnly = ($SourceExe -and $prebuiltExe) -or ((-not $hasSdk) -and $prebuiltExe)
+    $needsExternalRuntime = if ($usingPrebuiltOnly) {
+        (Get-Item $prebuiltExe).Length -lt 30MB
+    } else {
+        -not $SelfContained
+    }
+    if ($needsExternalRuntime) {
+        Ensure-DotNet8DesktopRuntime
+    }
+}
+
 # 2. 停止已有任务与进程
 $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($existingTask) {
@@ -120,15 +255,19 @@ $taskExecute = ""
 $taskArgs = ""
 
 if ($selectedMode -eq "DotNet") {
+    $targetExe = Join-Path $InstallDir "FramePad.PcAgent.exe"
     if ($SourceExe -and $prebuiltExe) {
-        $srcDir = Split-Path -Parent $prebuiltExe
-        Write-Log "复制指定预编译产物: $srcDir -> $InstallDir"
-        Copy-Item -Path (Join-Path $srcDir "*") -Destination $InstallDir -Recurse -Force
+        Write-Log "复制指定预编译产物: $prebuiltExe -> $targetExe"
+        Copy-Item -Path $prebuiltExe -Destination $targetExe -Force
     } elseif ($hasSdk -and (Test-Path $CsprojPath)) {
         $scFlag = if ($SelfContained) { "true" } else { "false" }
-        Write-Log "检测到 .NET 8 SDK，正在编译发布 (SelfContained=$scFlag)..."
+        Write-Log "检测到 .NET 8 SDK，正在编译发布轻量单文件 (SelfContained=$scFlag)..."
         $publishOut = Join-Path $ScriptDir "dist\win-x64"
-        $nugetList = (& dotnet nuget list source 2>$null | Out-String)
+        if (Test-Path $publishOut) {
+            Get-ChildItem -Path $publishOut -Filter "*.pdb" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        $dotnetExe = Resolve-DotNetExe
+        $nugetList = (& $dotnetExe nuget list source 2>$null | Out-String)
         $publishArgs = @(
             "publish", $CsprojPath,
             "-c", "Release",
@@ -141,20 +280,19 @@ if ($selectedMode -eq "DotNet") {
         if ($nugetList -notmatch 'https?://') {
             $publishArgs += @("--source", "https://api.nuget.org/v3/index.json")
         }
-        & dotnet @publishArgs
+        & $dotnetExe @publishArgs
         if ($LASTEXITCODE -ne 0) {
             throw "dotnet publish 失败（退出码 $LASTEXITCODE）。"
         }
-        Copy-Item -Path (Join-Path $publishOut "*") -Destination $InstallDir -Recurse -Force
+        $builtExe = Join-Path $publishOut "FramePad.PcAgent.exe"
+        Copy-Item -Path $builtExe -Destination $targetExe -Force
     } elseif ($prebuiltExe) {
-        $srcDir = Split-Path -Parent $prebuiltExe
-        Write-Log "复制预编译产物: $srcDir -> $InstallDir"
-        Copy-Item -Path (Join-Path $srcDir "*") -Destination $InstallDir -Recurse -Force
+        Write-Log "复制预编译产物: $prebuiltExe -> $targetExe"
+        Copy-Item -Path $prebuiltExe -Destination $targetExe -Force
     } else {
         throw "DotNet 模式需要 .NET 8 SDK（用于编译）或通过 -SourceExe 指定已编译的 FramePad.PcAgent.exe。"
     }
 
-    $targetExe = Join-Path $InstallDir "FramePad.PcAgent.exe"
     if (-not (Test-Path $targetExe)) {
         throw "安装失败：未在 $InstallDir 找到 FramePad.PcAgent.exe"
     }
@@ -204,11 +342,15 @@ if (-not $SkipFirewall) {
             -Protocol $r.Proto `
             -LocalPort $Port `
             -Action Allow `
-            -Profile Private,Domain,Public | Out-Null
-        Write-Log "已放行防火墙规则: $($r.Name)"
+            -Profile Private,Domain | Out-Null
+        Write-Log "已放行防火墙规则（Private/Domain）: $($r.Name)"
     }
 }
 
+$lockSentinel = Join-Path $env:ProgramData "FramePad.PcAgent\lhm_driver.lock"
+if (Test-Path $lockSentinel) {
+    Remove-Item -Path $lockSentinel -Force -ErrorAction SilentlyContinue
+}
 # 5. 注册高权限开机自启计划任务（读取 CPU/GPU 温度传感器需要最高权限）
 $action = if ($taskArgs) {
     New-ScheduledTaskAction -Execute $taskExecute -Argument $taskArgs -WorkingDirectory $InstallDir

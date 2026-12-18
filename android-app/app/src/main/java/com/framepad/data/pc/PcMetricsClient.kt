@@ -29,6 +29,7 @@ class PcMetricsClient(
   private val _state = MutableStateFlow<SourceState<PcMetrics>>(SourceState.Connecting)
   val state: StateFlow<SourceState<PcMetrics>> = _state.asStateFlow()
 
+  @Volatile
   private var activeSocket: WebSocket? = null
   private var connectionJob: Job? = null
   private var discoveryJob: Job? = null
@@ -40,13 +41,15 @@ class PcMetricsClient(
 
   fun start(scope: CoroutineScope, configuredHost: String, port: Int, autoDiscover: Boolean) {
     stop()
+    val cleanHost = configuredHost.trim()
+    val safePort = port.coerceIn(1, 65535)
     if (autoDiscover) {
-      discoveryJob = scope.launch(Dispatchers.IO) { listenUdpDiscovery(port) }
+      discoveryJob = scope.launch(Dispatchers.IO) { listenUdpDiscovery(safePort) }
     }
     connectionJob = scope.launch(Dispatchers.IO) {
       var backoffMs = 1500L
       while (isActive) {
-        val targetHost = configuredHost.ifBlank { discoveredHost.orEmpty() }
+        val targetHost = cleanHost.ifBlank { discoveredHost.orEmpty().trim() }
         if (targetHost.isBlank()) {
           _state.value = SourceState.Offline(
             reason = "等待 UDP 广播或配置 PC IP",
@@ -64,15 +67,22 @@ class PcMetricsClient(
         }
 
         val wsClosed = kotlinx.coroutines.CompletableDeferred<String>()
-        val req = Request.Builder().url("ws://$targetHost:$port/").build()
+        val req = runCatching {
+          Request.Builder().url("ws://$targetHost:$safePort/").build()
+        }.getOrElse { ex ->
+          _state.value = SourceState.Offline(reason = "PC 地址无效: ${ex.message}", lastData = lastData, lastUpdatedAtMs = lastAt)
+          delay(5000)
+          continue
+        }
         val ws = HttpClientFactory.shared.newWebSocket(
           req,
           object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-              backoffMs = 1500L
+              if (webSocket === activeSocket) backoffMs = 1500L
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+              if (webSocket !== activeSocket) return
               try {
                 val parsed = json.decodeFromString<PcMetrics>(text)
                 _state.value = SourceState.Online(
@@ -89,13 +99,13 @@ class PcMetricsClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-              wsClosed.complete(t.message ?: "无法连接 $targetHost:$port")
+              wsClosed.complete(t.message ?: "无法连接 $targetHost:$safePort")
             }
           }
         )
         activeSocket = ws
         val reason = wsClosed.await()
-        activeSocket = null
+        if (activeSocket === ws) activeSocket = null
 
         val prev = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData
         val prevAt = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs

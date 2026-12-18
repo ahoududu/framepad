@@ -198,7 +198,7 @@ EOF
 if command -v nginx >/dev/null 2>&1; then
   systemctl enable --now nginx >/dev/null 2>&1 || true
   log "渲染并校验 Nginx 配置"
-  FRAMEPAD_HOME="$INSTALL_DIR" "$PYTHON_BIN" "$INSTALL_DIR/services/admin_server.py" --init-nginx
+  FRAMEPAD_HOME="$INSTALL_DIR" "$PYTHON_BIN" "$INSTALL_DIR/services/admin_server.py" --init-nginx || log "[警告] Nginx 配置渲染未成功，请检查已有站点配置后重试"
 else
   log "[警告] 未检测到 nginx，跳过 Nginx 配置生成"
 fi
@@ -237,7 +237,18 @@ if command -v curl >/dev/null 2>&1; then
   log "=== 本机端口探活 ==="
   wait_http http://127.0.0.1:61210/health && echo "  - Photo Index (:61210): OK" || echo "  - Photo Index (:61210): FAIL"
   wait_http http://127.0.0.1:61208/health && echo "  - NAS SNMP    (:61208): OK" || echo "  - NAS SNMP    (:61208): FAIL"
-  wait_http http://127.0.0.1:61211/api/config && echo "  - Admin Web   (:61211): OK" || echo "  - Admin Web   (:61211): FAIL"
+  wait_admin() {
+    local i code
+    for i in $(seq 1 20); do
+      code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:61211/api/config || echo 000)"
+      if [[ "$code" == "200" || "$code" == "401" ]]; then
+        return 0
+      fi
+      sleep 0.5
+    done
+    return 1
+  }
+  wait_admin && echo "  - Admin Web   (:61211): OK" || echo "  - Admin Web   (:61211): FAIL"
 fi
 
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"

@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -116,7 +117,7 @@ data class DashboardUiState(
     get() = photoLibrary.items.getOrNull(photoIndex.coerceIn(0, (photoLibrary.items.size - 1).coerceAtLeast(0)))
 
   val effectiveBrightness: Float
-    get() = manualBrightnessOverride ?: brightnessDecision.brightnessFraction
+    get() = if (nightClockMode) (config.nightBrightnessPct.coerceIn(3, 50) / 100f) else (manualBrightnessOverride ?: brightnessDecision.brightnessFraction)
 }
 
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
@@ -292,7 +293,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
         val filterNorm = cfg.photoFilterText.trim()
         val favKey = if (isFavoritesFilter(filterNorm)) cfg.photoFavoritesJson else ""
-        val photoKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIntervalSec}|${cfg.photoIncludeVideos}|${cfg.photoVideoMaxSec}|$filterNorm|$favKey"
+        val photoKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIntervalSec}|${cfg.photoIncludeVideos}|${cfg.photoVideoMaxSec}|$filterNorm|$favKey|${cfg.photoHiddenUrlsJson}"
         if (photoKey != lastPhotoKey) {
           lastPhotoKey = photoKey
           restartPhotoLoop(cfg)
@@ -353,7 +354,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         filterText = filterText,
         localScanner = { LocalPhotoScanner.scan(getApplication()) }
       )
-      if (lib.items.isEmpty() && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
+      if (lib.items.isEmpty() && lib.statusMessage.contains("失败") && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
         if (_uiState.value.photoLibrary.items.isNotEmpty() && lastPhotoSourceKey == sourceKey) {
           lib = _uiState.value.photoLibrary
         } else {
@@ -419,6 +420,15 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           }
           if (matched.isEmpty()) emptyMsg = "今日 ($mmddDash) 暂无历史同日照片"
           matched
+        } else if (filterText.startsWith("loc:", ignoreCase = true)) {
+          val city = filterText.drop(4).trim()
+          val matched = if (city.isEmpty()) items else items.filter {
+            it.locationName.contains(city, ignoreCase = true) ||
+              it.subtitle.contains(city, ignoreCase = true) ||
+              it.url.contains(city, ignoreCase = true)
+          }
+          if (matched.isEmpty()) emptyMsg = "未找到拍摄于「$city」的照片"
+          matched
         } else {
           val matched = items.filter {
             it.title.contains(filterText, ignoreCase = true) ||
@@ -482,7 +492,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     icsJob = viewModelScope.launch {
       while (isActive) {
         cachedIcsEvents = CalendarSummary.fetchIcsEvents(cfg.icsUrl)
-        rebuildAgenda(cfg, cachedIcsEvents)
+        rebuildAgenda(_uiState.value.config, cachedIcsEvents)
         delay(30 * 60 * 1000L)
       }
     }
@@ -592,25 +602,21 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     return if (updated.size > 30) updated.drop(updated.size - 30) else updated
   }
 
-  fun nextPhoto() {
-    consecutivePhotoErrors = 0
-    val size = _uiState.value.photoLibrary.items.size
-    if (size > 0) {
-      _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % size) }
-      scheduleMetaPrefetch()
-    } else {
-      _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + 1) % 4) }
-    }
-  }
+  fun nextPhoto() = stepPhoto(1)
 
-  fun prevPhoto() {
+  fun prevPhoto() = stepPhoto(-1)
+
+  fun stepPhoto(delta: Int) {
+    if (delta == 0) return
     consecutivePhotoErrors = 0
     val size = _uiState.value.photoLibrary.items.size
     if (size > 0) {
-      _uiState.update { it.copy(photoIndex = (it.photoIndex - 1 + size) % size) }
+      val shift = ((delta % size) + size) % size
+      _uiState.update { it.copy(photoIndex = (it.photoIndex + shift) % size) }
       scheduleMetaPrefetch()
     } else {
-      _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + 3) % 4) }
+      val shift = ((delta % 4) + 4) % 4
+      _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + shift) % 4) }
     }
   }
 
@@ -736,9 +742,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun hideCurrentPhoto() {
     val st = _uiState.value
     val cur = st.currentPhoto ?: return
-    val hidden = decodeUrlSet(st.config.photoHiddenUrlsJson).toMutableList()
-    if (cur.url !in hidden) hidden.add(cur.url)
-    val encoded = json.encodeToString(hidden)
     val remaining = st.photoLibrary.items.filterNot { it.url == cur.url }
     val nextIndex = if (remaining.isEmpty()) 0 else st.photoIndex.coerceIn(0, remaining.size - 1)
     _uiState.update {
@@ -747,37 +750,53 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         photoIndex = nextIndex
       )
     }
-    updateConfig(st.config.copy(photoHiddenUrlsJson = encoded))
-    showFeedback("已屏蔽：${cur.title}（共屏蔽 ${hidden.size} 项）")
+    var count = 0
+    viewModelScope.launch {
+      settingsRepo.updateConfig { latest ->
+        val hidden = decodeUrlSet(latest.photoHiddenUrlsJson).toMutableList()
+        if (cur.url !in hidden) hidden.add(cur.url)
+        count = hidden.size
+        latest.copy(photoHiddenUrlsJson = json.encodeToString(hidden))
+      }
+      showFeedback("已屏蔽：${cur.title}（共屏蔽 $count 项）")
+    }
   }
 
   fun clearHiddenPhotos() {
-    updateConfig(_uiState.value.config.copy(photoHiddenUrlsJson = "[]"))
-    refreshPhotosOnly()
-    showFeedback("已清空照片屏蔽列表，正在重新加载")
+    viewModelScope.launch {
+      settingsRepo.updateConfig { latest -> latest.copy(photoHiddenUrlsJson = "[]") }
+      refreshPhotosOnly()
+      showFeedback("已清空照片屏蔽列表，正在重新加载")
+    }
   }
 
   fun toggleFavoritePhoto(targetUrl: String? = null) {
     val st = _uiState.value
     val url = targetUrl ?: st.currentPhoto?.url ?: return
     val curTitle = st.photoLibrary.items.firstOrNull { it.url == url }?.title ?: st.currentPhoto?.title ?: "当前媒体"
-    val favs = decodeUrlSet(st.config.photoFavoritesJson).toMutableList()
-    val added = if (url in favs) {
-      favs.remove(url)
-      false
-    } else {
-      favs.add(url)
-      true
+    viewModelScope.launch {
+      var added = false
+      var count = 0
+      settingsRepo.updateConfig { latest ->
+        val favs = decodeUrlSet(latest.photoFavoritesJson).toMutableList()
+        added = if (url in favs) {
+          favs.remove(url)
+          false
+        } else {
+          favs.add(url)
+          true
+        }
+        count = favs.size
+        _uiState.update { it.copy(favoritePhotoUrls = favs.toSet()) }
+        latest.copy(photoFavoritesJson = json.encodeToString(favs))
+      }
+      showFeedback(if (added) "已收藏：$curTitle（共 $count 项）" else "已取消收藏：$curTitle")
     }
-    val encoded = json.encodeToString(favs)
-    _uiState.update { it.copy(favoritePhotoUrls = favs.toSet()) }
-    updateConfig(st.config.copy(photoFavoritesJson = encoded))
-    showFeedback(if (added) "已收藏：$curTitle（共 ${favs.size} 项）" else "已取消收藏：$curTitle")
   }
 
   fun setPhotoFilter(filter: String) {
     val trimmed = filter.trim()
-    updateConfig(_uiState.value.config.copy(photoFilterText = trimmed))
+    mutateConfig { it.copy(photoFilterText = trimmed) }
     showFeedback(
       when {
         trimmed.isEmpty() -> "已清除相册过滤，显示全部媒体"
@@ -788,10 +807,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun toggleVideoMute() {
-    val cur = _uiState.value.config
-    val nextMuted = !cur.photoVideoMuted
-    updateConfig(cur.copy(photoVideoMuted = nextMuted))
-    showFeedback(if (nextMuted) "视频已静音播放" else "已开启视频声音")
+    viewModelScope.launch {
+      var nextMuted = false
+      settingsRepo.updateConfig { latest ->
+        nextMuted = !latest.photoVideoMuted
+        latest.copy(photoVideoMuted = nextMuted)
+      }
+      showFeedback(if (nextMuted) "视频已静音播放" else "已开启视频声音")
+    }
   }
 
   fun sendPcCommand(cmd: String, value: Int? = null) {
@@ -814,15 +837,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun setNightClockMode(enabled: Boolean?) {
-    manualNightClockOverride = enabled
-    manualOverrideNightWindow = if (enabled == null) null else _uiState.value.brightnessDecision.isNightWindow
+    val st = _uiState.value
+    val inNightAutoWindow = st.config.autoNightClockMode && st.brightnessDecision.isNightWindow
     if (enabled == false) {
       unoccupiedSinceMs = System.currentTimeMillis()
       autoNightByUnoccupied = false
+      // Only suppress autoNightClockMode while still in the night clock window; do not block unoccupied auto-sleep.
+      manualNightClockOverride = if (inNightAutoWindow) false else null
+      manualOverrideNightWindow = if (inNightAutoWindow) st.brightnessDecision.isNightWindow else null
+    } else {
+      manualNightClockOverride = enabled
+      manualOverrideNightWindow = if (enabled == null) null else st.brightnessDecision.isNightWindow
     }
-    val st = _uiState.value
-    val active = enabled ?: (st.config.autoNightClockMode && st.brightnessDecision.isNightWindow)
-    _uiState.update { it.copy(nightClockMode = active) }
+    val active = enabled ?: inNightAutoWindow
+    _uiState.update {
+      it.copy(
+        nightClockMode = active,
+        manualBrightnessOverride = if (active) null else it.manualBrightnessOverride
+      )
+    }
   }
 
   fun toggleLauncherMode(enabled: Boolean) {
@@ -871,8 +904,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun loadCachedCities() {
     val cfg = _uiState.value.config
     if (cfg.photoProtocol != PhotoProtocol.HTTP_INDEX || cfg.photoSourceUrl.isBlank()) return
+    val headers = if (cfg.photoUsername.isNotBlank() || cfg.photoPassword.isNotBlank()) {
+      mapOf("Authorization" to okhttp3.Credentials.basic(cfg.photoUsername, cfg.photoPassword))
+    } else emptyMap()
     viewModelScope.launch {
-      val list = photoClient.fetchCachedCities(cfg.photoSourceUrl)
+      val list = photoClient.fetchCachedCities(cfg.photoSourceUrl, headers)
       if (list.isNotEmpty()) {
         _uiState.update { it.copy(cachedCities = list) }
       }
@@ -880,17 +916,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun togglePhotoAutoCollage() {
-    val cur = _uiState.value.config
-    val next = !cur.photoAutoCollage
-    updateConfig(cur.copy(photoAutoCollage = next))
-    showFeedback(if (next) "已开启竖图智能双拼同框" else "已切回单张展示")
+    viewModelScope.launch {
+      var next = false
+      settingsRepo.updateConfig { latest ->
+        next = !latest.photoAutoCollage
+        latest.copy(photoAutoCollage = next)
+      }
+      showFeedback(if (next) "已开启竖图智能双拼同框" else "已切回单张展示")
+    }
   }
 
   fun togglePhotoPlayMotion() {
-    val cur = _uiState.value.config
-    val next = !cur.photoPlayMotion
-    updateConfig(cur.copy(photoPlayMotion = next))
-    showFeedback(if (next) "已开启动态照片微动播放" else "已关闭动态照片自动播放")
+    viewModelScope.launch {
+      var next = false
+      settingsRepo.updateConfig { latest ->
+        next = !latest.photoPlayMotion
+        latest.copy(photoPlayMotion = next)
+      }
+      showFeedback(if (next) "已开启动态照片微动播放" else "已关闭动态照片自动播放")
+    }
   }
 
   fun dismissHomeAlert() {
@@ -1086,20 +1130,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun togglePinHaosEntity(entityId: String) {
-    val currentIds = _uiState.value.config.haosEntityIds
-      .split(',', '，', ';')
-      .map { it.trim() }
-      .filter { it.isNotEmpty() }
-      .toMutableList()
-    val added = if (entityId in currentIds) {
-      currentIds.remove(entityId)
-      false
-    } else {
-      currentIds.add(entityId)
-      true
+    viewModelScope.launch {
+      var added = false
+      settingsRepo.updateConfig { latest ->
+        val currentIds = latest.haosEntityIds
+          .split(',', '，', ';')
+          .map { it.trim() }
+          .filter { it.isNotEmpty() }
+          .toMutableList()
+        added = if (entityId in currentIds) {
+          currentIds.remove(entityId)
+          false
+        } else {
+          currentIds.add(entityId)
+          true
+        }
+        latest.copy(haosEntityIds = currentIds.joinToString(","))
+      }
+      showFeedback(if (added) "已固定到底部快捷栏：$entityId" else "已从底部快捷栏移除：$entityId")
     }
-    updateConfig(_uiState.value.config.copy(haosEntityIds = currentIds.joinToString(",")))
-    showFeedback(if (added) "已固定到底部快捷栏：$entityId" else "已从底部快捷栏移除：$entityId")
   }
 
   fun addCustomEvent(
@@ -1119,19 +1168,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       showFeedback("日期格式需为 YYYY-MM-DD（如 2026-12-31）")
       return
     }
-    val list = decodeCustomEvents(_uiState.value.config.customEventsJson).toMutableList()
-    list.add(
-      CustomEventRecord(
-        id = UUID.randomUUID().toString(),
-        title = cleanTitle,
-        isoDate = validDate.toString(),
-        timeLabel = timeLabel.ifBlank { "全天" },
-        repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
-        repeatRule = repeatRule
+    mutateConfig { latest ->
+      val list = decodeCustomEvents(latest.customEventsJson).toMutableList()
+      list.add(
+        CustomEventRecord(
+          id = UUID.randomUUID().toString(),
+          title = cleanTitle,
+          isoDate = validDate.toString(),
+          timeLabel = timeLabel.ifBlank { "全天" },
+          repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
+          repeatRule = repeatRule
+        )
       )
-    )
-    val encoded = json.encodeToString(list)
-    updateConfig(_uiState.value.config.copy(customEventsJson = encoded))
+      latest.copy(customEventsJson = json.encodeToString(list))
+    }
     showFeedback("已添加日程：$cleanTitle")
   }
 
@@ -1153,26 +1203,28 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       showFeedback("日期格式需为 YYYY-MM-DD（如 2026-12-31）")
       return
     }
-    val list = decodeCustomEvents(_uiState.value.config.customEventsJson).map { rec ->
-      if (rec.id == id) {
-        rec.copy(
-          title = cleanTitle,
-          isoDate = validDate.toString(),
-          timeLabel = timeLabel.ifBlank { "全天" },
-          repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
-          repeatRule = repeatRule
-        )
-      } else rec
+    mutateConfig { latest ->
+      val list = decodeCustomEvents(latest.customEventsJson).map { rec ->
+        if (rec.id == id) {
+          rec.copy(
+            title = cleanTitle,
+            isoDate = validDate.toString(),
+            timeLabel = timeLabel.ifBlank { "全天" },
+            repeatYearly = (repeatRule == EventRepeatRule.YEARLY),
+            repeatRule = repeatRule
+          )
+        } else rec
+      }
+      latest.copy(customEventsJson = json.encodeToString(list))
     }
-    val encoded = json.encodeToString(list)
-    updateConfig(_uiState.value.config.copy(customEventsJson = encoded))
     showFeedback("已更新日程：$cleanTitle")
   }
 
   fun deleteCustomEvent(id: String) {
-    val list = decodeCustomEvents(_uiState.value.config.customEventsJson).filterNot { it.id == id }
-    val encoded = json.encodeToString(list)
-    updateConfig(_uiState.value.config.copy(customEventsJson = encoded))
+    mutateConfig { latest ->
+      val list = decodeCustomEvents(latest.customEventsJson).filterNot { it.id == id }
+      latest.copy(customEventsJson = json.encodeToString(list))
+    }
     showFeedback("已删除自定义日程")
   }
 
@@ -1180,27 +1232,41 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     _uiState.update { it.copy(manualBrightnessOverride = fraction) }
   }
 
+  private fun mutateConfig(transform: (FramePadConfig) -> FramePadConfig) {
+    viewModelScope.launch {
+      settingsRepo.updateConfig(transform)
+    }
+  }
+
   fun updateConfig(updated: FramePadConfig) {
     viewModelScope.launch {
-      settingsRepo.updateConfig { updated }
+      settingsRepo.updateConfig { latest ->
+        updated.copy(
+          photoHiddenUrlsJson = latest.photoHiddenUrlsJson,
+          photoFavoritesJson = latest.photoFavoritesJson,
+          customEventsJson = latest.customEventsJson,
+          configRevision = maxOf(latest.configRevision, updated.configRevision)
+        )
+      }
       showFeedback("配置已保存")
     }
   }
 
   fun togglePureFrameMode() {
-    val cur = _uiState.value
-    val nextMode = if (cur.config.layoutMode == DashboardLayoutMode.STACKED) {
-      DashboardLayoutMode.FLOATING
-    } else {
-      DashboardLayoutMode.STACKED
-    }
     _uiState.update { it.copy(pureFrameMode = false, floatingHudHidden = false) }
-    updateConfig(cur.config.copy(layoutMode = nextMode))
+    mutateConfig { latest ->
+      val nextMode = if (latest.layoutMode == DashboardLayoutMode.STACKED) {
+        DashboardLayoutMode.FLOATING
+      } else {
+        DashboardLayoutMode.STACKED
+      }
+      latest.copy(layoutMode = nextMode)
+    }
   }
 
   fun setLayoutMode(mode: DashboardLayoutMode) {
     _uiState.update { it.copy(pureFrameMode = false, floatingHudHidden = false) }
-    updateConfig(_uiState.value.config.copy(layoutMode = mode))
+    mutateConfig { it.copy(layoutMode = mode) }
   }
 
   fun toggleFloatingHudHidden() {
@@ -1300,18 +1366,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         )
         val resp = serverSyncClient.sendHeartbeat(curCfg.serverSyncUrl, curCfg.serverSyncToken, payload)
         if (resp != null) {
-          resp.configUpdate?.let { remoteCfg ->
-            if (resp.serverRevision > curCfg.configRevision) {
-              settingsRepo.updateConfig { latest ->
-                ServerSyncClient.mergeSyncedConfig(latest, remoteCfg, resp.serverRevision)
+          withContext(kotlinx.coroutines.NonCancellable) {
+            _uiState.update { it.copy(familyNotes = resp.notes) }
+            resp.commands.forEach { cmd ->
+              executeRemoteCommand(cmd.command)
+            }
+            resp.configUpdate?.let { remoteCfg ->
+              if (resp.serverRevision > curCfg.configRevision) {
+                settingsRepo.updateConfig { latest ->
+                  ServerSyncClient.mergeSyncedConfig(latest, remoteCfg, resp.serverRevision)
+                }
+                showFeedback("已自动应用服务端下发的新配置 (v${resp.serverRevision})")
               }
-              showFeedback("已自动应用服务端下发的新配置 (v${resp.serverRevision})")
             }
           }
-          resp.commands.forEach { cmd ->
-            executeRemoteCommand(cmd.command)
-          }
-          _uiState.update { it.copy(familyNotes = resp.notes) }
         }
         delay(45_000L)
       }

@@ -23,6 +23,7 @@ captures/
 pc-agent/bin/
 pc-agent/obj/
 pc-agent/dist/
+pc-agent/installer/.tools/
 *.user
 *.suo
 

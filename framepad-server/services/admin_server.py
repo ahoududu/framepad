@@ -102,9 +102,15 @@ def get_host_stats(cfg: dict | None = None) -> dict:
     df_targets = ["/"]
     for p in list(photo.get("roots", [])) + list(photo.get("video_roots", [])):
         p_str = str(p).strip()
-        if p_str and os.path.exists(p_str) and p_str not in df_targets:
-            df_targets.append(p_str)
-    rc_df, df_out, _ = run_cmd(["df", "-h", *df_targets])
+        try:
+            if p_str and os.path.exists(p_str) and p_str not in df_targets:
+                df_targets.append(p_str)
+        except OSError:
+            pass
+    try:
+        rc_df, df_out, _ = run_cmd(["df", "-hP", *df_targets], timeout=4)
+    except Exception:
+        rc_df, df_out = 1, ""
     mounts = []
     seen_mounts = set()
     if rc_df == 0:
@@ -377,23 +383,29 @@ location /framepad-admin/ {{
 }}
 """
 
+    old_kb = open(kodbox_path, "rb").read() if os.path.exists(kodbox_path) else None
+
     with open(snippet_path, "w", encoding="utf-8") as f:
         f.write(snippet_txt)
     with open(site_path, "w", encoding="utf-8") as f:
         f.write(site_txt)
 
-    if os.path.exists(kodbox_path):
-        kb = open(kodbox_path, "rb").read()
-        if b"framepad-photo-locations.conf" not in kb:
-            kb2 = kb.replace(b"    location / {", b"    include /etc/nginx/snippets/framepad-photo-locations.conf;\n\n    location / {")
-            open(kodbox_path, "wb").write(kb2)
+    if old_kb is not None and b"framepad-photo-locations.conf" not in old_kb:
+        kb2 = old_kb.replace(b"    location / {", b"    include /etc/nginx/snippets/framepad-photo-locations.conf;\n\n    location / {")
+        open(kodbox_path, "wb").write(kb2)
 
     rc, _, err = run_cmd(["nginx", "-t"])
     if rc != 0:
         if old_snippet is not None:
             open(snippet_path, "wb").write(old_snippet)
+        elif os.path.exists(snippet_path):
+            os.remove(snippet_path)
         if old_site is not None:
             open(site_path, "wb").write(old_site)
+        elif os.path.exists(site_path):
+            os.remove(site_path)
+        if old_kb is not None:
+            open(kodbox_path, "wb").write(old_kb)
         raise RuntimeError(f"nginx 配置校验失败，已回滚：{err}")
     run_cmd(["systemctl", "reload", "nginx"])
     return warnings
@@ -432,7 +444,7 @@ def apply_timer_and_glances(old_cfg: dict, new_cfg: dict) -> list[str]:
     if os.path.exists("/etc/glances/glances.conf"):
         allow_fs = str(lg.get("allow_fs", "nfs,nfs4,cifs") or "nfs,nfs4,cifs").strip()
         gconf = open("/etc/glances/glances.conf", "r", encoding="utf-8").read()
-        gconf2 = re.sub(r"(?m)^allow=.*$", f"allow={allow_fs}", gconf)
+        gconf2 = re.sub(r"(?m)^allow=.*$", lambda _: f"allow={allow_fs}", gconf)
         if gconf2 != gconf:
             open("/etc/glances/glances.conf", "w", encoding="utf-8").write(gconf2)
 
@@ -454,19 +466,22 @@ def apply_timer_and_glances(old_cfg: dict, new_cfg: dict) -> list[str]:
 
 
 def trigger_photo_scan_async() -> bool:
-    if SCAN_STATE["running"]:
+    if not SCAN_LOCK.acquire(blocking=False):
         return False
+    if SCAN_STATE["running"]:
+        SCAN_LOCK.release()
+        return False
+    SCAN_STATE["running"] = True
+    SCAN_STATE["last_error"] = ""
 
     def _worker():
-        with SCAN_LOCK:
-            SCAN_STATE["running"] = True
-            SCAN_STATE["last_error"] = ""
-            try:
-                _photo_mod.scan_catalog()
-            except Exception as exc:
-                SCAN_STATE["last_error"] = str(exc)
-            finally:
-                SCAN_STATE["running"] = False
+        try:
+            _photo_mod.scan_catalog()
+        except Exception as exc:
+            SCAN_STATE["last_error"] = str(exc)
+        finally:
+            SCAN_STATE["running"] = False
+            SCAN_LOCK.release()
 
     threading.Thread(target=_worker, daemon=True).start()
     return True
@@ -601,7 +616,10 @@ class AdminHandler(BaseHTTPRequestHandler):
 
         if path == "/api/photos/sample":
             cfg = ensure_config()
-            count = max(1, min(12, int(qs.get("count", ["8"])[0] or 8)))
+            try:
+                count = max(1, min(12, int(qs.get("count", ["8"])[0] or 8)))
+            except ValueError:
+                count = 8
             prefix = "/" + str(cfg["photo"].get("web_prefix", "/framepad-photos")).strip("/")
             host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or socket.gethostname()
             proto = self.headers.get("X-Forwarded-Proto") or "http"
@@ -636,7 +654,10 @@ class AdminHandler(BaseHTTPRequestHandler):
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
                 self._send_json({"ok": False, "error": "unknown unit"}, 400)
                 return
-            lines = max(10, min(200, int(qs.get("lines", ["60"])[0] or 60)))
+            try:
+                lines = max(10, min(200, int(qs.get("lines", ["60"])[0] or 60)))
+            except ValueError:
+                lines = 60
             rc, out, err = run_cmd(["journalctl", "-u", unit, "-n", str(lines), "--no-pager"])
             self._send_json({"ok": rc == 0, "unit": unit, "logs": out or err})
             return
@@ -676,8 +697,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                 old_cfg = ensure_config()
                 body = self._read_json()
                 new_cfg, warnings = validate_and_sanitize_config(body.get("config", body))
+                warnings.extend(render_nginx_files(new_cfg))
                 saved = save_config(new_cfg)
-                warnings.extend(render_nginx_files(saved))
                 warnings.extend(apply_timer_and_glances(old_cfg, saved))
                 self._send_json({"ok": True, "config": saved, "warnings": warnings})
             except Exception as exc:
@@ -689,8 +710,8 @@ class AdminHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 node = body.get("node", body)
                 cfg = ensure_config().get("snmp", {})
-                timeout_sec = int(body.get("timeout_sec", cfg.get("timeout_sec", 2)) or 2)
-                retries = int(body.get("retries", cfg.get("retries", 1)) or 1)
+                timeout_sec = max(1, min(10, int(body.get("timeout_sec", cfg.get("timeout_sec", 2)) or 2)))
+                retries = max(0, min(5, int(body.get("retries", cfg.get("retries", 1)) or 1)))
                 t0 = time.time()
                 res = _snmp_mod.poll_node(node, timeout_sec, retries)
                 self._send_json({"ok": True, "elapsed_ms": int((time.time() - t0) * 1000), "result": res})
@@ -749,7 +770,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             try:
                 body = self._read_json()
                 res = _device_mod.restore_snapshot(body.get("snapshot") or "")
-                self._send_json({"ok": True, **res})
+                push_results = _device_mod.push_devices_parallel(res.get("devices", []))
+                self._send_json({"ok": True, **res, "push_results": push_results})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return

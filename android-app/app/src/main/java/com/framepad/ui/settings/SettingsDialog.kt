@@ -141,7 +141,10 @@ fun SettingsDialog(
   var haosProactiveAlerts by remember(config) { mutableStateOf(config.haosProactiveAlerts) }
   var haosChargerSwitchId by remember(config) { mutableStateOf(config.haosChargerSwitchId) }
   var haosFloorplanYaml by remember(config) { mutableStateOf(config.haosFloorplanYaml) }
-  var liveHaosOverview by remember(haosOverview) { mutableStateOf(haosOverview) }
+  var liveHaosOverview by remember { mutableStateOf(haosOverview) }
+  androidx.compose.runtime.LaunchedEffect(haosOverview) {
+    if (haosOverview != null) liveHaosOverview = haosOverview
+  }
   var activeHaosPicker by remember { mutableStateOf<HaosPickerField?>(null) }
   var showHaosLogin by remember { mutableStateOf(false) }
   var haosUser by remember { mutableStateOf("") }
@@ -174,13 +177,13 @@ fun SettingsDialog(
 
   var layoutMode by remember(config) { mutableStateOf(config.layoutMode) }
   var stackedFramePosition by remember(config) { mutableStateOf(config.stackedFramePosition) }
-  val initialActiveStacked = remember(config) {
+  val initialActiveStacked = remember {
     LayoutConfigHelper.resolveStackedWidgets(config)
   }
-  var stackedAllOrder by remember(config.stackedWidgetOrderCsv) {
+  var stackedAllOrder by remember {
     mutableStateOf(initialActiveStacked + DashboardWidgetType.entries.filter { it !in initialActiveStacked })
   }
-  var stackedEnabledSet by remember(config.stackedWidgetOrderCsv) {
+  var stackedEnabledSet by remember {
     mutableStateOf(initialActiveStacked.toSet())
   }
   var stackedAutoRotateEnabled by remember(config) { mutableStateOf(config.stackedAutoRotateEnabled) }
@@ -197,7 +200,7 @@ fun SettingsDialog(
   var floatingShowPhotoMeta by remember(config) { mutableStateOf(config.floatingShowPhotoMeta) }
   var guestLockEnabled by remember(config) { mutableStateOf(config.guestLockEnabled) }
   var serverSyncEnabled by remember(config) { mutableStateOf(config.serverSyncEnabled) }
-  var serverSyncUrl by remember(config) { mutableStateOf(config.serverSyncUrl.ifBlank { "http://10.1.1.31" }) }
+  var serverSyncUrl by remember { mutableStateOf(config.serverSyncUrl) }
   var serverDeviceId by remember(config) { mutableStateOf(config.serverDeviceId) }
   var serverSyncToken by remember(config) { mutableStateOf(config.serverSyncToken) }
   var serverDeviceRoom by remember { mutableStateOf("") }
@@ -889,7 +892,7 @@ fun SettingsDialog(
                       ) {
                         Text(if (updateChecking) "检查中..." else "检查 GitHub 新版本", fontSize = 11.sp)
                       }
-                      if (latestRelease != null && !updateDownloading) {
+                      if (latestRelease?.hasNewerVersion == true && !updateDownloading) {
                         Button(
                           onClick = {
                             val rel = latestRelease ?: return@Button
@@ -968,82 +971,86 @@ fun SettingsDialog(
     },
     confirmButton = {
       TextButton(onClick = {
+        val evStart = (eveningStartHour.toIntOrNull() ?: 20).coerceIn(16, 22)
+        val ngStart = (nightStartHour.toIntOrNull() ?: 23).coerceIn((evStart + 1).coerceAtMost(23), 23)
+        val bMin = (batteryMinPct.toIntOrNull() ?: 20).coerceIn(5, 60)
+        val bMax = (batteryMaxPct.toIntOrNull() ?: 80).coerceIn((bMin + 10).coerceAtMost(98), 99)
         onSave(
           config.copy(
-            pcHost = pcHost,
-            pcPort = pcPort.toIntOrNull() ?: 19800,
-            pcMacAddress = pcMacAddress,
-            omvBaseUrl = omvBaseUrl,
-            omvWorkbenchUrl = omvWorkbenchUrl,
-            pollIntervalSec = pollIntervalSec.toIntOrNull() ?: 5,
-            pveBaseUrl = pveBaseUrl,
-            pveNode = pveNode,
-            pveToken = pveToken,
+            pcHost = pcHost.trim(),
+            pcPort = (pcPort.toIntOrNull() ?: 19800).coerceIn(1, 65535),
+            pcMacAddress = pcMacAddress.trim(),
+            omvBaseUrl = omvBaseUrl.trim(),
+            omvWorkbenchUrl = omvWorkbenchUrl.trim(),
+            pollIntervalSec = (pollIntervalSec.toIntOrNull() ?: 5).coerceIn(2, 60),
+            pveBaseUrl = pveBaseUrl.trim(),
+            pveNode = pveNode.trim(),
+            pveToken = pveToken.trim(),
             pveTrustSelfSigned = pveSelfSigned,
             photoProtocol = photoProtocol,
             photoSortOrder = photoSortOrder,
             photoScaleMode = photoScaleMode,
-            photoSourceUrl = photoSourceUrl,
-            photoUsername = photoUsername,
+            photoSourceUrl = photoSourceUrl.trim(),
+            photoUsername = photoUsername.trim(),
             photoPassword = photoPassword,
-            photoIntervalSec = photoIntervalSec.toIntOrNull() ?: 20,
+            photoIntervalSec = (photoIntervalSec.toIntOrNull() ?: 20).coerceIn(5, 300),
             photoIncludeVideos = photoIncludeVideos,
             photoVideoMuted = photoVideoMuted,
-            photoVideoMaxSec = photoVideoMaxSec.toIntOrNull() ?: 30,
-            photoFilterText = photoFilterText,
+            photoVideoMaxSec = (photoVideoMaxSec.toIntOrNull() ?: 30).coerceIn(0, 300),
+            photoFilterText = photoFilterText.trim(),
             photoAutoCollage = photoAutoCollage,
             photoPlayMotion = photoPlayMotion,
-            icsUrl = icsUrl,
-            haosBaseUrl = haosBaseUrl,
-            haosToken = haosToken,
-            haosEntityIds = haosEntityIds,
-            haosTempEntityId = haosTempEntityId,
-            haosHumidityEntityId = haosHumidityEntityId,
-            haosOutdoorTempEntityId = haosOutdoorTempEntityId,
-            haosWeatherEntityId = haosWeatherEntityId,
-            haosOccupancyEntityId = haosOccupancyEntityId,
-            haosDoorbellEntityId = haosDoorbellEntityId,
+            icsUrl = icsUrl.trim(),
+            haosBaseUrl = haosBaseUrl.trim(),
+            haosToken = haosToken.trim(),
+            haosEntityIds = haosEntityIds.trim(),
+            haosTempEntityId = haosTempEntityId.trim(),
+            haosHumidityEntityId = haosHumidityEntityId.trim(),
+            haosOutdoorTempEntityId = haosOutdoorTempEntityId.trim(),
+            haosWeatherEntityId = haosWeatherEntityId.trim(),
+            haosOccupancyEntityId = haosOccupancyEntityId.trim(),
+            haosDoorbellEntityId = haosDoorbellEntityId.trim(),
             haosProactiveAlerts = haosProactiveAlerts,
-            haosChargerSwitchId = haosChargerSwitchId,
-            haosFloorplanYaml = haosFloorplanYaml,
+            haosChargerSwitchId = haosChargerSwitchId.trim(),
+            haosFloorplanYaml = haosFloorplanYaml.trim(),
             autoBrightnessSchedule = autoBrightness,
             autoNightClockMode = autoNightClockMode,
-            autoNightUnoccupiedMinutes = autoNightUnoccupiedMinutes.toIntOrNull() ?: 0,
-            dayStartHour = dayStartHour.toIntOrNull() ?: 8,
-            dayBrightnessPct = dayBrightnessPct.toIntOrNull() ?: 70,
-            eveningStartHour = eveningStartHour.toIntOrNull() ?: 20,
-            eveningBrightnessPct = eveningBrightnessPct.toIntOrNull() ?: 25,
-            nightStartHour = nightStartHour.toIntOrNull() ?: 23,
-            nightBrightnessPct = nightBrightnessPct.toIntOrNull() ?: 5,
+            autoNightUnoccupiedMinutes = (autoNightUnoccupiedMinutes.toIntOrNull() ?: 0).coerceIn(0, 240),
+            dayStartHour = (dayStartHour.toIntOrNull() ?: 8).coerceIn(5, 11),
+            dayBrightnessPct = (dayBrightnessPct.toIntOrNull() ?: 70).coerceIn(10, 100),
+            eveningStartHour = evStart,
+            eveningBrightnessPct = (eveningBrightnessPct.toIntOrNull() ?: 25).coerceIn(5, 80),
+            nightStartHour = ngStart,
+            nightBrightnessPct = (nightBrightnessPct.toIntOrNull() ?: 5).coerceIn(3, 50),
             batteryProtectionEnabled = batteryProtection,
-            batteryMinPct = batteryMinPct.toIntOrNull() ?: 20,
-            batteryMaxPct = batteryMaxPct.toIntOrNull() ?: 80,
+            batteryMinPct = bMin,
+            batteryMaxPct = bMax,
             keepScreenOn = keepScreenOn,
-            frameSplitRatio = frameSplitRatio,
+            frameSplitRatio = frameSplitRatio.coerceIn(0.45f, 0.70f),
             showSparklines = showSparklines,
-            cpuAlertThresholdPct = cpuAlertThresholdPct.toIntOrNull() ?: 85,
-            tempAlertThresholdC = tempAlertThresholdC.toIntOrNull() ?: 75,
-            diskAlertThresholdPct = diskAlertThresholdPct.toIntOrNull() ?: 85,
+            cpuAlertThresholdPct = (cpuAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 99),
+            tempAlertThresholdC = (tempAlertThresholdC.toIntOrNull() ?: 75).coerceIn(45, 105),
+            diskAlertThresholdPct = (diskAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 98),
             layoutMode = layoutMode,
             stackedFramePosition = stackedFramePosition,
             stackedWidgetOrderCsv = LayoutConfigHelper.encodeWidgetList(stackedAllOrder.filter { it in stackedEnabledSet }),
             stackedAutoRotateEnabled = stackedAutoRotateEnabled,
-            stackedPinnedCount = stackedPinnedCount.toIntOrNull() ?: 2,
-            stackedRotatePageSize = stackedRotatePageSize.toIntOrNull() ?: 3,
-            widgetRotateIntervalSec = widgetRotateIntervalSec.toIntOrNull() ?: 10,
+            stackedPinnedCount = (stackedPinnedCount.toIntOrNull() ?: 2).coerceIn(0, 5),
+            stackedRotatePageSize = (stackedRotatePageSize.toIntOrNull() ?: 3).coerceIn(1, 5),
+            widgetRotateIntervalSec = (widgetRotateIntervalSec.toIntOrNull() ?: 10).coerceIn(3, 60),
             floatingTopLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingTopLeft),
             floatingTopRightCsv = LayoutConfigHelper.encodeWidgetList(floatingTopRight),
             floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
             floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
-            floatingBgAlpha = floatingBgAlpha,
-            floatingCardScale = floatingCardScale,
+            floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
+            floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
             floatingAutoRotate = floatingAutoRotate,
             floatingShowPhotoMeta = floatingShowPhotoMeta,
             guestLockEnabled = guestLockEnabled,
             serverSyncEnabled = serverSyncEnabled,
-            serverSyncUrl = serverSyncUrl,
-            serverDeviceId = serverDeviceId,
-            serverSyncToken = serverSyncToken,
+            serverSyncUrl = serverSyncUrl.trim().trimEnd('/'),
+            serverDeviceId = serverDeviceId.trim(),
+            serverSyncToken = serverSyncToken.trim(),
             showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
             showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
             showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,

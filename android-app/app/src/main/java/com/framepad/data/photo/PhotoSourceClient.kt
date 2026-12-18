@@ -57,7 +57,7 @@ class PhotoSourceClient(
     return@withContext runCatching {
       val state = when (protocol) {
         PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey, includeVideos)
-        PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey)
+        PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey, includeVideos)
         PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText)
         PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
       }
@@ -138,7 +138,7 @@ class PhotoSourceClient(
     )
   }
 
-  private fun loadImmichRandom(baseUrl: String, apiKey: String): PhotoLibraryState {
+  private fun loadImmichRandom(baseUrl: String, apiKey: String, includeVideos: Boolean = false): PhotoLibraryState {
     val headers = if (apiKey.isNotBlank()) mapOf("x-api-key" to apiKey.trim()) else emptyMap()
     val reqBuilder = Request.Builder().url("$baseUrl/api/assets/random?count=40").get()
     headers.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -147,9 +147,14 @@ class PhotoSourceClient(
       if (!resp.isSuccessful) error("Immich HTTP ${resp.code}")
       val body = resp.body?.string().orEmpty()
       val dtos = json.decodeFromString<List<ImmichAssetDto>>(body)
-      val items = dtos.filter { it.type.equals("IMAGE", ignoreCase = true) || it.type.isBlank() }
+      val items = dtos.filter {
+        it.type.equals("IMAGE", ignoreCase = true) ||
+          it.type.isBlank() ||
+          (includeVideos && it.type.equals("VIDEO", ignoreCase = true))
+      }
         .map { dto ->
-          val previewUrl = "$baseUrl/api/assets/${dto.id}/thumbnail?size=preview"
+          val isVideo = dto.type.equals("VIDEO", ignoreCase = true)
+          val mediaUrl = if (isVideo) "$baseUrl/api/assets/${dto.id}/video/playback" else "$baseUrl/api/assets/${dto.id}/thumbnail?size=preview"
           val datePart = dto.fileCreatedAt.take(10)
           val timePart = if (dto.fileCreatedAt.length >= 16) dto.fileCreatedAt.substring(11, 16) else ""
           val capturedAt = listOfNotNull(datePart.ifBlank { null }, timePart.ifBlank { null }).joinToString(" ")
@@ -159,10 +164,11 @@ class PhotoSourceClient(
           val sub = listOfNotNull(datePart.ifBlank { null }, city).joinToString(" · ")
           PhotoItem(
             id = dto.id,
-            url = previewUrl,
+            url = mediaUrl,
             title = dto.originalFileName.ifBlank { dto.id },
             subtitle = sub.ifBlank { "Immich 相册" },
             headers = headers,
+            mediaType = if (isVideo) MediaType.VIDEO else MediaType.IMAGE,
             capturedAt = capturedAt,
             locationName = locationName.ifBlank { city.orEmpty() },
             cameraModel = dto.exifInfo?.model?.trim().orEmpty()
@@ -212,17 +218,35 @@ class PhotoSourceClient(
       val contentType = resp.header("Content-Type").orEmpty()
       val body = resp.body?.string().orEmpty()
       val items = mutableListOf<PhotoItem>()
-      val baseDir = url.substringBeforeLast('/')
+      val parsedUri = runCatching { URI(url) }.getOrNull()
+      val rawPath = parsedUri?.path.orEmpty()
+      val baseDir = when {
+        rawPath.isEmpty() || rawPath == "/" -> url.trimEnd('/')
+        rawPath.endsWith("/") -> url.trimEnd('/')
+        rawPath.substringAfterLast('/').contains('.') -> url.substringBeforeLast('/')
+        else -> url.trimEnd('/')
+      }
 
       if (contentType.contains("text/html", ignoreCase = true) || body.contains("<a ", ignoreCase = true)) {
         val hrefRegex = Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         hrefRegex.findAll(body).forEach { match ->
           val href = match.groupValues[1]
           if (href.startsWith("?") || href == "../") return@forEach
-          val resolved = resolveUrl(url.trimEnd('/'), href) ?: return@forEach
+          val resolved = resolveUrl(baseDir, href) ?: return@forEach
           val mediaType = detectMediaType(resolved, null, includeVideos)
           if (mediaType != null) {
-            items.add(PhotoItem(resolved, resolved, decodeLastSegment(resolved), extractFolderLabel(resolved), headers, mediaType))
+            val title = decodeLastSegment(resolved)
+            items.add(
+              PhotoItem(
+                id = resolved,
+                url = resolved,
+                title = title,
+                subtitle = extractFolderLabel(resolved),
+                headers = headers,
+                mediaType = mediaType,
+                capturedAt = parseFilenameCaptureTime(title)
+              )
+            )
           }
         }
       } else {
@@ -301,7 +325,8 @@ class PhotoSourceClient(
   private fun resolveUrl(baseUrl: String, href: String): String? {
     return runCatching {
       val base = URI(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")
-      base.resolve(href).toString()
+      val safeHref = href.trim().replace(" ", "%20").replace("[", "%5B").replace("]", "%5D")
+      base.resolve(safeHref).toString()
     }.getOrNull()
   }
 

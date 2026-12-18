@@ -239,8 +239,8 @@ internal fun FloatingOverlayLayer(
       .fillMaxSize()
       .padding(horizontal = 16.dp, vertical = 14.dp)
   ) {
-    val maxCornerWidth = (maxWidth * 0.38f * cardScale).coerceIn(190.dp, 440.dp)
-    val maxCornerHeight = (maxHeight * 0.56f * cardScale).coerceIn(160.dp, 540.dp)
+    val maxCornerWidth = (maxWidth * 0.38f * cardScale).coerceIn(170.dp, (maxWidth * 0.47f).coerceAtLeast(170.dp))
+    val maxCornerHeight = (maxHeight * 0.46f * cardScale).coerceIn(140.dp, (maxHeight * 0.48f).coerceAtLeast(140.dp))
 
     FloatingAnchorSlot(
       anchor = FloatingAnchor.TOP_LEFT,
@@ -251,7 +251,7 @@ internal fun FloatingOverlayLayer(
       glassBorder = glassBorder,
       modifier = Modifier
         .align(Alignment.TopStart)
-        .widthIn(min = 205.dp, max = maxCornerWidth)
+        .widthIn(min = 170.dp, max = maxCornerWidth)
         .heightIn(max = maxCornerHeight)
     )
     FloatingAnchorSlot(
@@ -1726,30 +1726,77 @@ private fun HomeAppliancesWidget(
                   maxLines = 1
                 )
               }
+              val haptic = LocalHapticFeedback.current
               if (ap.category == "heater" && !ap.tempNumberEntityId.isNullOrBlank()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 2.dp)
+                ) {
                   listOf(40, 42, 45, 48).forEach { deg ->
-                    FilterChip(
-                      selected = ap.targetTempC == deg,
-                      onClick = { onSetHaosNumberValue(ap.tempNumberEntityId, deg) },
-                      label = { Text("${deg}°C", fontSize = 10.sp) }
-                    )
+                    val selected = ap.targetTempC == deg
+                    Surface(
+                      shape = RoundedCornerShape(8.dp),
+                      color = if (selected) FrameAccentAmber.copy(alpha = 0.22f) else Color(0xFF151F33),
+                      border = BorderStroke(0.7.dp, if (selected) FrameAccentAmber else FrameCardBorder),
+                      modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onSetHaosNumberValue(ap.tempNumberEntityId, deg)
+                        }
+                    ) {
+                      Text(
+                        text = "${deg}°C",
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) FrameAccentAmber else FrameTextPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                      )
+                    }
                   }
                 }
               } else if (ap.category == "washer" && (!ap.pauseButtonEntityId.isNullOrBlank() || !ap.startButtonEntityId.isNullOrBlank())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)) {
                   if (ap.isActive && !ap.pauseButtonEntityId.isNullOrBlank()) {
-                    FilterChip(
-                      selected = false,
-                      onClick = { onPressHaosButton(ap.pauseButtonEntityId, "暂停洗衣") },
-                      label = { Text("暂停洗衣", fontSize = 10.sp) }
-                    )
+                    Surface(
+                      shape = RoundedCornerShape(8.dp),
+                      color = FrameAccentAmber.copy(alpha = 0.16f),
+                      border = BorderStroke(0.7.dp, FrameAccentAmber.copy(alpha = 0.7f)),
+                      modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onPressHaosButton(ap.pauseButtonEntityId, "暂停洗衣")
+                        }
+                    ) {
+                      Text(
+                        text = "⏸ 暂停洗衣",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FrameAccentAmber,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                      )
+                    }
                   } else if (!ap.isActive && !ap.startButtonEntityId.isNullOrBlank()) {
-                    FilterChip(
-                      selected = false,
-                      onClick = { onPressHaosButton(ap.startButtonEntityId, "开始洗衣") },
-                      label = { Text("开始洗涤", fontSize = 10.sp) }
-                    )
+                    Surface(
+                      shape = RoundedCornerShape(8.dp),
+                      color = FrameAccentGreen.copy(alpha = 0.16f),
+                      border = BorderStroke(0.7.dp, FrameAccentGreen.copy(alpha = 0.7f)),
+                      modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onPressHaosButton(ap.startButtonEntityId, "开始洗衣")
+                        }
+                    ) {
+                      Text(
+                        text = "▶ 开始洗涤",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FrameAccentGreen,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                      )
+                    }
                   }
                 }
               }

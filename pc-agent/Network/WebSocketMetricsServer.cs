@@ -51,6 +51,7 @@ public sealed class WebSocketMetricsServer : IDisposable
     private readonly string? _authToken;
     private readonly TcpListener _listener;
     private readonly ConcurrentDictionary<Guid, ClientSession> _clients = new();
+    private int _activeConnections;
     private CancellationTokenSource? _cts;
 
     public int ClientCount => _clients.Count;
@@ -75,23 +76,26 @@ public sealed class WebSocketMetricsServer : IDisposable
         if (_clients.IsEmpty) return;
 
         var frame = BuildTextFrame(Encoding.UTF8.GetBytes(json));
-        foreach (var (id, session) in _clients)
+        var tasks = _clients.Select(async kvp =>
         {
+            var (id, session) = kvp;
             if (!session.Tcp.Connected)
             {
                 RemoveClient(id);
-                continue;
+                return;
             }
-
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            sendCts.CancelAfter(2000);
             try
             {
-                await session.SendAsync(frame, ct);
+                await session.SendAsync(frame, sendCts.Token);
             }
             catch
             {
                 RemoveClient(id);
             }
-        }
+        });
+        await Task.WhenAll(tasks);
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -118,6 +122,12 @@ public sealed class WebSocketMetricsServer : IDisposable
     {
         var id = Guid.NewGuid();
         ClientSession? session = null;
+        if (Interlocked.Increment(ref _activeConnections) > MaxClients * 2)
+        {
+            Interlocked.Decrement(ref _activeConnections);
+            try { tcp.Dispose(); } catch { }
+            return;
+        }
         try
         {
             if (_clients.Count >= MaxClients)
@@ -141,8 +151,9 @@ public sealed class WebSocketMetricsServer : IDisposable
             {
                 var (fin, opcode, payload) = await ReadFrameAsync(stream, buffer, ct);
                 if (opcode == 0x8 || opcode == -1) break; // Close or EOF
-                if (opcode == 0x9) // Ping -> Pong
+                if (opcode == 0x9) // Ping -> Pong (RFC 6455 control frame <= 125 bytes)
                 {
+                    if (payload.Length > 125) break;
                     await session.SendAsync(BuildControlFrame(0xA, payload), ct);
                     continue;
                 }
@@ -175,7 +186,15 @@ public sealed class WebSocketMetricsServer : IDisposable
         }
         finally
         {
-            RemoveClient(id);
+            if (session is null)
+            {
+                try { tcp.Dispose(); } catch { }
+            }
+            else
+            {
+                RemoveClient(id);
+            }
+            Interlocked.Decrement(ref _activeConnections);
         }
     }
 
@@ -187,11 +206,14 @@ public sealed class WebSocketMetricsServer : IDisposable
 
     private static async Task<bool> TryHandshakeAsync(NetworkStream stream, string? requiredToken, CancellationToken ct)
     {
+        using var hsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        hsCts.CancelAfter(TimeSpan.FromSeconds(10));
+        var hsCt = hsCts.Token;
         var reqBytes = new byte[4096];
         var total = 0;
         while (total < reqBytes.Length)
         {
-            var n = await stream.ReadAsync(reqBytes.AsMemory(total, reqBytes.Length - total), ct);
+            var n = await stream.ReadAsync(reqBytes.AsMemory(total, reqBytes.Length - total), hsCt);
             if (n <= 0) return false;
             total += n;
             var text = Encoding.ASCII.GetString(reqBytes, 0, total);
@@ -205,6 +227,7 @@ public sealed class WebSocketMetricsServer : IDisposable
                 string? upgrade = null;
                 string? authHeader = null;
                 string? tokenHeader = null;
+                string? originHeader = null;
                 foreach (var line in lines.Skip(1))
                 {
                     if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
@@ -215,6 +238,16 @@ public sealed class WebSocketMetricsServer : IDisposable
                         authHeader = line["Authorization:".Length..].Trim();
                     else if (line.StartsWith("X-FramePad-Token:", StringComparison.OrdinalIgnoreCase))
                         tokenHeader = line["X-FramePad-Token:".Length..].Trim();
+                    else if (line.StartsWith("Origin:", StringComparison.OrdinalIgnoreCase))
+                        originHeader = line["Origin:".Length..].Trim();
+                }
+
+                // Block browser CSWSH (Cross-Site WebSocket Hijacking) unless explicitly tokenized
+                if (!string.IsNullOrEmpty(originHeader) && string.IsNullOrEmpty(requiredToken))
+                {
+                    var forb = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(forb, hsCt);
+                    return false;
                 }
 
                 if (string.IsNullOrEmpty(upgrade) || !upgrade.Contains("websocket", StringComparison.OrdinalIgnoreCase))
@@ -239,13 +272,20 @@ public sealed class WebSocketMetricsServer : IDisposable
                     if (string.IsNullOrEmpty(candidate))
                     {
                         var pathPart = reqLine.Split(' ').ElementAtOrDefault(1) ?? string.Empty;
-                        var qIdx = pathPart.IndexOf("token=", StringComparison.OrdinalIgnoreCase);
-                        if (qIdx >= 0) candidate = Uri.UnescapeDataString(pathPart[(qIdx + 6)..].Split('&')[0]);
+                        var qPart = pathPart.Contains('?') ? pathPart.Split('?', 2)[1] : string.Empty;
+                        foreach (var kv in qPart.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            if (kv.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                candidate = Uri.UnescapeDataString(kv[6..]);
+                                break;
+                            }
+                        }
                     }
                     if (!FixedTimeTokenEquals(candidate, requiredToken))
                     {
                         var unauth = Encoding.ASCII.GetBytes("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                        await stream.WriteAsync(unauth, ct);
+                        await stream.WriteAsync(unauth, hsCt);
                         return false;
                     }
                 }
@@ -259,7 +299,7 @@ public sealed class WebSocketMetricsServer : IDisposable
                     "Connection: Upgrade\r\n" +
                     $"Sec-WebSocket-Accept: {accept}\r\n\r\n"
                 );
-                await stream.WriteAsync(resp, ct);
+                await stream.WriteAsync(resp, hsCt);
                 return true;
             }
         }

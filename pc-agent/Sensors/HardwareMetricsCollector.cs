@@ -13,6 +13,7 @@ public sealed class HardwareMetricsCollector : IDisposable
     private readonly LhmHardwareSampler? _lhmSampler;
     private readonly SafeUserModeSampler _userModeSampler;
 
+    private bool _disposed;
     private int _successfulDriverSamples;
     private bool _driverProbeCleared;
     private long _lastBytesSent;
@@ -152,14 +153,22 @@ public sealed class HardwareMetricsCollector : IDisposable
     {
         sent = 0;
         received = 0;
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        try
         {
-            if (nic.OperationalStatus != OperationalStatus.Up) continue;
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-            var stats = nic.GetIPStatistics();
-            sent += stats.BytesSent;
-            received += stats.BytesReceived;
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                try
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                    if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                    var stats = nic.GetIPStatistics();
+                    sent += stats.BytesSent;
+                    received += stats.BytesReceived;
+                }
+                catch { }
+            }
         }
+        catch { }
     }
 
     private static (double usedGb, double totalGb, double percent) ResolveMemory(double? lhmUsed, double? lhmAvail)
@@ -185,13 +194,18 @@ public sealed class HardwareMetricsCollector : IDisposable
 
     public void Dispose()
     {
-        if (!_driverProbeCleared)
+        lock (_lock)
         {
-            DriverSafetyGuard.MarkProbeSucceeded();
-            _driverProbeCleared = true;
+            if (_disposed) return;
+            _disposed = true;
+            if (!_driverProbeCleared)
+            {
+                DriverSafetyGuard.MarkProbeSucceeded();
+                _driverProbeCleared = true;
+            }
+            _lhmSampler?.Dispose();
+            _userModeSampler.Dispose();
         }
-        _lhmSampler?.Dispose();
-        _userModeSampler.Dispose();
     }
 
     private struct SampleResult
@@ -269,6 +283,10 @@ public sealed class HardwareMetricsCollector : IDisposable
                             (res.GpuName is null || hardware.HardwareType != HardwareType.GpuIntel))
                         {
                             res.GpuName = hardware.Name;
+                            res.GpuUsage = null;
+                            res.GpuTemp = null;
+                            res.VramUsedMb = null;
+                            res.VramTotalMb = null;
                             foreach (var sensor in hardware.Sensors)
                             {
                                 if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) && sensor.Value.HasValue)
@@ -438,9 +456,9 @@ public sealed class HardwareMetricsCollector : IDisposable
                     {
                         vramMb = qw / (1024.0 * 1024.0);
                     }
-                    else if (adapter?.GetValue("HardwareInformation.MemorySize") is int dw && dw > 0)
+                    else if (adapter?.GetValue("HardwareInformation.MemorySize") is int dw && dw != 0)
                     {
-                        vramMb = (uint)dw / (1024.0 * 1024.0);
+                        vramMb = unchecked((uint)dw) / (1024.0 * 1024.0);
                     }
                     candidates.Add((desc!, vramMb));
                 }
