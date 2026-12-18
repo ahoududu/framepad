@@ -205,6 +205,7 @@ import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.LayoutPreset
 import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
 import com.framepad.ui.components.BreathingStatusPill
@@ -297,6 +298,7 @@ fun DashboardScreen(
   onUnlockCleanLock: () -> Unit,
   onToggleGuestLock: (Boolean) -> Unit,
   onUpdateUiScale: (Float) -> Unit = {},
+  onApplyLayoutPreset: (LayoutPreset) -> Unit = {},
   onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteCustomEvent: (String) -> Unit,
@@ -324,6 +326,7 @@ fun DashboardScreen(
     onSetHaosNumberValue,
     onSetHaosEntitySwitch,
     onPressHaosButton,
+    onToggleApplianceRule,
     onAddCustomEvent,
     onEditCustomEvent,
     onDeleteCustomEvent,
@@ -346,6 +349,7 @@ fun DashboardScreen(
       onSetHaosNumberValue = onSetHaosNumberValue,
       onSetHaosEntitySwitch = onSetHaosEntitySwitch,
       onPressHaosButton = onPressHaosButton,
+      onToggleApplianceRule = onToggleApplianceRule,
       onAddCustomEvent = onAddCustomEvent,
       onEditCustomEvent = onEditCustomEvent,
       onDeleteCustomEvent = onDeleteCustomEvent,
@@ -487,6 +491,11 @@ fun DashboardScreen(
                   floatingDockVisible = false
                   if (state.config.guestLockEnabled) detailTarget = DashboardDetailTarget.BRIGHTNESS
                   else showSettingsTab = 0
+                },
+                onApplyPreset = { preset ->
+                  floatingDockVisible = false
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onApplyLayoutPreset(preset)
                 },
                 onSwitchToStacked = {
                   floatingDockVisible = false
@@ -2232,6 +2241,7 @@ private fun FloatingCenterControlDock(
   onOpenAppliances: () -> Unit = {},
   onStartCleanLock: () -> Unit,
   onOpenSettings: () -> Unit,
+  onApplyPreset: (LayoutPreset) -> Unit = {},
   onSwitchToStacked: () -> Unit
 ) {
   val isCurrentFav = state.currentPhoto?.url in state.favoritePhotoUrls
@@ -2304,6 +2314,26 @@ private fun FloatingCenterControlDock(
           OverlayActionChip(Icons.Outlined.Settings, "设置", TextMuted, onOpenSettings)
         }
         OverlayActionChip(Icons.Outlined.FullscreenExit, "退出全屏", AccentBlue, onSwitchToStacked)
+      }
+      if (!state.config.guestLockEnabled) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.padding(top = 2.dp)
+        ) {
+          Text("浮层情景:", color = TextMuted, fontSize = 10.sp)
+          listOf(
+            LayoutPreset.BALANCED to "日常均衡",
+            LayoutPreset.SMART_HOME to "家居中控",
+            LayoutPreset.OPS_WALL to "运维监控"
+          ).forEach { (preset, lbl) ->
+            FilterChip(
+              selected = false,
+              onClick = { onApplyPreset(preset) },
+              label = { Text(lbl, fontSize = 10.sp) }
+            )
+          }
+        }
       }
     }
   }
@@ -3184,7 +3214,7 @@ private fun OmvDetailModal(
             if (selectedSection == "all") {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val cpuAlert = d.cpuPercent >= config.cpuAlertThresholdPct
-                EnergyStatTile("NAS CPU", "${d.cpuPercent}%", "阈值 ${config.cpuAlertThresholdPct.toInt()}%", if (cpuAlert) AccentRed else AccentGreen, Modifier.weight(1f))
+                EnergyStatTile("NAS CPU", "${d.cpuPercent}%", "阈值 ${config.cpuAlertThresholdPct}%", if (cpuAlert) AccentRed else AccentGreen, Modifier.weight(1f))
                 EnergyStatTile("系统内存", "${d.memPercent}%", "运行稳定", AccentBlue, Modifier.weight(1f))
                 EnergyStatTile("网络吞吐", "↓${d.rxMbps}M", "↑${d.txMbps} Mbps", AccentPurple, Modifier.weight(1f))
               }
@@ -5663,6 +5693,7 @@ private fun AppliancesDetailModal(
                 onTurnOffEntities = onTurnOffEntities,
                 onBroadcastXiaoAi = onBroadcastXiaoAi,
                 onExecuteXiaoAiDirective = onExecuteXiaoAiDirective,
+                onAddRule = onAddRule,
                 onToggleRule = onToggleRule,
                 onDeleteRule = onDeleteRule
               )
@@ -5898,7 +5929,7 @@ private fun WasherDetailTab(
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         startBtn?.let { b ->
           Button(onClick = { onPressButton(b.entityId, "开始洗涤") }, modifier = Modifier.weight(1f)) {
-            Text("▶ 开始洗涤", fontSize = 12.sp)
+            Text("▶ 开始/继续洗涤", fontSize = 12.sp)
           }
         }
         pauseBtn?.let { b ->
@@ -5910,6 +5941,24 @@ private fun WasherDetailTab(
           OutlinedButton(onClick = { onPressButton(b.entityId, "停止洗涤") }, modifier = Modifier.weight(1f)) {
             Text("⏹ 停止", fontSize = 12.sp, color = AccentRed)
           }
+        }
+      }
+      if (runStatus?.state?.lowercase() in setOf("pause", "paused") && startBtn != null) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = AccentGreen.copy(alpha = 0.16f),
+          border = BorderStroke(0.7.dp, AccentGreen.copy(alpha = 0.55f)),
+          modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+            onPressButton(startBtn.entityId, "继续洗涤")
+          }
+        ) {
+          Text(
+            text = "🧴 洗衣机已暂停 · 如已加完消毒液/柔顺剂，点击此处立即「▶ 继续洗涤」",
+            color = AccentGreen,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+          )
         }
       }
     }
@@ -5968,22 +6017,49 @@ private fun WasherDetailTab(
       ApplianceAutomationRule(
         id = "",
         category = "washer",
-        title = "洗衣结束后全屋小爱播报晾晒",
+        title = "🧴 剩 18 分钟自动暂停 + 小爱通知加消毒液",
+        triggerType = "numeric_lte",
+        watchEntityId = leftTime?.entityId ?: "",
+        guardEntityId = runStatus?.entityId ?: "",
+        triggerValue = "18",
+        requirePositive = true,
+        oneShot = true,
+        actionEntityId = pauseBtn?.entityId ?: "",
+        actionCommand = "press",
+        speakText = "洗衣机还剩十八分钟即将进入漂洗，已为您自动暂停，请加入消毒液后点击继续"
+      ),
+      ApplianceAutomationRule(
+        id = "",
+        category = "washer",
+        title = "🌊 进入漂洗阶段自动暂停 + 提醒加液",
+        triggerType = "state_match",
+        watchEntityId = runStatus?.entityId ?: "",
+        triggerValue = "Rinse",
+        oneShot = true,
+        actionEntityId = pauseBtn?.entityId ?: "",
+        actionCommand = "press",
+        speakText = "洗衣机已进入漂洗阶段并自动暂停，请及时添加消毒液或柔顺剂"
+      ),
+      ApplianceAutomationRule(
+        id = "",
+        category = "washer",
+        title = "🧺 洗衣结束后全屋小爱播报晾晒",
         triggerType = "state_become_idle",
         watchEntityId = runStatus?.entityId ?: "",
-        triggerValue = "",
+        oneShot = false,
         actionCommand = "notify_only",
         speakText = "洗衣机已经洗完啦，请记得及时去晾晒衣物"
       ),
       ApplianceAutomationRule(
         id = "",
         category = "washer",
-        title = "洗涤完毕 10 分钟内开童锁/提示提醒",
+        title = "⏰ 运行指定分钟后自动暂停 + 加液提醒",
         triggerType = "timer_countdown",
-        delayMinutes = 10,
-        actionEntityId = findEnd("_physical_control_locked")?.entityId ?: "",
-        actionCommand = "turn_off",
-        speakText = "十分钟已到，请记得检查洗衣机衣物"
+        delayMinutes = 20,
+        oneShot = true,
+        actionEntityId = pauseBtn?.entityId ?: "",
+        actionCommand = "press",
+        speakText = "定时时间已到，洗衣机已自动暂停，请去添加消毒液"
       )
     ),
     onBroadcastXiaoAi = onBroadcastXiaoAi,
@@ -6597,6 +6673,7 @@ private fun ApplianceRulesTab(
   onTurnOffEntities: (List<String>, String) -> Unit,
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
+  onAddRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onToggleRule: (String) -> Unit,
   onDeleteRule: (String) -> Unit
 ) {
@@ -6733,11 +6810,18 @@ private fun ApplianceRulesTab(
     }
   }
 
+  CustomApplianceRuleBuilderCard(
+    haosData = haosData,
+    speakers = speakers,
+    onBroadcastXiaoAi = onBroadcastXiaoAi,
+    onAddRule = onAddRule
+  )
+
   Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text("已创建的家电智能联动与定时提醒 (${rules.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
       if (rules.isEmpty()) {
-        Text("暂无已保存规则，可在上方各家电页底部一键添加「小爱语音提醒 / 定时自动关闭」规则。", color = TextMuted, fontSize = 12.sp)
+        Text("暂无已保存规则，可在上方自定义生成器或各家电详情页一键添加联动。", color = TextMuted, fontSize = 12.sp)
       } else {
         rules.forEach { r ->
           Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF18243E), border = BorderStroke(0.6.dp, if (r.enabled) AccentGreen.copy(alpha = 0.5f) else CardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -6745,21 +6829,182 @@ private fun ApplianceRulesTab(
               Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(r.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 val desc = buildString {
-                  if (r.triggerType == "timer_countdown") {
-                    val remMin = ((r.triggerAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
-                    append(if (r.enabled && r.triggerAtMs > 0) "倒计时：约 ${remMin}m 后执行" else "定时 ${r.delayMinutes} 分钟")
-                  } else {
-                    append("监听：${r.watchEntityId.ifBlank { r.category }}")
+                  val condLabel = when (r.triggerType) {
+                    "timer_countdown" -> {
+                      val remMin = ((r.triggerAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
+                      if (r.enabled && r.triggerAtMs > 0) "倒计时：约 ${remMin}m 后执行" else "定时 ${r.delayMinutes} 分钟"
+                    }
+                    "numeric_lte" -> "${haosData.displayLabel(r.watchEntityId).ifBlank { r.watchEntityId }} ≤ ${r.triggerValue}"
+                    "numeric_gte" -> "${haosData.displayLabel(r.watchEntityId).ifBlank { r.watchEntityId }} ≥ ${r.triggerValue}"
+                    "state_become_idle" -> "${haosData.displayLabel(r.watchEntityId).ifBlank { r.watchEntityId }} 运行结束转待机"
+                    else -> "${haosData.displayLabel(r.watchEntityId).ifBlank { r.watchEntityId }} == ${r.triggerValue}"
                   }
-                  if (r.speakText.isNotBlank()) append(" · 播报「${r.speakText}」")
+                  append("条件：$condLabel")
+                  val actLabel = when (r.actionCommand) {
+                    "press" -> "按下 ${haosData.displayLabel(r.actionEntityId).ifBlank { "按钮" }}"
+                    "turn_off" -> "关闭 ${haosData.displayLabel(r.actionEntityId).ifBlank { "设备" }}"
+                    "turn_on" -> "开启 ${haosData.displayLabel(r.actionEntityId).ifBlank { "设备" }}"
+                    else -> "仅播报通知"
+                  }
+                  append(" · 动作：$actLabel")
+                  if (r.oneShot) append(" (单次)")
+                  if (r.speakText.isNotBlank()) append(" · 小爱「${r.speakText}」")
                 }
-                Text(desc, color = TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(desc, color = TextMuted, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
               }
               Switch(checked = r.enabled, onCheckedChange = { onToggleRule(r.id) })
               IconButton(onClick = { onDeleteRule(r.id) }) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AccentRed)
               }
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CustomApplianceRuleBuilderCard(
+  haosData: HaosOverview,
+  speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  onBroadcastXiaoAi: (List<String>, String) -> Unit,
+  onAddRule: (ApplianceAutomationRule, Boolean) -> Unit
+) {
+  val entMap = haosData.applianceEntities
+  val washerLeft = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_left_time") }
+  val washerStatus = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_run_status") }
+  val washerPause = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_pause") }
+  val heaterOut = entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_outwatertemp") }
+  val heaterPower = entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_onoffstatus") }
+  val yubaHeat = entMap["yuba"].orEmpty().firstOrNull { "heating" in it.entityId && "2" !in it.entityId }
+  val kitchenPm = entMap["kitchen_stove"].orEmpty().firstOrNull { "pm2" in it.entityId.lowercase() }
+  val hoodSw = entMap["kitchen_stove"].orEmpty().firstOrNull { it.domain == "switch" && "_on_" in it.entityId }
+
+  val watchCandidates = remember(haosData.applianceEntities) {
+    listOfNotNull(
+      washerLeft?.let { it.entityId to "🧺 洗衣机剩余时间 (分)" },
+      washerStatus?.let { it.entityId to "🧺 洗衣机运行状态" },
+      heaterOut?.let { it.entityId to "🔥 热水器出水温度 (°C)" },
+      kitchenPm?.let { it.entityId to "🍳 厨房 PM2.5" },
+      entMap["yuba"].orEmpty().firstOrNull { "temperature" in it.entityId }?.let { it.entityId to "♨ 浴室温度 (°C)" }
+    )
+  }
+  val actionCandidates = remember(haosData.applianceEntities) {
+    listOfNotNull(
+      washerPause?.let { Triple(it.entityId, "press", "⏸ 暂停洗衣机") },
+      yubaHeat?.let { Triple(it.entityId, "turn_off", "⏹ 关闭浴霸暖风") },
+      heaterPower?.let { Triple(it.entityId, "turn_off", "⏹ 关闭热水器") },
+      hoodSw?.let { Triple(it.entityId, "turn_off", "⏹ 关闭净烟机") }
+    )
+  }
+
+  var expandedBuilder by remember { mutableStateOf(false) }
+  var watchIdx by remember(watchCandidates.size) { mutableIntStateOf(0) }
+  var triggerType by remember { mutableStateOf("numeric_lte") }
+  var triggerVal by remember { mutableStateOf("18") }
+  var delayMins by remember { mutableStateOf("15") }
+  var actionCmd by remember { mutableStateOf(if (washerPause != null) "press" else "notify_only") }
+  var actionIdx by remember(actionCandidates.size) { mutableIntStateOf(0) }
+  var titleDraft by remember { mutableStateOf("洗衣剩18分钟暂停加消毒液") }
+  var speakDraft by remember { mutableStateOf("洗衣机还剩十八分钟，已自动暂停，请加入消毒液") }
+  var oneShot by remember { mutableStateOf(true) }
+  var syncHaos by remember { mutableStateOf(true) }
+
+  Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF102036), border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { expandedBuilder = !expandedBuilder },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("🧩 自定义小爱条件联动规则生成器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+        Text(if (expandedBuilder) "收起 ▴" else "展开定制 ▾", fontSize = 11.sp, color = AccentBlue)
+      }
+      if (expandedBuilder) {
+        if (watchCandidates.isNotEmpty()) {
+          Text("1. 触发监控条件来源", fontSize = 11.sp, color = TextMuted)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            watchCandidates.forEachIndexed { idx, (_, lbl) ->
+              FilterChip(
+                selected = watchIdx == idx,
+                onClick = { watchIdx = idx },
+                label = { Text(lbl, fontSize = 11.sp) }
+              )
+            }
+          }
+        }
+        Text("2. 触发比较规则", fontSize = 11.sp, color = TextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          listOf(
+            "numeric_lte" to "≤ 小于等于",
+            "numeric_gte" to "≥ 大于等于",
+            "state_match" to "== 状态匹配",
+            "state_become_idle" to "运行转待机",
+            "timer_countdown" to "倒计时 N 分"
+          ).forEach { (k, lbl) ->
+            FilterChip(selected = triggerType == k, onClick = { triggerType = k }, label = { Text(lbl, fontSize = 11.sp) })
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = titleDraft, onValueChange = { titleDraft = it }, label = { Text("规则名称", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(1.4f))
+          if (triggerType == "timer_countdown") {
+            OutlinedTextField(value = delayMins, onValueChange = { delayMins = it }, label = { Text("分钟", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(0.6f))
+          } else if (triggerType != "state_become_idle") {
+            OutlinedTextField(value = triggerVal, onValueChange = { triggerVal = it }, label = { Text("阈值/状态", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(0.6f))
+          }
+        }
+        Text("3. 触发后执行动作", fontSize = 11.sp, color = TextMuted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          FilterChip(selected = actionCmd == "notify_only", onClick = { actionCmd = "notify_only" }, label = { Text("🔊 仅小爱通知", fontSize = 11.sp) })
+          actionCandidates.forEachIndexed { idx, (_, cmd, lbl) ->
+            FilterChip(
+              selected = actionCmd == cmd && actionIdx == idx,
+              onClick = { actionCmd = cmd; actionIdx = idx },
+              label = { Text(lbl, fontSize = 11.sp) }
+            )
+          }
+        }
+        OutlinedTextField(value = speakDraft, onValueChange = { speakDraft = it }, label = { Text("小爱语音通知内容", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = oneShot, onCheckedChange = { oneShot = it })
+            Text("单次", fontSize = 11.sp, color = TextMuted)
+            Checkbox(checked = syncHaos, onCheckedChange = { syncHaos = it })
+            Text("同步HAOS", fontSize = 11.sp, color = TextMuted)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val spIds = speakers.map { it.entityId }
+            OutlinedButton(enabled = speakDraft.isNotBlank() && spIds.isNotEmpty(), onClick = { onBroadcastXiaoAi(spIds.take(1), speakDraft) }) {
+              Text("试播", fontSize = 11.sp)
+            }
+            Button(
+              enabled = titleDraft.isNotBlank() && (triggerType == "timer_countdown" || watchCandidates.isNotEmpty()),
+              onClick = {
+                val chosenWatch = watchCandidates.getOrNull(watchIdx)?.first.orEmpty()
+                val chosenAct = if (actionCmd == "notify_only") null else actionCandidates.getOrNull(actionIdx)
+                val guard = if (chosenWatch == washerLeft?.entityId) washerStatus?.entityId.orEmpty() else ""
+                onAddRule(
+                  ApplianceAutomationRule(
+                    id = "custom_${System.currentTimeMillis()}",
+                    category = if (chosenWatch == washerLeft?.entityId || chosenWatch == washerStatus?.entityId) "washer" else "custom",
+                    title = titleDraft.trim(),
+                    triggerType = triggerType,
+                    watchEntityId = if (triggerType == "timer_countdown") "" else chosenWatch,
+                    guardEntityId = guard,
+                    triggerValue = triggerVal.trim(),
+                    requirePositive = true,
+                    oneShot = oneShot,
+                    delayMinutes = if (triggerType == "timer_countdown") (delayMins.toIntOrNull() ?: 15).coerceIn(1, 360) else 0,
+                    actionEntityId = chosenAct?.first.orEmpty(),
+                    actionCommand = chosenAct?.second ?: "notify_only",
+                    speakText = speakDraft.trim(),
+                    speakerEntityIds = spIds
+                  ),
+                  syncHaos
+                )
+              }
+            ) { Text("创建联动", fontSize = 11.sp) }
           }
         }
       }
@@ -6873,6 +7118,8 @@ private fun QuickApplianceRuleCreatorCard(
   val chosen = presets.getOrElse(selectedPresetIdx) { presets.first() }
   var speakDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.speakText) }
   var delayDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.delayMinutes.coerceAtLeast(10).toString()) }
+  var triggerValDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.triggerValue) }
+  var oneShotDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.oneShot) }
   var syncHaos by remember { mutableStateOf(true) }
   val pickedSpeakers = remember(speakers) {
     mutableStateMapOf<String, Boolean>().apply {
@@ -6923,12 +7170,34 @@ private fun QuickApplianceRuleCreatorCard(
             singleLine = true,
             modifier = Modifier.width(74.dp)
           )
+        } else if (chosen.triggerType in setOf("numeric_lte", "numeric_gte", "state_match")) {
+          val lbl = when (chosen.triggerType) {
+            "numeric_lte" -> if (category == "washer") "剩余≤分" else "低于≤"
+            "numeric_gte" -> "达到≥"
+            else -> "目标状态"
+          }
+          OutlinedTextField(
+            value = triggerValDraft,
+            onValueChange = { triggerValDraft = it },
+            label = { Text(lbl, fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.width(86.dp)
+          )
         }
       }
+      val actionSummary = when (chosen.actionCommand) {
+        "press" -> "⏸ 触发联动动作：自动按下设备暂停/执行按钮"
+        "turn_off" -> "⏹ 触发联动动作：自动关闭设备开关"
+        "turn_on" -> "▶ 触发联动动作：自动开启设备"
+        else -> "🔊 触发联动动作：仅小爱语音提醒 + 屏幕弹窗"
+      }
+      Text(actionSummary, fontSize = 11.sp, color = AccentAmber)
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+          Checkbox(checked = oneShotDraft, onCheckedChange = { oneShotDraft = it })
+          Text("单次", fontSize = 11.sp, color = TextMuted)
           Checkbox(checked = syncHaos, onCheckedChange = { syncHaos = it })
-          Text("同步写入 HAOS 服务端自动化", fontSize = 11.sp, color = TextMuted)
+          Text("同步HAOS", fontSize = 11.sp, color = TextMuted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           val targetSpeakers = pickedSpeakers.filterValues { it }.keys.toList()
@@ -6939,8 +7208,11 @@ private fun QuickApplianceRuleCreatorCard(
           Button(
             enabled = speakDraft.isNotBlank(),
             onClick = {
+              val finalVal = triggerValDraft.trim().ifBlank { chosen.triggerValue }
               val finalRule = chosen.copy(
                 id = "${category}_${System.currentTimeMillis()}",
+                triggerValue = finalVal,
+                oneShot = oneShotDraft,
                 delayMinutes = if (chosen.triggerType == "timer_countdown") (delayDraft.toIntOrNull() ?: 15).coerceIn(1, 360) else 0,
                 speakText = speakDraft.trim(),
                 speakerEntityIds = targetSpeakers

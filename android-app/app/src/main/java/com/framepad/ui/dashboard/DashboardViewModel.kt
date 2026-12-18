@@ -30,6 +30,8 @@ import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoSourceClient
 import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
+import com.framepad.data.settings.LayoutConfigHelper
+import com.framepad.data.settings.LayoutPreset
 import com.framepad.data.settings.ConfigWebServer
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.FamilyNoteDto
@@ -962,10 +964,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun toggleApplianceRule(id: String) {
+    var reEnabled = false
+    var ruleTitle = ""
     mutateConfig { latest ->
       val updated = decodeApplianceRules(latest.applianceRulesJson).map { r ->
         if (r.id == id) {
           val nextOn = !r.enabled
+          reEnabled = nextOn
+          ruleTitle = r.title
           r.copy(
             enabled = nextOn,
             triggerAtMs = if (nextOn && r.triggerType == "timer_countdown" && r.delayMinutes > 0) {
@@ -976,6 +982,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       }
       latest.copy(applianceRulesJson = json.encodeToString(updated))
     }
+    if (reEnabled) {
+      prevWatchedEntityStates.keys.removeAll { it.startsWith("${id}|") }
+      lastRuleFiredMs.remove(id)
+      showFeedback("已启用联动：$ruleTitle")
+    }
+  }
+
+  fun applyLayoutPreset(preset: LayoutPreset) {
+    mutateConfig { latest -> LayoutConfigHelper.applyPreset(latest, preset) }
+    showFeedback("已应用「${preset.label}」布局（同步更新堆叠与浮动角落组件）")
   }
 
   fun deleteApplianceRule(id: String) {
@@ -1029,9 +1045,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     if (targetSpeakers.isNotEmpty() && !_uiState.value.nightClockMode) {
       haosClient.speakText(targetSpeakers, speech)
     }
-    haosClient.sendPersistentNotification("FramePad 家电联动", speech)
+    haosClient.sendPersistentNotification("FramePad 家电联动 · ${rule.title}", speech)
     _uiState.update {
-      it.copy(activeHomeAlert = HomeEventAlert(UUID.randomUUID().toString(), "🤖 ${rule.title}", speech, "info"))
+      it.copy(activeHomeAlert = HomeEventAlert(UUID.randomUUID().toString(), "🤖 ${rule.title}", speech, "warn"))
     }
   }
 
@@ -1199,35 +1215,67 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val rules = _uiState.value.applianceRules
     if (rules.isEmpty()) return
     val now = System.currentTimeMillis()
+    val firedOneShotIds = mutableSetOf<String>()
     rules.filter { it.enabled && it.triggerType != "timer_countdown" && it.watchEntityId.isNotBlank() }.forEach { rule ->
       val curVal = d.entityStates[rule.watchEntityId]?.trim() ?: return@forEach
       if (curVal == "unavailable" || curVal == "unknown") return@forEach
       val stateKey = "${rule.id}|${rule.watchEntityId}"
       val prevVal = prevWatchedEntityStates.put(stateKey, curVal)
-      if (prevVal == null || prevVal == curVal) return@forEach
 
-      val matched = when (rule.triggerType) {
-        "state_match" -> rule.triggerValue.isBlank() || curVal.equals(rule.triggerValue, ignoreCase = true)
-        "state_become_idle" -> {
-          val runSet = setOf("on", "washing", "rinsing", "spinning", "drying", "busy", "running", "cooking")
-          val idleSet = setOf("off", "idle", "standby", "finish", "finished", "close")
-          prevVal.lowercase() in runSet && curVal.lowercase() in idleSet
-        }
-        "numeric_gte" -> {
-          val thresh = rule.triggerValue.toDoubleOrNull()
-          val prevNum = prevVal.toDoubleOrNull()
-          val curNum = curVal.toDoubleOrNull()
-          thresh != null && curNum != null && curNum >= thresh && (prevNum == null || prevNum < thresh)
-        }
-        else -> false
+      val guardOk = if (rule.guardEntityId.isBlank()) true else {
+        val gState = d.entityStates[rule.guardEntityId]?.trim()?.lowercase().orEmpty()
+        gState.isNotEmpty() && gState !in setOf("off", "idle", "standby", "finish", "finished", "pause", "paused", "unavailable", "unknown")
       }
+      if (!guardOk) return@forEach
+
+      val matched = evaluateRuleCondition(rule, prevVal, curVal)
       if (matched) {
         val lastFired = lastRuleFiredMs[rule.id] ?: 0L
         if (now - lastFired >= 60_000L) {
           lastRuleFiredMs[rule.id] = now
           fireApplianceRuleAction(rule)
+          if (rule.oneShot) firedOneShotIds.add(rule.id)
         }
       }
+    }
+    if (firedOneShotIds.isNotEmpty()) {
+      mutateConfig { latest ->
+        val updated = decodeApplianceRules(latest.applianceRulesJson).map { r ->
+          if (r.id in firedOneShotIds) r.copy(enabled = false) else r
+        }
+        latest.copy(applianceRulesJson = json.encodeToString(updated))
+      }
+    }
+  }
+
+  internal fun evaluateRuleCondition(rule: ApplianceAutomationRule, prevVal: String?, curVal: String): Boolean {
+    if (curVal == prevVal) return false
+    return when (rule.triggerType) {
+      "state_match" -> {
+        val target = rule.triggerValue.trim()
+        val hit = target.isBlank() || curVal.equals(target, ignoreCase = true)
+        hit && (prevVal == null || !prevVal.equals(target, ignoreCase = true))
+      }
+      "state_become_idle" -> {
+        if (prevVal == null) return false
+        val runSet = setOf("on", "washing", "rinsing", "rinse", "spinning", "spin", "drying", "busy", "running", "cooking")
+        val idleSet = setOf("off", "idle", "standby", "finish", "finished", "close")
+        prevVal.lowercase() in runSet && curVal.lowercase() in idleSet
+      }
+      "numeric_gte" -> {
+        val thresh = rule.triggerValue.toDoubleOrNull()
+        val prevNum = prevVal?.toDoubleOrNull()
+        val curNum = curVal.toDoubleOrNull()
+        thresh != null && curNum != null && curNum >= thresh && (prevNum == null || prevNum < thresh)
+      }
+      "numeric_lte" -> {
+        val thresh = rule.triggerValue.toDoubleOrNull()
+        val prevNum = prevVal?.toDoubleOrNull()
+        val curNum = curVal.toDoubleOrNull()
+        val positiveOk = !rule.requirePositive || (curNum != null && curNum > 0.0)
+        positiveOk && thresh != null && curNum != null && curNum <= thresh && (prevNum == null || prevNum > thresh)
+      }
+      else -> false
     }
   }
 

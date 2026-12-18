@@ -319,57 +319,7 @@ class HaosClient(
     }
     runCatching {
       val autoId = "framepad_${rule.id.replace(Regex("[^a-zA-Z0-9_]"), "").take(16)}"
-      val actions = mutableListOf<kotlinx.serialization.json.JsonObject>()
-      if (rule.speakText.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {
-        rule.speakerEntityIds.distinct().forEach { sp ->
-          actions.add(
-            buildJsonObject {
-              put("service", "text.set_value")
-              put("target", buildJsonObject { put("entity_id", sp) })
-              put("data", buildJsonObject { put("value", rule.speakText) })
-            }
-          )
-        }
-      }
-      if (rule.actionEntityId.isNotBlank() && rule.actionCommand == "turn_off") {
-        val dom = rule.actionEntityId.substringBefore('.', "switch")
-        actions.add(
-          buildJsonObject {
-            put("service", "$dom.turn_off")
-            put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
-          }
-        )
-      }
-      actions.add(
-        buildJsonObject {
-          put("service", "persistent_notification.create")
-          put("data", buildJsonObject {
-            put("title", "FramePad 家电联动：${rule.title}")
-            put("message", rule.speakText.ifBlank { rule.title })
-          })
-        }
-      )
-      val trigObj = when (rule.triggerType) {
-        "numeric_gte" -> buildJsonObject {
-          put("platform", "numeric_state")
-          put("entity_id", rule.watchEntityId)
-          put("above", rule.triggerValue.toDoubleOrNull() ?: 45.0)
-        }
-        else -> buildJsonObject {
-          put("platform", "state")
-          put("entity_id", rule.watchEntityId)
-          if (rule.triggerValue.isNotBlank()) put("to", rule.triggerValue)
-        }
-      }
-      val payloadJson = buildJsonObject {
-        put("id", autoId)
-        put("alias", "FramePad · ${rule.title}")
-        put("description", "Created by FramePad Tablet Control Center")
-        put("mode", "single")
-        put("trigger", JsonArray(listOf(trigObj)))
-        put("condition", JsonArray(emptyList()))
-        put("action", JsonArray(actions))
-      }.toString()
+      val payloadJson = buildAutomationConfigPayload(autoId, rule)
 
       val client = HttpClientFactory.createClient(trustSelfSigned = true)
       val req = Request.Builder()
@@ -382,6 +332,107 @@ class HaosClient(
       }
       "已同步写入 HAOS 服务端自动化 ($autoId)"
     }
+  }
+
+  internal fun buildAutomationConfigPayload(autoId: String, rule: ApplianceAutomationRule): String {
+    val actions = mutableListOf<kotlinx.serialization.json.JsonObject>()
+    if (rule.actionEntityId.isNotBlank()) {
+      val dom = rule.actionEntityId.substringBefore('.', "switch")
+      when (rule.actionCommand) {
+        "turn_off" -> actions.add(
+          buildJsonObject {
+            put("service", "$dom.turn_off")
+            put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
+          }
+        )
+        "turn_on" -> actions.add(
+          buildJsonObject {
+            put("service", "$dom.turn_on")
+            put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
+          }
+        )
+        "press" -> actions.add(
+          buildJsonObject {
+            put("service", "$dom.press")
+            put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
+          }
+        )
+      }
+    }
+    if (rule.speakText.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {
+      rule.speakerEntityIds.distinct().forEach { sp ->
+        actions.add(
+          buildJsonObject {
+            put("service", "text.set_value")
+            put("target", buildJsonObject { put("entity_id", sp) })
+            put("data", buildJsonObject { put("value", rule.speakText) })
+          }
+        )
+      }
+    }
+    actions.add(
+      buildJsonObject {
+        put("service", "persistent_notification.create")
+        put("data", buildJsonObject {
+          put("title", "FramePad 家电联动：${rule.title}")
+          put("message", rule.speakText.ifBlank { rule.title })
+        })
+      }
+    )
+    if (rule.oneShot) {
+      actions.add(
+        buildJsonObject {
+          put("service", "automation.turn_off")
+          put("target", buildJsonObject { put("entity_id", "automation.$autoId") })
+          put("data", buildJsonObject { put("stop_actions", false) })
+        }
+      )
+    }
+
+    val trigObj = when (rule.triggerType) {
+      "numeric_gte" -> buildJsonObject {
+        put("platform", "numeric_state")
+        put("entity_id", rule.watchEntityId)
+        put("above", rule.triggerValue.toDoubleOrNull() ?: 45.0)
+      }
+      "numeric_lte" -> buildJsonObject {
+        put("platform", "numeric_state")
+        put("entity_id", rule.watchEntityId)
+        put("below", (rule.triggerValue.toDoubleOrNull() ?: 18.0) + 0.5)
+        if (rule.requirePositive) put("above", 0)
+      }
+      "state_become_idle" -> buildJsonObject {
+        put("platform", "state")
+        put("entity_id", rule.watchEntityId)
+        put("to", "idle")
+      }
+      else -> buildJsonObject {
+        put("platform", "state")
+        put("entity_id", rule.watchEntityId)
+        if (rule.triggerValue.isNotBlank()) put("to", rule.triggerValue)
+      }
+    }
+    val conditions = if (rule.guardEntityId.isNotBlank()) {
+      listOf(
+        buildJsonObject {
+          put("condition", "template")
+          put(
+            "value_template",
+            "{{ states('${rule.guardEntityId}') | lower not in ['off','idle','standby','finish','finished','pause','paused','unavailable','unknown'] }}"
+          )
+        }
+      )
+    } else emptyList()
+
+    return buildJsonObject {
+      put("id", autoId)
+      put("alias", "FramePad · ${rule.title}")
+      put("description", "Created by FramePad Tablet Control Center")
+      put("mode", "single")
+      put("trigger", JsonArray(listOf(trigObj)))
+      put("condition", JsonArray(conditions))
+      put("action", JsonArray(actions))
+    }.toString()
   }
 
   fun callServiceWithData(entityId: String, domain: String, service: String, serviceDataJson: String?) {

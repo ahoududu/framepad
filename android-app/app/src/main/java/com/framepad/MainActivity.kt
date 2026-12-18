@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
           onUnlockCleanLock = viewModel::unlockCleanLock,
           onToggleGuestLock = viewModel::toggleGuestLock,
           onUpdateUiScale = viewModel::updateUiScale,
+          onApplyLayoutPreset = viewModel::applyLayoutPreset,
           onAddCustomEvent = viewModel::addCustomEvent,
           onEditCustomEvent = viewModel::editCustomEvent,
           onDeleteCustomEvent = viewModel::deleteCustomEvent,

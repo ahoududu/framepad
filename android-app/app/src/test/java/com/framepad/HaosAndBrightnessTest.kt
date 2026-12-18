@@ -1,5 +1,6 @@
 package com.framepad
 
+import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosPickerCategory
 import com.framepad.data.haos.HaosWatchConfig
@@ -279,5 +280,27 @@ class HaosAndBrightnessTest {
     assertTrue(directivePayload.contains("\"domain\":\"text\""))
     assertTrue(directivePayload.contains("\"service\":\"set_value\""))
     assertTrue(directivePayload.contains("execute_text_directive"))
+
+    val washerPauseRule = ApplianceAutomationRule(
+      id = "washer_disinfectant",
+      category = "washer",
+      title = "剩18分钟暂停加消毒液",
+      triggerType = "numeric_lte",
+      watchEntityId = "sensor.mibx2_t24_aeba_left_time",
+      guardEntityId = "sensor.mibx2_t24_aeba_run_status",
+      triggerValue = "18",
+      requirePositive = true,
+      oneShot = true,
+      actionEntityId = "button.mibx2_t24_aeba_pause",
+      actionCommand = "press",
+      speakText = "请加入消毒液后继续洗衣",
+      speakerEntityIds = listOf("text.xiaomi_lx06_5004_play_text")
+    )
+    val autoPayload = client.buildAutomationConfigPayload("framepad_wash_18", washerPauseRule)
+    assertTrue(autoPayload.contains("button.press"))
+    assertTrue(autoPayload.contains("\"below\":18.5"))
+    assertTrue(autoPayload.contains("\"above\":0"))
+    assertTrue(autoPayload.contains("automation.turn_off"))
+    assertTrue(autoPayload.contains("sensor.mibx2_t24_aeba_run_status"))
   }
 }

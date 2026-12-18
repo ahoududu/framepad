@@ -116,11 +116,16 @@ object LayoutConfigHelper {
 
   fun applyPreset(cfg: FramePadConfig, preset: LayoutPreset): FramePadConfig = when (preset) {
     LayoutPreset.BALANCED -> cfg.copy(
-      layoutMode = DashboardLayoutMode.STACKED,
+      layoutMode = cfg.layoutMode,
       stackedFramePosition = StackedFramePosition.LEFT,
       frameSplitRatio = 0.57f,
       stackedAutoRotateEnabled = false,
       stackedWidgetOrderCsv = DEFAULT_STACKED_ORDER,
+      floatingTopLeftCsv = "CLOCK_ENV",
+      floatingTopRightCsv = "CALENDAR_AGENDA",
+      floatingBottomLeftCsv = "HAOS_ENV,PC_OVERVIEW",
+      floatingBottomRightCsv = "PVE_CLUSTER,NAS_OVERVIEW",
+      floatingAutoRotate = true,
       showCalendarCard = true,
       showPcCard = true,
       showPveCard = true,
@@ -128,25 +133,31 @@ object LayoutConfigHelper {
     )
     LayoutPreset.FLOATING_IMMERSIVE -> cfg.copy(
       layoutMode = DashboardLayoutMode.FLOATING,
+      stackedWidgetOrderCsv = DEFAULT_STACKED_ORDER,
       floatingBgAlpha = 0.42f,
       floatingCardScale = 1.0f,
       floatingAutoRotate = true,
       floatingShowPhotoMeta = true,
       floatingTopLeftCsv = DEFAULT_FLOATING_TOP_LEFT,
       floatingTopRightCsv = DEFAULT_FLOATING_TOP_RIGHT,
-      floatingBottomLeftCsv = DEFAULT_FLOATING_BOTTOM_LEFT,
-      floatingBottomRightCsv = DEFAULT_FLOATING_BOTTOM_RIGHT
+      floatingBottomLeftCsv = "HAOS_ENV,ENERGY_POWER,NAS_TEMPS",
+      floatingBottomRightCsv = "PVE_CLUSTER,NAS_OVERVIEW,PC_OVERVIEW"
     )
     LayoutPreset.SMART_HOME -> cfg.copy(
-      layoutMode = DashboardLayoutMode.STACKED,
+      layoutMode = cfg.layoutMode,
       stackedFramePosition = StackedFramePosition.LEFT,
       frameSplitRatio = 0.58f,
       stackedAutoRotateEnabled = false,
       stackedWidgetOrderCsv = "CLOCK_ENV,HAOS_ENV,HOME_APPLIANCES,ENERGY_POWER,CALENDAR_AGENDA",
+      floatingTopLeftCsv = "CLOCK_ENV",
+      floatingTopRightCsv = "HAOS_ENV",
+      floatingBottomLeftCsv = "HOME_APPLIANCES",
+      floatingBottomRightCsv = "ENERGY_POWER,CALENDAR_AGENDA",
+      floatingAutoRotate = true,
       showCalendarCard = true
     )
     LayoutPreset.OPS_WALL -> cfg.copy(
-      layoutMode = DashboardLayoutMode.STACKED,
+      layoutMode = cfg.layoutMode,
       stackedFramePosition = StackedFramePosition.LEFT,
       frameSplitRatio = 0.47f,
       stackedAutoRotateEnabled = true,
@@ -154,6 +165,11 @@ object LayoutConfigHelper {
       stackedRotatePageSize = 3,
       widgetRotateIntervalSec = 10,
       stackedWidgetOrderCsv = "CLOCK_ENV,PC_OVERVIEW,PVE_NODES_DETAIL,NAS_TEMPS,NAS_VOLUMES,PVE_CLUSTER,NAS_OVERVIEW",
+      floatingTopLeftCsv = "CLOCK_ENV",
+      floatingTopRightCsv = "PC_OVERVIEW,PVE_CLUSTER",
+      floatingBottomLeftCsv = "NAS_TEMPS,NAS_VOLUMES",
+      floatingBottomRightCsv = "PVE_NODES_DETAIL,NAS_OVERVIEW",
+      floatingAutoRotate = true,
       showCalendarCard = true,
       showPcCard = true,
       showPveCard = true,

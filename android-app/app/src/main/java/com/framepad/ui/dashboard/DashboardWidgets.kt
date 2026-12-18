@@ -133,6 +133,7 @@ internal data class WidgetCallbacks(
   val onSetHaosNumberValue: (String, Int) -> Unit,
   val onSetHaosEntitySwitch: (String, Boolean, String) -> Unit = { _, _, _ -> },
   val onPressHaosButton: (String, String) -> Unit,
+  val onToggleApplianceRule: (String) -> Unit = {},
   val onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   val onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   val onDeleteCustomEvent: (String) -> Unit,
@@ -483,6 +484,7 @@ private fun DashboardWidgetCard(
       onPressHaosButton = callbacks.onPressHaosButton,
       onToggleHaosEntity = callbacks.onToggleHaosEntity,
       onOpenApplianceDetail = callbacks.onOpenApplianceCategory,
+      onToggleRule = callbacks.onToggleApplianceRule,
       onClick = {
         if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
         else callbacks.onOpenApplianceCategory("heater")
@@ -1848,6 +1850,7 @@ private fun HomeAppliancesWidget(
   onPressHaosButton: (String, String) -> Unit,
   onToggleHaosEntity: (String) -> Unit,
   onOpenApplianceDetail: (String) -> Unit,
+  onToggleRule: (String) -> Unit = {},
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
@@ -2014,6 +2017,19 @@ private fun HomeAppliancesWidget(
                       ApplianceMiniPill(text = "⚙ 程序/小爱提醒", accent = FrameAccentBlue) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenApplianceDetail("washer")
+                      }
+                      val washerRule = uiState.applianceRules.firstOrNull {
+                        it.category == "washer" && (it.actionCommand == "press" || it.triggerType == "numeric_lte")
+                      }
+                      if (washerRule != null) {
+                        val threshTag = washerRule.triggerValue.takeIf { it.isNotBlank() }?.let { "${it}m" } ?: "条件"
+                        ApplianceMiniPill(
+                          text = if (washerRule.enabled) "🛡 ${threshTag}暂停·开" else "🔄 启用${threshTag}加液暂停",
+                          accent = if (washerRule.enabled) FrameAccentAmber else FrameAccentGreen
+                        ) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onToggleRule(washerRule.id)
+                        }
                       }
                     }
                   } else if (ap.category == "yuba") {

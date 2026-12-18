@@ -131,14 +131,17 @@ data class HaosRichEntity(
 @Serializable
 data class ApplianceAutomationRule(
   val id: String,
-  val category: String, // heater, washer, yuba, kitchen_stove
+  val category: String, // heater, washer, yuba, kitchen_stove, custom
   val title: String,
-  val triggerType: String, // state_match, state_become_idle, numeric_gte, timer_countdown
+  val triggerType: String, // state_match, state_become_idle, numeric_gte, numeric_lte, timer_countdown
   val watchEntityId: String = "",
   val triggerValue: String = "",
+  val guardEntityId: String = "", // optional entity that must be active (not idle/off/paused)
+  val requirePositive: Boolean = true, // for numeric_lte, ignore <= 0 (e.g., idle 0 left_time)
+  val oneShot: Boolean = true, // disable rule after firing once to prevent pause/restart loops
   val delayMinutes: Int = 0,
   val actionEntityId: String = "",
-  val actionCommand: String = "", // turn_off, press, notify_only
+  val actionCommand: String = "", // turn_off, turn_on, press, notify_only
   val speakText: String = "",
   val speakerEntityIds: List<String> = emptyList(),
   val enabled: Boolean = true,

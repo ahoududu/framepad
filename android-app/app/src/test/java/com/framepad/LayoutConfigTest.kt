@@ -81,5 +81,11 @@ class LayoutConfigTest {
     assertEquals(0.47f, ops.frameSplitRatio, 0.001f)
     assertTrue(ops.stackedAutoRotateEnabled)
     assertTrue(LayoutConfigHelper.resolveStackedWidgets(ops).contains(DashboardWidgetType.PVE_NODES_DETAIL))
+    assertTrue(DashboardWidgetType.PVE_NODES_DETAIL in LayoutConfigHelper.anchorWidgets(ops, FloatingAnchor.BOTTOM_RIGHT))
+
+    val smartFloating = LayoutConfigHelper.applyPreset(base.copy(layoutMode = DashboardLayoutMode.FLOATING), LayoutPreset.SMART_HOME)
+    assertEquals(DashboardLayoutMode.FLOATING, smartFloating.layoutMode)
+    assertEquals(listOf(DashboardWidgetType.HOME_APPLIANCES), LayoutConfigHelper.anchorWidgets(smartFloating, FloatingAnchor.BOTTOM_LEFT))
+    assertEquals(listOf(DashboardWidgetType.HAOS_ENV), LayoutConfigHelper.anchorWidgets(smartFloating, FloatingAnchor.TOP_RIGHT))
   }
 }
