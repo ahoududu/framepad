@@ -36,6 +36,15 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyCon
     Where-Object { $_.CommandLine -like "*dev-ws-bridge.js*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
+foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMonitor")) {
+    $svc = Get-Service -Name $drv -ErrorAction SilentlyContinue
+    if ($svc) {
+        & sc.exe stop $drv 2>$null | Out-Null
+        & sc.exe delete $drv 2>$null | Out-Null
+        Write-Log "已清理残留内核驱动服务: $drv"
+    }
+}
+
 foreach ($name in @("FramePad PC Agent TCP 19800", "FramePad PC Agent UDP 19800")) {
     if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) {
         Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue

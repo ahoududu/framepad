@@ -13,36 +13,42 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        var safety = DriverSafetyGuard.Evaluate(args);
         if (args.Contains("--probe-once", StringComparer.OrdinalIgnoreCase))
         {
-            using var collector = new HardwareMetricsCollector();
+            using var collector = new HardwareMetricsCollector(safety);
+            Console.Error.WriteLine($"[FramePad.PcAgent] {collector.SafetyDecision.ModeLabel}: {collector.SafetyDecision.Reason}");
             var payload = collector.Collect();
             Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
             return;
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayAppContext(WsPort));
+        Application.Run(new TrayAppContext(WsPort, safety));
     }
 }
 
 internal sealed class TrayAppContext : ApplicationContext
 {
-    private readonly HardwareMetricsCollector _collector = new();
+    private readonly HardwareMetricsCollector _collector;
     private readonly WebSocketMetricsServer _wsServer;
     private readonly DiscoveryAndAdbService _discovery;
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _modeItem;
     private readonly CancellationTokenSource _cts = new();
 
-    public TrayAppContext(int port)
+    public TrayAppContext(int port, DriverSafetyDecision? safety = null)
     {
+        _collector = new HardwareMetricsCollector(safety);
         _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync);
         _discovery = new DiscoveryAndAdbService(port);
 
         _statusItem = new ToolStripMenuItem("FramePad PC Agent 启动中...") { Enabled = false };
+        _modeItem = new ToolStripMenuItem($"模式: {_collector.SafetyDecision.ModeLabel} ({_collector.SafetyDecision.Reason})") { Enabled = false };
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
+        menu.Items.Add(_modeItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApp());
 

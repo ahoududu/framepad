@@ -21,6 +21,7 @@ param(
     [string]$TaskName = "FramePadPcAgent",
     [string]$SourceExe = "",
     [bool]$SelfContained = $true,
+    [switch]$SafeMode,
     [switch]$SkipFirewall,
     [switch]$NoStart
 )
@@ -102,6 +103,16 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyCon
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
 
+# 清理可能由旧版本 LibreHardwareMonitor/WinRing0 残留的内核驱动服务，防止 Server/HVCI 环境重启蓝屏
+foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMonitor")) {
+    $svc = Get-Service -Name $drv -ErrorAction SilentlyContinue
+    if ($svc) {
+        Write-Log "清理旧版硬件驱动服务: $drv"
+        & sc.exe stop $drv 2>$null | Out-Null
+        & sc.exe delete $drv 2>$null | Out-Null
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 # 3. 准备可执行文件
@@ -148,6 +159,11 @@ if ($selectedMode -eq "DotNet") {
         throw "安装失败：未在 $InstallDir 找到 FramePad.PcAgent.exe"
     }
     $taskExecute = $targetExe
+    $osProdType = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).ProductType
+    if ($SafeMode -or ($osProdType -and $osProdType -ne 1)) {
+        $taskArgs = "--safe-mode"
+        Write-Log "已启用无驱动安全模式 (--safe-mode)，避免 Windows Server / D3DKMT 蓝屏。"
+    }
 } else {
     if (-not $nodeCmd) {
         throw "NodeBridge 模式需要安装 Node.js。"

@@ -103,6 +103,8 @@ Get-Process -Name "FramePad.PcAgent" -ErrorAction SilentlyContinue
 
 # 3. 命令行单次硬件采集自检（需在完整版源码目录有 SDK 时，或直接对 EXE 传入）
 dotnet run -- --probe-once
+# 纯用户态安全模式自检（不加载 WinRing0/D3DKMT 驱动）
+dotnet run -- --probe-once --safe-mode
 
 # 4. 手动重跑或停止计划任务
 Stop-ScheduledTask -TaskName "FramePadPcAgent"
@@ -143,3 +145,9 @@ Start-ScheduledTask -TaskName "FramePadPcAgent"
 
 - 注册 `Highest` 最高权限计划任务和配置 `New-NetFirewallRule` 必须使用管理员 PowerShell。
 - 若目标机不便提权，可直接使用临时开发桥：`node dev-ws-bridge.js`（仅基础 CPU/内存/媒体控制，不含温度/功耗/GPU/网速/`adb reverse`）。
+
+### 4. Windows Server 2025 / 虚拟机启动蓝屏（`VIDEO_DXGKRNL_FATAL_ERROR 0x113` 或 `WinRing0`）
+
+- **原因**：`LibreHardwareMonitorLib` 的 `IsGpuEnabled` / `IsCpuEnabled` 会通过 `D3DKMT` 轮询图形内核与加载 `WinRing0x64.sys`，部分 Windows Server 2025 或虚拟化环境会在开机/登录初始化期间触发 `0x113` 蓝屏。
+- **自动防护**：`FramePad.PcAgent` 启动时（见 [DriverSafetyGuard.cs](Sensors/DriverSafetyGuard.cs)）会自动识别 **Windows Server（`ProductType != 1`）**、**常见虚拟机**以及**上次异常重启留存锁 (`lhm_driver.lock`)**，自动切换到 **纯用户态安全模式**（仅用 `GetSystemTimes` / `GlobalMemoryStatusEx` / 注册表 / 网卡统计，零驱动、不触碰 `dxgkrnl`），而 **Win11 桌面物理机仍保留完整温度与功耗采集**。
+- **升级/卸载清理**：新版 `install.ps1` 与 `uninstall.ps1` 会自动停止并删除旧版遗留的 `WinRing0_1_2_0` / `LibreHardwareMonitor` 驱动服务，Windows Server 上还会默认给计划任务附加 `--safe-mode`。如在桌面环境也想强制使用无驱动模式，安装时可加 `-SafeMode`。
