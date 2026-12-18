@@ -84,6 +84,7 @@ cd android-app
 
 ## 版本记录
 
+- **v0.3.2**（`versionCode = 5`）：修复 `pc-agent` 在 Windows Server 2025 / 虚拟机环境中因 `LibreHardwareMonitorLib` (`D3DKMT` / `WinRing0`) 引发 `VIDEO_DXGKRNL_FATAL_ERROR (0x113)` 开机蓝屏的问题——自动切换纯用户态安全采集引擎并增加桌面异常熔断锁（Win11 桌面机仍保留完整温度/功耗传感器），统一过滤各类虚拟/远程显示适配器，同时升级 `install.ps1` / `uninstall.ps1` 自动清理遗留驱动服务。
 - **v0.3.1**（`versionCode = 4`）：新增 `framepad-server` 多平板集中管理与双向配置同步（公共模板 + 分房间差异覆盖、`device_id` 心跳自动拉取恢复、即时直推与远程控制指令）及时间卡片室内外 `6h/24h/48h/72h` 温湿度历史曲线弹窗（含触摸查值与湿度叠加）；通过客厅三星 `SM-T510` 与小屋小米平板 `7S Pro` 双机联调实测。
 - **v0.3.0**（`versionCode = 3`）：新增真 3D 矢量建筑挤出户型图交互控灯（支持 360° 旋转/缩放/动态光晕与 2D 切换）、相册轮播拍摄地与拍摄时间实时提取及展示（服务端 `/meta` EXIF+MP4+中文逆地理解析缓存 + 本机 EXIF/Geocoder）、全屋电量/实时功率与高耗电排行弹窗、天气未来预报详情弹框、HAOS 按房间/域可搜索实体选择器、账号密码一键生成长期 Token 及防误触童锁；经 Samsung SM-T510 真机实测验证。
 - **v0.2.0**（`versionCode = 2`）：新增堆叠/浮动双布局与可定制小组件轮换、`framepad-server` 双 NAS SNMPv3 与照片/视频缩略图一体化服务端、`pc-agent` 一键安装脚本、视频混播扩展虚化与实时进度条、相框收藏与过滤、二十四节气、每周/每月/每年日程重复与编辑、WOL 远程开机、Win PC 一键静音、HAOS 灯光亮度/空调温度调节、无人自动待机，以及 CI 16KB 对齐自动签名 APK；通过 Xiaomi Pad 7S Pro（Android 16/HyperOS）与 Samsung Galaxy Tab A（SM-T510）双端真机验收。
