@@ -24,7 +24,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -199,6 +201,21 @@ class HaosClient(
     return sent
   }
 
+  fun executeTextDirective(entityIds: List<String>, directive: String): Int {
+    val clean = directive.trim()
+    if (clean.isEmpty() || entityIds.isEmpty()) return 0
+    val escaped = json.encodeToString(clean)
+    var sent = 0
+    entityIds.distinct().forEach { id ->
+      val directiveId = id.replace("play_text", "execute_text_directive")
+      val ws = activeSocket ?: return sent
+      val msgId = cmdId.incrementAndGet()
+      ws.send(buildCallServicePayload(msgId, directiveId, "text", "set_value", """{"value":$escaped}"""))
+      sent++
+    }
+    return sent
+  }
+
   fun turnOffEntities(entityIds: List<String>): Int {
     var sent = 0
     entityIds.distinct().forEach { id ->
@@ -227,7 +244,9 @@ class HaosClient(
       put("domain", domain.trim())
       put("service", service.trim())
       if (parsedData != null) put("service_data", parsedData)
-      put("target", buildJsonObject { put("entity_id", entityId.trim()) })
+      if (entityId.isNotBlank()) {
+        put("target", buildJsonObject { put("entity_id", entityId.trim()) })
+      }
     }.toString()
   }
 
@@ -237,10 +256,132 @@ class HaosClient(
     callServiceWithData(cleanId, "number", "set_value", """{"value":$value}""")
   }
 
+  fun setNumberDoubleValue(entityId: String, value: Double) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    val str = if (value % 1.0 == 0.0) value.toInt().toString() else String.format(Locale.US, "%.1f", value)
+    callServiceWithData(cleanId, "number", "set_value", """{"value":$str}""")
+  }
+
+  fun setSelectOption(entityId: String, option: String) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty() || option.isEmpty()) return
+    val escaped = json.encodeToString(option)
+    callServiceWithData(cleanId, "select", "select_option", """{"option":$escaped}""")
+  }
+
+  fun setEntitySwitch(entityId: String, turnOn: Boolean) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    val domain = cleanId.substringBefore('.', "switch")
+    callService(cleanId, domain, if (turnOn) "turn_on" else "turn_off")
+  }
+
+  fun setWaterHeaterTemp(entityId: String, tempC: Double) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    val clamped = tempC.coerceIn(30.0, 65.0)
+    val str = String.format(Locale.US, "%.1f", clamped)
+    callServiceWithData(cleanId, "water_heater", "set_temperature", """{"temperature":$str}""")
+  }
+
+  fun setWaterHeaterMode(entityId: String, mode: String) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty() || mode.isBlank()) return
+    val escaped = json.encodeToString(mode.trim())
+    callServiceWithData(cleanId, "water_heater", "set_operation_mode", """{"operation_mode":$escaped}""")
+  }
+
   fun pressButton(entityId: String) {
     val cleanId = entityId.trim()
     if (cleanId.isEmpty()) return
     callService(cleanId, "button", "press")
+  }
+
+  fun sendPersistentNotification(title: String, message: String) {
+    val t = json.encodeToString(title.trim())
+    val m = json.encodeToString(message.trim())
+    callServiceWithData("", "persistent_notification", "create", """{"title":$t,"message":$m}""")
+  }
+
+  suspend fun createHaosAutomation(rule: ApplianceAutomationRule): Result<String> = withContext(Dispatchers.IO) {
+    val cfg = currentConfig ?: return@withContext Result.failure(IllegalStateException("HAOS 未连接"))
+    val rawBase = cfg.baseUrl.trim().trimEnd('/')
+    if (rawBase.isEmpty() || cfg.token.isBlank()) return@withContext Result.failure(IllegalStateException("HAOS 地址或 Token 未配置"))
+    val cleanBase = when {
+      rawBase.startsWith("http://", true) || rawBase.startsWith("https://", true) -> rawBase
+      rawBase.startsWith("ws://", true) -> "http://${rawBase.drop(5)}"
+      rawBase.startsWith("wss://", true) -> "https://${rawBase.drop(6)}"
+      else -> "http://$rawBase"
+    }
+    if (rule.triggerType == "timer_countdown") {
+      return@withContext Result.success("本地倒计时智能任务已激活 (${rule.delayMinutes} 分钟后执行)")
+    }
+    runCatching {
+      val autoId = "framepad_${rule.id.replace(Regex("[^a-zA-Z0-9_]"), "").take(16)}"
+      val actions = mutableListOf<kotlinx.serialization.json.JsonObject>()
+      if (rule.speakText.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {
+        rule.speakerEntityIds.distinct().forEach { sp ->
+          actions.add(
+            buildJsonObject {
+              put("service", "text.set_value")
+              put("target", buildJsonObject { put("entity_id", sp) })
+              put("data", buildJsonObject { put("value", rule.speakText) })
+            }
+          )
+        }
+      }
+      if (rule.actionEntityId.isNotBlank() && rule.actionCommand == "turn_off") {
+        val dom = rule.actionEntityId.substringBefore('.', "switch")
+        actions.add(
+          buildJsonObject {
+            put("service", "$dom.turn_off")
+            put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
+          }
+        )
+      }
+      actions.add(
+        buildJsonObject {
+          put("service", "persistent_notification.create")
+          put("data", buildJsonObject {
+            put("title", "FramePad 家电联动：${rule.title}")
+            put("message", rule.speakText.ifBlank { rule.title })
+          })
+        }
+      )
+      val trigObj = when (rule.triggerType) {
+        "numeric_gte" -> buildJsonObject {
+          put("platform", "numeric_state")
+          put("entity_id", rule.watchEntityId)
+          put("above", rule.triggerValue.toDoubleOrNull() ?: 45.0)
+        }
+        else -> buildJsonObject {
+          put("platform", "state")
+          put("entity_id", rule.watchEntityId)
+          if (rule.triggerValue.isNotBlank()) put("to", rule.triggerValue)
+        }
+      }
+      val payloadJson = buildJsonObject {
+        put("id", autoId)
+        put("alias", "FramePad · ${rule.title}")
+        put("description", "Created by FramePad Tablet Control Center")
+        put("mode", "single")
+        put("trigger", JsonArray(listOf(trigObj)))
+        put("condition", JsonArray(emptyList()))
+        put("action", JsonArray(actions))
+      }.toString()
+
+      val client = HttpClientFactory.createClient(trustSelfSigned = true)
+      val req = Request.Builder()
+        .url("$cleanBase/api/config/automation/config/$autoId")
+        .header("Authorization", "Bearer ${cfg.token.trim()}")
+        .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+      client.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("HAOS API HTTP ${resp.code}")
+      }
+      "已同步写入 HAOS 服务端自动化 ($autoId)"
+    }
   }
 
   fun callServiceWithData(entityId: String, domain: String, service: String, serviceDataJson: String?) {
@@ -605,6 +746,9 @@ class HaosClient(
     val energySummary = buildEnergySummary()
     val weatherWarnings = buildWeatherWarnings()
     val appliancesSummary = buildAppliancesSummary()
+    val applianceEntities = buildApplianceEntitiesMap()
+    val spaceZones = buildSpaceZones(allControllable)
+    val waterLeakAlerts = buildWaterLeakAlerts()
 
     return HaosOverview(
       indoorTempC = temp,
@@ -615,6 +759,9 @@ class HaosClient(
       weatherDetail = weatherDetail,
       energySummary = energySummary,
       appliances = appliancesSummary,
+      applianceEntities = applianceEntities,
+      spaceZones = spaceZones,
+      waterLeakAlerts = waterLeakAlerts,
       isOccupied = occupied,
       doorbellTriggered = doorbellTriggered,
       chargerSwitchState = chargerState,
@@ -1029,6 +1176,7 @@ class HaosClient(
       ).joinToString(" · ").ifBlank { "门锁已就绪" }
       val pauseBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_pause") }
       val startBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_start_wash") }
+      val switchId = stateMap.keys.firstOrNull { it.startsWith("switch.") && "mibx" in it && it.endsWith("_switch_status") }
       list.add(
         HaosApplianceItem(
           title = "洗衣机",
@@ -1038,7 +1186,8 @@ class HaosClient(
           category = "washer",
           rawState = runVal,
           pauseButtonEntityId = pauseBtn,
-          startButtonEntityId = startBtn
+          startButtonEntityId = startBtn,
+          switchEntityId = switchId
         )
       )
     }
@@ -1049,16 +1198,20 @@ class HaosClient(
     val heaterTarget = heaterTargetNum?.state
     val heaterFlame = findActiveBySuffix("_flamestatus")?.state?.equals("on", true) == true
     val heaterFlow = findActiveBySuffix("_flowstatus")?.state?.equals("on", true) == true
-    if (heaterOut != null || heaterTarget != null) {
+    val heaterSwitch = stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_onoffstatus") }
+    if (heaterOut != null || heaterTarget != null || heaterSwitch != null) {
       val statusTxt = when {
+        heaterSwitch?.state.equals("off", true) -> "已关机"
         heaterFlame -> "🔥 加热中"
         heaterFlow -> "💧 用水中"
         else -> "待机保温"
       }
+      val modeTxt = stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_scourstate") && it.state != "unavailable" }?.state
       val detail = listOfNotNull(
         heaterOut?.let { "出水 ${it}°C" },
         heaterTarget?.let { "设定 ${it}°C" },
-        heaterIn?.let { "进水 ${it}°C" }
+        heaterIn?.let { "进水 ${it}°C" },
+        modeTxt
       ).joinToString(" · ")
       list.add(
         HaosApplianceItem(
@@ -1069,7 +1222,87 @@ class HaosClient(
           category = "heater",
           rawState = if (heaterFlame) "heating" else "idle",
           targetTempC = heaterTarget?.toDoubleOrNull()?.roundToInt(),
-          tempNumberEntityId = heaterTargetNum?.entityId?.takeIf { it.startsWith("number.") }
+          tempNumberEntityId = heaterTargetNum?.entityId?.takeIf { it.startsWith("number.") },
+          switchEntityId = heaterSwitch?.entityId
+        )
+      )
+    }
+
+    // Yuba (Zinguo bath heater)
+    val yubaMain = validState("switch.zinguo_b5m_3d31_switch_status") ?: validState("switch.zinguo_cn_621265156_b5m_on_p_2_1")
+    val yubaHeat1 = validState("switch.zinguo_b5m_3d31_heating") ?: validState("switch.zinguo_cn_621265156_b5m_heating_p_3_6")
+    val yubaHeat2 = validState("switch.zinguo_b5m_3d31_heating_2") ?: validState("switch.zinguo_cn_621265156_b5m_heating_p_3_13")
+    val yubaBlow = validState("switch.zinguo_b5m_3d31_blow") ?: validState("switch.zinguo_cn_621265156_b5m_blow_p_3_7")
+    val yubaVent = validState("switch.zinguo_b5m_3d31_ventilation") ?: validState("switch.zinguo_cn_621265156_b5m_ventilation_p_3_8")
+    val yubaLight = validState("light.zinguo_cn_621265156_b5m_s_4_light") ?: validState("light.zinguo_b5m_3d31_switch_status")
+    val yubaTemp = validState("sensor.zinguo_b5m_3d31_temperature") ?: validState("sensor.zinguo_cn_621265156_b5m_temperature_p_3_5")
+    if (yubaMain != null || yubaHeat1 != null || yubaTemp != null) {
+      val activeModes = buildList {
+        if (yubaHeat1?.state.equals("on", true)) add("暖风1")
+        if (yubaHeat2?.state.equals("on", true)) add("暖风2")
+        if (yubaBlow?.state.equals("on", true)) add("吹风")
+        if (yubaVent?.state.equals("on", true)) add("换气")
+        if (yubaLight?.state.equals("on", true)) add("照明")
+      }
+      val anyOn = activeModes.isNotEmpty() || yubaMain?.state.equals("on", true)
+      val statusTxt = if (activeModes.isNotEmpty()) activeModes.joinToString("+") else if (yubaMain?.state.equals("on", true)) "已开机" else "待机"
+      val detail = listOfNotNull(
+        yubaTemp?.state?.let { "浴室 ${it}°C" },
+        validState("select.zinguo_b5m_3d31_link")?.state?.takeIf { it != "Noset" }?.let { "联动 $it" }
+      ).joinToString(" · ").ifBlank { "照明 / 暖风 / 吹风 / 换气" }
+      list.add(
+        HaosApplianceItem(
+          title = "卫生间浴霸",
+          statusText = statusTxt,
+          detailText = detail,
+          isActive = anyOn,
+          category = "yuba",
+          rawState = if (anyOn) "on" else "off",
+          switchEntityId = (yubaHeat1 ?: yubaMain)?.entityId,
+          lightEntityId = yubaLight?.entityId
+        )
+      )
+    }
+
+    // Kitchen Hood & Gas Stove (Mijia cykj.hood)
+    val hoodSwitch = validState("switch.cykj_cn_752673387_jyj22_on_p_2_1")
+      ?: stateMap.values.firstOrNull { "cykj_" in it.entityId && it.entityId.startsWith("switch.") && it.entityId.endsWith("_on_p_2_1") }
+    val hoodFan = validState("fan.cykj_cn_752673387_jyj22_s_3_fan_control")
+      ?: validState("fan.cykj_jyj22_27bc_switch_status")
+    val hoodLight = validState("light.cykj_cn_752673387_jyj22_s_6_light")
+      ?: validState("light.cykj_jyj22_27bc_switch_status")
+    val leftStove = stateMap.values.firstOrNull { "cykj_" in it.entityId && "left_stove_level" in it.entityId }
+    val rightStove = stateMap.values.firstOrNull { "cykj_" in it.entityId && "right_stove_level" in it.entityId }
+    val kitchenPm = validState("sensor.cykj_cn_752673387_jyj22_pm2_5_density_p_4_4")
+      ?: validState("sensor.cykj_jyj22_27bc_pm25_density")
+    if (hoodSwitch != null || hoodFan != null || leftStove != null || kitchenPm != null) {
+      val leftOn = leftStove != null && !leftStove.state.equals("close", true) && !leftStove.state.equals("0", true) && leftStove.state != "unknown"
+      val rightOn = rightStove != null && !rightStove.state.equals("close", true) && !rightStove.state.equals("0", true) && rightStove.state != "unknown"
+      val fanOn = hoodFan?.state.equals("on", true) || hoodSwitch?.state.equals("on", true)
+      val pct = hoodFan?.attributes?.str("percentage")?.toDoubleOrNull()?.roundToInt()
+      val statusTxt = when {
+        leftOn || rightOn -> "🔥 燃气灶使用中"
+        fanOn -> "💨 净烟机 ${pct ?: 0}%"
+        hoodLight?.state.equals("on", true) -> "💡 照明开启"
+        else -> "待机"
+      }
+      val detail = listOfNotNull(
+        kitchenPm?.state?.let { "PM2.5 ${it}μg/m³" },
+        leftStove?.takeIf { leftOn }?.let { "左灶 ${it.state}" },
+        rightStove?.takeIf { rightOn }?.let { "右灶 ${it.state}" },
+        validState("switch.cykj_jyj22_27bc_hood_stove_switch")?.state?.let { if (it.equals("on", true)) "烟灶联动" else null }
+      ).joinToString(" · ").ifBlank { "烟机 / 燃气灶实时监测" }
+      list.add(
+        HaosApplianceItem(
+          title = "净烟机 · 燃气灶",
+          statusText = statusTxt,
+          detailText = detail,
+          isActive = fanOn || leftOn || rightOn,
+          category = "kitchen_stove",
+          rawState = if (leftOn || rightOn) "cooking" else if (fanOn) "fan_on" else "idle",
+          switchEntityId = hoodSwitch?.entityId,
+          fanEntityId = hoodFan?.entityId,
+          lightEntityId = hoodLight?.entityId
         )
       )
     }
@@ -1153,6 +1386,146 @@ class HaosClient(
       rainDetected = rainHit,
       openWindowsCount = openWinCnt
     )
+  }
+
+  private fun toRichEntity(dto: HaosStateDto): HaosRichEntity {
+    val domain = dto.entityId.substringBefore('.')
+    val attrs = dto.attributes
+    val fn = attrs.str("friendly_name")?.trim().orEmpty().ifBlank { dto.entityId.substringAfter('.') }
+    val unit = attrs.str("unit_of_measurement")?.trim().orEmpty()
+    val minV = attrs.str("min")?.toDoubleOrNull() ?: attrs.str("min_temp")?.toDoubleOrNull()
+    val maxV = attrs.str("max")?.toDoubleOrNull() ?: attrs.str("max_temp")?.toDoubleOrNull()
+    val stepV = attrs.str("step")?.toDoubleOrNull() ?: attrs.str("target_temp_step")?.toDoubleOrNull()
+    val optionsList = (attrs?.get("options") as? JsonArray ?: attrs?.get("operation_list") as? JsonArray)
+      ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+      .orEmpty()
+    val pct = attrs.str("percentage")?.toDoubleOrNull()?.roundToInt()
+    return HaosRichEntity(
+      entityId = dto.entityId,
+      friendlyName = fn,
+      domain = domain,
+      state = dto.state,
+      unit = unit,
+      minVal = minV,
+      maxVal = maxV,
+      stepVal = stepV,
+      options = optionsList,
+      percentage = pct
+    )
+  }
+
+  internal fun buildApplianceEntitiesMap(): Map<String, List<HaosRichEntity>> {
+    val hiddenHeaterSuffixes = setOf("_datedd", "_datemm", "_dateyy", "_timehh", "_timemm", "_week", "_prtlversion", "_curvemanualsetsuccess", "_altitudeadaptationstatus", "_targetratedpower", "_ratedpower")
+    fun pickByCategory(cat: String): List<HaosRichEntity> = stateMap.values
+      .filter { dto ->
+        val id = dto.entityId.lowercase()
+        val dom = id.substringBefore('.')
+        if (dom == "update" || dom == "event" || "_info" in id || dto.state == "unavailable") return@filter false
+        when (cat) {
+          "heater" -> "haier_" in id && hiddenHeaterSuffixes.none { id.endsWith(it) }
+          "washer" -> "mibx" in id && !id.endsWith("_2") && !id.endsWith("_fault") && "fault" !in id.substringAfter('.')
+          "yuba" -> "zinguo_" in id && ("_cn_" !in id || "heating" in id || "blow" in id || "ventilation" in id || "_on_" in id || "_s_4_light" in id || "temperature" in id)
+          "kitchen_stove" -> "cykj_" in id && !id.endsWith("_fault_p_2_2") && !id.endsWith("jyj22_27bc_switch_status")
+          "printer_env" -> ("a1_03919d" in id || "lemesh_wy0d02_43e1" in id || "zhimi_v6_a481" in id || "zhimi_cn_75293555" in id) && "_indicator_light" !in id
+          "climate_features" -> ("xiaomi_rr6r00_c3b1_" in id || "lumi_mcn02_0a57_" in id || "lumi_v2_27e9_" in id || "lumi_v2_8b62_" in id) && dom == "switch" && "_switch_status" !in id
+          "security_cam" -> ("chuangmi_" in id || "isa_hlc7_" in id || "lumi_wbmcn1" in id || "isa_dw2hl" in id || "lumi_bmcn01" in id || "linp_rs1bb" in id) && dom in setOf("switch", "binary_sensor", "sensor")
+          "plugs" -> ("cuco_v3_" in id || "zimi_zncz01_" in id) && dom in setOf("switch", "sensor") && ("_switch" in id || "_on_p_2_1" in id || "electric_power" in id) && "_switch_status_2" !in id && "_indicator" !in id
+          "xiaoai_ctrl" -> ("xiaomi_lx06_" in id || "xiaomi_cn_570106609" in id || "xiaomi_cn_7013" in id) && dom in setOf("switch", "button", "sensor")
+          else -> false
+        }
+      }
+      .map(::toRichEntity)
+      .distinctBy { "${it.domain}|${it.friendlyName.replace("  ", " ")}" }
+      .sortedWith(compareBy<HaosRichEntity>({ it.domain }, { it.entityId }))
+
+    return mapOf(
+      "heater" to pickByCategory("heater"),
+      "washer" to pickByCategory("washer"),
+      "yuba" to pickByCategory("yuba"),
+      "kitchen_stove" to pickByCategory("kitchen_stove"),
+      "printer_env" to pickByCategory("printer_env"),
+      "climate_features" to pickByCategory("climate_features"),
+      "security_cam" to pickByCategory("security_cam"),
+      "plugs" to pickByCategory("plugs"),
+      "xiaoai_ctrl" to pickByCategory("xiaoai_ctrl")
+    ).filterValues { it.isNotEmpty() }
+  }
+
+  private fun buildWaterLeakAlerts(): List<String> = stateMap.values
+    .filter { dto ->
+      dto.entityId.startsWith("binary_sensor.") &&
+        (dto.attributes.str("device_class").equals("moisture", true) || "水浸" in dto.attributes.str("friendly_name").orEmpty()) &&
+        "雨水" !in dto.attributes.str("friendly_name").orEmpty() &&
+        dto.state.equals("on", true)
+    }
+    .mapNotNull { it.attributes.str("friendly_name")?.trim()?.takeIf { n -> n.isNotEmpty() } }
+    .distinct()
+
+  private fun buildSpaceZones(allControllable: List<HaosControlEntity>): List<HaosSpaceZone> {
+    val zoneOrder = listOf("客厅", "餐厅", "主卧", "小屋", "奶奶屋", "厨房", "厕所", "走廊", "大阳台", "小阳台")
+    val detectedNames = linkedSetOf<String>().apply {
+      addAll(zoneOrder)
+      areaNameMap.values.forEach { n ->
+        val clean = n.removePrefix("四季经典 ").trim()
+        if (clean.isNotEmpty()) add(clean)
+      }
+    }
+    val out = mutableListOf<HaosSpaceZone>()
+    for (zone in detectedNames) {
+      val occSensors = stateMap.values.filter { dto ->
+        dto.entityId.startsWith("binary_sensor.") &&
+          dto.state != "unavailable" && dto.state != "unknown" &&
+          (dto.attributes.str("device_class")?.lowercase() in setOf("occupancy", "presence", "motion") || "人在" in dto.attributes.str("friendly_name").orEmpty()) &&
+          zone in dto.attributes.str("friendly_name").orEmpty()
+      }
+      val globalOcc = occSensors.firstOrNull { "全局" in it.attributes.str("friendly_name").orEmpty() }
+      val occupied: Boolean? = when {
+        globalOcc != null -> globalOcc.state.equals("on", true)
+        occSensors.isNotEmpty() -> occSensors.any { it.state.equals("on", true) }
+        else -> null
+      }
+      val roomTemp = stateMap.values.firstOrNull { dto ->
+        dto.entityId.startsWith("sensor.") &&
+          dto.attributes.str("device_class").equals("temperature", true) &&
+          dto.state != "unavailable" && dto.state != "unknown" &&
+          zone in (dto.attributes.str("friendly_name").orEmpty() + resolveAreaName(dto.entityId).orEmpty())
+      }?.state?.let { "${it}°C" }
+      val roomHum = stateMap.values.firstOrNull { dto ->
+        dto.entityId.startsWith("sensor.") &&
+          dto.attributes.str("device_class").equals("humidity", true) &&
+          dto.state != "unavailable" && dto.state != "unknown" &&
+          zone in (dto.attributes.str("friendly_name").orEmpty() + resolveAreaName(dto.entityId).orEmpty())
+      }?.state?.let { "${it}%" }
+      val winOpen = stateMap.values.any { dto ->
+        dto.entityId.startsWith("binary_sensor.") &&
+          dto.attributes.str("device_class").equals("window", true) &&
+          dto.state.equals("on", true) &&
+          zone in dto.attributes.str("friendly_name").orEmpty()
+      }
+      val leak = stateMap.values.any { dto ->
+        dto.entityId.startsWith("binary_sensor.") &&
+          (dto.attributes.str("device_class").equals("moisture", true) || "水浸" in dto.attributes.str("friendly_name").orEmpty()) &&
+          "雨水" !in dto.attributes.str("friendly_name").orEmpty() &&
+          dto.state.equals("on", true) &&
+          zone in dto.attributes.str("friendly_name").orEmpty()
+      }
+      val devs = allControllable.filter { it.areaName == zone || zone in it.friendlyName }
+      if (occupied != null || roomTemp != null || devs.isNotEmpty() || winOpen || leak) {
+        out.add(
+          HaosSpaceZone(
+            name = zone,
+            occupied = occupied,
+            tempC = roomTemp,
+            humidityPct = roomHum,
+            windowOpen = winOpen,
+            waterLeak = leak,
+            deviceCount = devs.size,
+            activeDeviceCount = devs.count { it.isActive }
+          )
+        )
+      }
+    }
+    return out
   }
 
   internal fun hvacModeLabel(mode: String): String = when (mode.lowercase()) {

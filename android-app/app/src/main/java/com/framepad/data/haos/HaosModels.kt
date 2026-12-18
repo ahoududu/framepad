@@ -115,17 +115,51 @@ data class HaosEnergySummary(
   val powerDevices: List<HaosPowerDevice> = emptyList()
 )
 
+data class HaosRichEntity(
+  val entityId: String,
+  val friendlyName: String,
+  val domain: String,
+  val state: String,
+  val unit: String = "",
+  val minVal: Double? = null,
+  val maxVal: Double? = null,
+  val stepVal: Double? = null,
+  val options: List<String> = emptyList(),
+  val percentage: Int? = null
+)
+
+@Serializable
+data class ApplianceAutomationRule(
+  val id: String,
+  val category: String, // heater, washer, yuba, kitchen_stove
+  val title: String,
+  val triggerType: String, // state_match, state_become_idle, numeric_gte, timer_countdown
+  val watchEntityId: String = "",
+  val triggerValue: String = "",
+  val delayMinutes: Int = 0,
+  val actionEntityId: String = "",
+  val actionCommand: String = "", // turn_off, press, notify_only
+  val speakText: String = "",
+  val speakerEntityIds: List<String> = emptyList(),
+  val enabled: Boolean = true,
+  val triggerAtMs: Long = 0L,
+  val createdAtMs: Long = 0L
+)
+
 data class HaosApplianceItem(
   val title: String,
   val statusText: String,
   val detailText: String,
   val isActive: Boolean = false,
-  val category: String = "appliance", // washer, heater, printer, ups
+  val category: String = "appliance", // washer, heater, yuba, kitchen_stove, printer, ups
   val rawState: String = "",
   val targetTempC: Int? = null,
   val tempNumberEntityId: String? = null,
   val pauseButtonEntityId: String? = null,
-  val startButtonEntityId: String? = null
+  val startButtonEntityId: String? = null,
+  val switchEntityId: String? = null,
+  val fanEntityId: String? = null,
+  val lightEntityId: String? = null
 )
 
 data class HaosAppliancesSummary(
@@ -134,6 +168,17 @@ data class HaosAppliancesSummary(
   val networkHealthy: Boolean = true,
   val rainDetected: Boolean = false,
   val openWindowsCount: Int = 0
+)
+
+data class HaosSpaceZone(
+  val name: String,
+  val occupied: Boolean? = null,
+  val tempC: String? = null,
+  val humidityPct: String? = null,
+  val windowOpen: Boolean = false,
+  val waterLeak: Boolean = false,
+  val deviceCount: Int = 0,
+  val activeDeviceCount: Int = 0
 )
 
 data class HaosOverview(
@@ -145,6 +190,9 @@ data class HaosOverview(
   val weatherDetail: HaosWeatherDetail? = null,
   val energySummary: HaosEnergySummary? = null,
   val appliances: HaosAppliancesSummary? = null,
+  val applianceEntities: Map<String, List<HaosRichEntity>> = emptyMap(),
+  val spaceZones: List<HaosSpaceZone> = emptyList(),
+  val waterLeakAlerts: List<String> = emptyList(),
   val isOccupied: Boolean? = null,
   val doorbellTriggered: Boolean? = null,
   val chargerSwitchState: String? = null,

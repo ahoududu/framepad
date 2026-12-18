@@ -220,4 +220,64 @@ class HaosAndBrightnessTest {
     val washer = ap.items.first { it.category == "washer" }
     assertEquals("button.mibx2_pause", washer.pauseButtonEntityId)
   }
+
+  @Test
+  fun `builds rich yuba and kitchen stove appliance controls and select options`() {
+    val statesJson = """
+      [
+        {"entity_id":"switch.zinguo_b5m_3d31_heating","state":"on","attributes":{"friendly_name":"浴霸 加热/制热1"}},
+        {"entity_id":"sensor.zinguo_b5m_3d31_temperature","state":"26.0","attributes":{"friendly_name":"浴霸 温度","unit_of_measurement":"°C"}},
+        {"entity_id":"select.zinguo_b5m_3d31_link","state":"Warm1","attributes":{"friendly_name":"浴霸 联动","options":["Noset","Warm1"]}},
+        {"entity_id":"switch.cykj_cn_752673387_jyj22_on_p_2_1","state":"on","attributes":{"friendly_name":"米家净烟机P1 电源"}},
+        {"entity_id":"fan.cykj_cn_752673387_jyj22_s_3_fan_control","state":"on","attributes":{"friendly_name":"米家净烟机P1 风机控制","percentage":75}},
+        {"entity_id":"sensor.cykj_cn_752673387_jyj22_pm2_5_density_p_4_4","state":"38","attributes":{"friendly_name":"PM2.5"}},
+        {"entity_id":"sensor.cykj_jyj22_27bc_left_stove_level","state":"2","attributes":{"friendly_name":"左灶"}}
+      ]
+    """.trimIndent()
+    val client = HaosClient()
+    val ov = client.buildSnapshotForTest(
+      statesJson,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "")
+    )
+    val items = ov.appliances?.items.orEmpty()
+    assertTrue(items.any { it.category == "yuba" && it.isActive && "暖风1" in it.statusText })
+    assertTrue(items.any { it.category == "kitchen_stove" && it.isActive && "燃气灶" in it.statusText })
+    assertEquals(3, ov.applianceEntities["yuba"]?.size)
+    assertEquals(4, ov.applianceEntities["kitchen_stove"]?.size)
+    val notif = client.buildCallServicePayload(20, "", "persistent_notification", "create", """{"title":"t","message":"m"}""")
+    assertFalse(notif.contains("\"target\""))
+  }
+
+  @Test
+  fun `builds space zones occupancy water leak alerts and xiaoai directive payload`() {
+    val statesJson = """
+      [
+        {"entity_id":"binary_sensor.linp_cn_1_occupancy_sensor_p_2_1","state":"on","attributes":{"friendly_name":"客厅人在传感器 全局无人有人状态","device_class":"occupancy"}},
+        {"entity_id":"binary_sensor.linp_cn_2_occupancy_sensor_p_2_1","state":"off","attributes":{"friendly_name":"主卧人在传感器 全局状态","device_class":"occupancy"}},
+        {"entity_id":"sensor.客厅_temperature","state":"22.5","attributes":{"friendly_name":"客厅温度","device_class":"temperature"}},
+        {"entity_id":"binary_sensor.kitchen_leak","state":"on","attributes":{"friendly_name":"厨房水浸传感器","device_class":"moisture"}},
+        {"entity_id":"light.living_main","state":"on","attributes":{"friendly_name":"客厅主灯"}},
+        {"entity_id":"switch.xiaomi_rr6r00_c3b1_eco","state":"on","attributes":{"friendly_name":"客厅空调 ECO"}}
+      ]
+    """.trimIndent()
+    val client = HaosClient()
+    val ov = client.buildSnapshotForTest(
+      statesJson,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", listOf("light.living_main"), "", "", "", "", "", "")
+    )
+    assertEquals(listOf("厨房水浸传感器"), ov.waterLeakAlerts)
+    val living = ov.spaceZones.firstOrNull { it.name == "客厅" }
+    assertTrue(living != null && living.occupied == true && living.activeDeviceCount >= 1)
+    assertTrue(ov.applianceEntities["climate_features"]?.any { it.entityId.endsWith("_eco") } == true)
+    val directivePayload = client.buildCallServicePayload(
+      25,
+      "text.xiaomi_lx06_5004_execute_text_directive",
+      "text",
+      "set_value",
+      """{"value":"打开客厅空调"}"""
+    )
+    assertTrue(directivePayload.contains("\"domain\":\"text\""))
+    assertTrue(directivePayload.contains("\"service\":\"set_value\""))
+    assertTrue(directivePayload.contains("execute_text_directive"))
+  }
 }

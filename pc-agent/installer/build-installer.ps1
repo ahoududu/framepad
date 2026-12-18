@@ -12,9 +12,16 @@ $CsprojPath = Join-Path $PcAgentDir "FramePad.PcAgent.csproj"
 $DistDir = Join-Path $PcAgentDir "dist\win-x64"
 $IssPath = Join-Path $InstallerDir "FramePad-PcAgent.iss"
 
+$cleanVer = ($Version -replace '^v', '') -replace '[^0-9\.].*$', ''
+if (-not $cleanVer) { $cleanVer = "1.0.0" }
+
+$fvParts = @($cleanVer.Split('.') | Where-Object { $_ -ne '' })
+while ($fvParts.Count -lt 4) { $fvParts += "0" }
+$fileVer = ($fvParts[0..3] -join '.')
+
 # 1. 发布轻量单文件 FramePad.PcAgent.exe
 $scFlag = if ($SelfContained) { "true" } else { "false" }
-Write-Host "[framepad-installer] 正在发布 FramePad.PcAgent.exe (SelfContained=$scFlag)..."
+Write-Host "[framepad-installer] 正在发布 FramePad.PcAgent.exe (v$cleanVer, SelfContained=$scFlag)..."
 if (Test-Path $DistDir) {
     Get-ChildItem -Path $DistDir -Filter "*.pdb" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
@@ -25,8 +32,11 @@ $publishArgs = @(
     "-c", "Release",
     "-r", "win-x64",
     "--self-contained", $scFlag,
+    "-p:SelfContained=$scFlag",
     "-p:PublishSingleFile=true",
     "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:Version=$cleanVer",
+    "-p:FileVersion=$fileVer",
     "-o", $DistDir
 )
 if ($nugetList -notmatch 'https?://') {
@@ -38,6 +48,18 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 2. 查找或自动获取 Inno Setup (ISCC.exe)
+function Test-IsccCompatible([string]$ExePath) {
+    if (-not $ExePath -or -not (Test-Path $ExePath -PathType Leaf)) { return $false }
+    $isl = Join-Path (Split-Path -Parent $ExePath) "Languages\ChineseSimplified.isl"
+    if (-not (Test-Path $isl -PathType Leaf)) { return $false }
+    if ($ExePath -like "*\.tools\Tools.InnoSetup\*") { return $true }
+    try {
+        $verRaw = ((Get-Item $ExePath).VersionInfo.ProductVersion -replace '[^0-9\.].*$', '').Trim('.')
+        if ($verRaw -and $verRaw -ne "0.0.0.0" -and ([version]$verRaw -lt [version]"6.3")) { return $false }
+    } catch {}
+    return $true
+}
+
 function Find-Iscc {
     $candidates = @(
         (Join-Path $InstallerDir ".tools\Tools.InnoSetup\tools\ISCC.exe"),
@@ -48,12 +70,10 @@ function Find-Iscc {
         "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe"
     )
     foreach ($c in $candidates) {
-        if ($c -and (Test-Path $c -PathType Leaf)) {
-            return $c
-        }
+        if (Test-IsccCompatible $c) { return $c }
     }
     $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($cmd) { return $cmd.Source }
+    if ($cmd -and (Test-IsccCompatible $cmd.Source)) { return $cmd.Source }
     return $null
 }
 
@@ -75,9 +95,6 @@ if (-not $iscc) {
 }
 
 # 3. 编译 FramePad-PcAgent-Setup.exe
-$cleanVer = ($Version -replace '^v', '') -replace '[^0-9\.].*$', ''
-if (-not $cleanVer) { $cleanVer = "1.0.0" }
-
 Write-Host "[framepad-installer] 正在使用 $iscc 编译安装包 (v$cleanVer)..."
 & $iscc "/DMyAppVersion=$cleanVer" $IssPath
 if ($LASTEXITCODE -ne 0) {

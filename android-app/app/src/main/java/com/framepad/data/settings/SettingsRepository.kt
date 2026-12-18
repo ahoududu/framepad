@@ -47,6 +47,7 @@ class SettingsRepository(private val context: Context) {
     val photoPlayMotion = booleanPreferencesKey("photo_play_motion")
     val icsUrl = stringPreferencesKey("ics_url")
     val customEventsJson = stringPreferencesKey("custom_events_json")
+    val applianceRulesJson = stringPreferencesKey("appliance_rules_json")
     val haosBaseUrl = stringPreferencesKey("haos_base_url")
     val haosToken = stringPreferencesKey("haos_token")
     val haosEntityIds = stringPreferencesKey("haos_entity_ids")
@@ -95,6 +96,7 @@ class SettingsRepository(private val context: Context) {
     val floatingBottomRightCsv = stringPreferencesKey("floating_bottom_right_csv")
     val floatingBgAlpha = floatPreferencesKey("floating_bg_alpha")
     val floatingCardScale = floatPreferencesKey("floating_card_scale")
+    val uiScale = floatPreferencesKey("ui_scale")
     val floatingAutoRotate = booleanPreferencesKey("floating_auto_rotate")
     val floatingShowPhotoMeta = booleanPreferencesKey("floating_show_photo_meta")
     val guestLockEnabled = booleanPreferencesKey("guest_lock_enabled")
@@ -142,6 +144,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoPlayMotion] = next.photoPlayMotion
       prefs[Keys.icsUrl] = next.icsUrl.trim()
       prefs[Keys.customEventsJson] = next.customEventsJson
+      prefs[Keys.applianceRulesJson] = next.applianceRulesJson
       prefs[Keys.haosBaseUrl] = next.haosBaseUrl.trim().trimEnd('/')
       prefs[Keys.haosToken] = next.haosToken.trim()
       prefs[Keys.haosEntityIds] = next.haosEntityIds.trim()
@@ -191,6 +194,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.floatingBottomRightCsv] = next.floatingBottomRightCsv.trim()
       prefs[Keys.floatingBgAlpha] = next.floatingBgAlpha.coerceIn(0.15f, 0.80f)
       prefs[Keys.floatingCardScale] = next.floatingCardScale.coerceIn(0.80f, 1.30f)
+      prefs[Keys.uiScale] = next.uiScale.coerceIn(0.72f, 1.35f)
       prefs[Keys.floatingAutoRotate] = next.floatingAutoRotate
       prefs[Keys.floatingShowPhotoMeta] = next.floatingShowPhotoMeta
       prefs[Keys.guestLockEnabled] = next.guestLockEnabled
@@ -248,6 +252,7 @@ class SettingsRepository(private val context: Context) {
       photoPlayMotion = prefs[Keys.photoPlayMotion] ?: defaults.photoPlayMotion,
       icsUrl = prefs[Keys.icsUrl] ?: defaults.icsUrl,
       customEventsJson = prefs[Keys.customEventsJson] ?: defaults.customEventsJson,
+      applianceRulesJson = prefs[Keys.applianceRulesJson] ?: defaults.applianceRulesJson,
       haosBaseUrl = prefs[Keys.haosBaseUrl] ?: defaults.haosBaseUrl,
       haosToken = prefs[Keys.haosToken] ?: defaults.haosToken,
       haosEntityIds = prefs[Keys.haosEntityIds] ?: defaults.haosEntityIds,
@@ -296,6 +301,7 @@ class SettingsRepository(private val context: Context) {
       floatingBottomRightCsv = prefs[Keys.floatingBottomRightCsv] ?: defaults.floatingBottomRightCsv,
       floatingBgAlpha = (prefs[Keys.floatingBgAlpha] ?: defaults.floatingBgAlpha).coerceIn(0.15f, 0.80f),
       floatingCardScale = (prefs[Keys.floatingCardScale] ?: defaults.floatingCardScale).coerceIn(0.80f, 1.30f),
+      uiScale = (prefs[Keys.uiScale] ?: defaults.uiScale).coerceIn(0.72f, 1.35f),
       floatingAutoRotate = prefs[Keys.floatingAutoRotate] ?: defaults.floatingAutoRotate,
       floatingShowPhotoMeta = prefs[Keys.floatingShowPhotoMeta] ?: defaults.floatingShowPhotoMeta,
       guestLockEnabled = prefs[Keys.guestLockEnabled] ?: defaults.guestLockEnabled,

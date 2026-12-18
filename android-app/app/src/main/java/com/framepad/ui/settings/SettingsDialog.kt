@@ -196,6 +196,7 @@ fun SettingsDialog(
   var floatingBottomRight by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
   var floatingBgAlpha by remember(config) { mutableFloatStateOf(config.floatingBgAlpha) }
   var floatingCardScale by remember(config) { mutableFloatStateOf(config.floatingCardScale) }
+  var uiScale by remember(config) { mutableFloatStateOf(config.uiScale) }
   var floatingAutoRotate by remember(config) { mutableStateOf(config.floatingAutoRotate) }
   var floatingShowPhotoMeta by remember(config) { mutableStateOf(config.floatingShowPhotoMeta) }
   var guestLockEnabled by remember(config) { mutableStateOf(config.guestLockEnabled) }
@@ -570,6 +571,7 @@ fun SettingsDialog(
                       stackedEnabledSet = active.toSet()
                       floatingBgAlpha = applied.floatingBgAlpha
                       floatingCardScale = applied.floatingCardScale
+                      uiScale = applied.uiScale
                       floatingAutoRotate = applied.floatingAutoRotate
                       floatingShowPhotoMeta = applied.floatingShowPhotoMeta
                       floatingTopLeft = LayoutConfigHelper.parseWidgetList(applied.floatingTopLeftCsv)
@@ -592,6 +594,31 @@ fun SettingsDialog(
                   FilterChip(selected = layoutMode == m, onClick = { layoutMode = m }, label = { Text(m.label, fontSize = 12.sp) })
                 }
               }
+
+              Text("全局界面缩放比 / 信息密度：${(uiScale * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+              ) {
+                listOf(
+                  0.78f to "超高密 78%",
+                  0.88f to "紧凑 88%",
+                  1.00f to "标准 100%",
+                  1.15f to "舒展 115%",
+                  1.28f to "大屏 128%"
+                ).forEach { (presetScale, lbl) ->
+                  FilterChip(
+                    selected = kotlin.math.abs(uiScale - presetScale) < 0.025f,
+                    onClick = { uiScale = presetScale },
+                    label = { Text(lbl, fontSize = 11.sp) }
+                  )
+                }
+              }
+              Slider(
+                value = uiScale,
+                onValueChange = { uiScale = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.72f, 1.35f) },
+                valueRange = 0.72f..1.35f
+              )
 
               Text("堆叠排布设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1044,6 +1071,7 @@ fun SettingsDialog(
             floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
             floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
             floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
+            uiScale = uiScale.coerceIn(0.72f, 1.35f),
             floatingAutoRotate = floatingAutoRotate,
             floatingShowPhotoMeta = floatingShowPhotoMeta,
             guestLockEnabled = guestLockEnabled,

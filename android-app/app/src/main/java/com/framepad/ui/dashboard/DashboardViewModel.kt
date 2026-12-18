@@ -8,6 +8,7 @@ import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.ClockCalendarInfo
 import com.framepad.data.calendar.CustomEventRecord
 import com.framepad.data.calendar.EventRepeatRule
+import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosTempHistoryData
@@ -111,6 +112,7 @@ data class DashboardUiState(
   val cachedCities: List<CityFootprint> = emptyList(),
   val activeHomeAlert: HomeEventAlert? = null,
   val doorbellCameraName: String? = null,
+  val applianceRules: List<ApplianceAutomationRule> = emptyList(),
   val feedbackMessage: String? = null
 ) {
   val currentPhoto: PhotoItem?
@@ -175,6 +177,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var prevDoorbellTriggered: Boolean? = null
   private var lastRainWinAlertMs: Long = 0L
   private var doorbellAutoCloseJob: Job? = null
+  private var ruleCountdownJob: Job? = null
+  private val prevWatchedEntityStates = ConcurrentHashMap<String, String>()
+  private val lastRuleFiredMs = ConcurrentHashMap<String, Long>()
 
   init {
     _uiState.update { it.copy(launcherModeEnabled = LauncherModeHelper.isEnabled(application)) }
@@ -249,14 +254,17 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         )
         val nightActive = evaluateNightMode(cfg, decision, occ)
         val favSet = decodeUrlSet(cfg.photoFavoritesJson)
+        val apRules = decodeApplianceRules(cfg.applianceRulesJson)
         _uiState.update {
           it.copy(
             config = cfg,
             brightnessDecision = decision,
             nightClockMode = nightActive,
-            favoritePhotoUrls = favSet
+            favoritePhotoUrls = favSet,
+            applianceRules = apRules
           )
         }
+        restartApplianceCountdownLoop(apRules)
         rebuildAgenda(cfg, cachedIcsEvents)
 
         val pcKey = "${cfg.pcHost}|${cfg.pcPort}|${cfg.pcAutoDiscover}"
@@ -896,6 +904,137 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     showFeedback("已设定目标值：$value")
   }
 
+  fun setHaosNumberDoubleValue(entityId: String, value: Double, label: String = "") {
+    haosClient.setNumberDoubleValue(entityId, value)
+    val valStr = if (value % 1.0 == 0.0) value.toInt().toString() else String.format(java.util.Locale.US, "%.1f", value)
+    showFeedback(if (label.isNotBlank()) "已设置「$label」为 $valStr" else "已设定参数：$valStr")
+  }
+
+  fun setHaosSelectOption(entityId: String, option: String, label: String = "") {
+    haosClient.setSelectOption(entityId, option)
+    showFeedback(if (label.isNotBlank()) "已切换「$label」→ $option" else "已切换模式：$option")
+  }
+
+  fun setHaosEntitySwitch(entityId: String, turnOn: Boolean, label: String = "") {
+    haosClient.setEntitySwitch(entityId, turnOn)
+    val action = if (turnOn) "开启" else "关闭"
+    showFeedback(if (label.isNotBlank()) "已${action}：$label" else "已$action $entityId")
+  }
+
+  fun setHaosWaterHeaterTemp(entityId: String, tempC: Double) {
+    haosClient.setWaterHeaterTemp(entityId, tempC)
+    showFeedback("已设定热水器温度：${tempC.toInt()}°C")
+  }
+
+  fun setHaosWaterHeaterMode(entityId: String, mode: String) {
+    haosClient.setWaterHeaterMode(entityId, mode)
+    showFeedback("已切换热水器运行模式：$mode")
+  }
+
+  private fun decodeApplianceRules(rawJson: String): List<ApplianceAutomationRule> =
+    runCatching { json.decodeFromString<List<ApplianceAutomationRule>>(rawJson) }.getOrDefault(emptyList())
+
+  fun addApplianceRule(rule: ApplianceAutomationRule, syncToHaos: Boolean) {
+    val withTs = rule.copy(
+      id = rule.id.ifBlank { UUID.randomUUID().toString() },
+      createdAtMs = if (rule.createdAtMs > 0L) rule.createdAtMs else System.currentTimeMillis(),
+      triggerAtMs = if (rule.triggerType == "timer_countdown" && rule.delayMinutes > 0) {
+        System.currentTimeMillis() + rule.delayMinutes * 60_000L
+      } else rule.triggerAtMs
+    )
+    mutateConfig { latest ->
+      val list = decodeApplianceRules(latest.applianceRulesJson).toMutableList()
+      list.add(withTs)
+      latest.copy(applianceRulesJson = json.encodeToString(list))
+    }
+    if (syncToHaos) {
+      viewModelScope.launch {
+        val syncRes = haosClient.createHaosAutomation(withTs)
+        syncRes.onSuccess { msg ->
+          showFeedback("已创建「${withTs.title}」· $msg")
+        }.onFailure { err ->
+          showFeedback("平板智能联动已生效（写入 HAOS 服务端未成功：${err.message}）")
+        }
+      }
+    } else {
+      showFeedback("已启用智能联动：${withTs.title}")
+    }
+  }
+
+  fun toggleApplianceRule(id: String) {
+    mutateConfig { latest ->
+      val updated = decodeApplianceRules(latest.applianceRulesJson).map { r ->
+        if (r.id == id) {
+          val nextOn = !r.enabled
+          r.copy(
+            enabled = nextOn,
+            triggerAtMs = if (nextOn && r.triggerType == "timer_countdown" && r.delayMinutes > 0) {
+              System.currentTimeMillis() + r.delayMinutes * 60_000L
+            } else r.triggerAtMs
+          )
+        } else r
+      }
+      latest.copy(applianceRulesJson = json.encodeToString(updated))
+    }
+  }
+
+  fun deleteApplianceRule(id: String) {
+    mutateConfig { latest ->
+      val updated = decodeApplianceRules(latest.applianceRulesJson).filterNot { it.id == id }
+      latest.copy(applianceRulesJson = json.encodeToString(updated))
+    }
+    showFeedback("已删除家电智能规则")
+  }
+
+  private fun restartApplianceCountdownLoop(rules: List<ApplianceAutomationRule>) {
+    ruleCountdownJob?.cancel()
+    val hasActiveCountdown = rules.any { it.enabled && it.triggerType == "timer_countdown" && it.triggerAtMs > 0L }
+    if (!hasActiveCountdown) return
+    ruleCountdownJob = viewModelScope.launch {
+      while (isActive) {
+        delay(3_000L)
+        val now = System.currentTimeMillis()
+        val curRules = _uiState.value.applianceRules
+        val due = curRules.filter { it.enabled && it.triggerType == "timer_countdown" && it.triggerAtMs in 1L..now }
+        if (due.isNotEmpty()) {
+          due.forEach { fireApplianceRuleAction(it) }
+          val dueIds = due.map { it.id }.toSet()
+          mutateConfig { latest ->
+            val updated = decodeApplianceRules(latest.applianceRulesJson).map { r ->
+              if (r.id in dueIds) r.copy(enabled = false) else r
+            }
+            latest.copy(applianceRulesJson = json.encodeToString(updated))
+          }
+        }
+      }
+    }
+  }
+
+  private fun fireApplianceRuleAction(rule: ApplianceAutomationRule) {
+    val actionId = rule.actionEntityId.trim()
+    if (actionId.isNotEmpty()) {
+      when (rule.actionCommand) {
+        "turn_off" -> haosClient.setEntitySwitch(actionId, false)
+        "turn_on" -> haosClient.setEntitySwitch(actionId, true)
+        "press" -> haosClient.pressButton(actionId)
+      }
+    }
+    val d = (_uiState.value.haosState as? SourceState.Online)?.data
+    val targetSpeakers = if (rule.speakerEntityIds.isNotEmpty()) {
+      rule.speakerEntityIds
+    } else {
+      d?.speakers?.take(1)?.map { it.entityId }.orEmpty()
+    }
+    val speech = rule.speakText.ifBlank { rule.title }
+    if (targetSpeakers.isNotEmpty() && !_uiState.value.nightClockMode) {
+      haosClient.speakText(targetSpeakers, speech)
+    }
+    haosClient.sendPersistentNotification("FramePad 家电联动", speech)
+    _uiState.update {
+      it.copy(activeHomeAlert = HomeEventAlert(UUID.randomUUID().toString(), "🤖 ${rule.title}", speech, "info"))
+    }
+  }
+
   fun pressHaosButton(entityId: String, label: String) {
     haosClient.pressButton(entityId)
     showFeedback("已执行：$label")
@@ -1036,6 +1175,60 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         )
       }
     }
+
+    if (d.waterLeakAlerts.isNotEmpty()) {
+      val now = System.currentTimeMillis()
+      val prevLeak = prevWatchedEntityStates["_water_leak_hash"]
+      val curHash = d.waterLeakAlerts.joinToString(",")
+      prevWatchedEntityStates["_water_leak_hash"] = curHash
+      if (curHash != prevLeak && (now - (lastRuleFiredMs["_water_leak"] ?: 0L)) >= 120_000L) {
+        lastRuleFiredMs["_water_leak"] = now
+        triggerHomeAlert(
+          title = "🚨 紧急水浸告警：${d.waterLeakAlerts.joinToString("、")}",
+          detail = "检测到地面水浸，请立即检查厨房或阳台阀门与排水",
+          severity = "urgent",
+          speakWith = d.speakers.map { it.entityId }
+        )
+      }
+    }
+
+    evaluateUserApplianceRules(d)
+  }
+
+  private fun evaluateUserApplianceRules(d: HaosOverview) {
+    val rules = _uiState.value.applianceRules
+    if (rules.isEmpty()) return
+    val now = System.currentTimeMillis()
+    rules.filter { it.enabled && it.triggerType != "timer_countdown" && it.watchEntityId.isNotBlank() }.forEach { rule ->
+      val curVal = d.entityStates[rule.watchEntityId]?.trim() ?: return@forEach
+      if (curVal == "unavailable" || curVal == "unknown") return@forEach
+      val stateKey = "${rule.id}|${rule.watchEntityId}"
+      val prevVal = prevWatchedEntityStates.put(stateKey, curVal)
+      if (prevVal == null || prevVal == curVal) return@forEach
+
+      val matched = when (rule.triggerType) {
+        "state_match" -> rule.triggerValue.isBlank() || curVal.equals(rule.triggerValue, ignoreCase = true)
+        "state_become_idle" -> {
+          val runSet = setOf("on", "washing", "rinsing", "spinning", "drying", "busy", "running", "cooking")
+          val idleSet = setOf("off", "idle", "standby", "finish", "finished", "close")
+          prevVal.lowercase() in runSet && curVal.lowercase() in idleSet
+        }
+        "numeric_gte" -> {
+          val thresh = rule.triggerValue.toDoubleOrNull()
+          val prevNum = prevVal.toDoubleOrNull()
+          val curNum = curVal.toDoubleOrNull()
+          thresh != null && curNum != null && curNum >= thresh && (prevNum == null || prevNum < thresh)
+        }
+        else -> false
+      }
+      if (matched) {
+        val lastFired = lastRuleFiredMs[rule.id] ?: 0L
+        if (now - lastFired >= 60_000L) {
+          lastRuleFiredMs[rule.id] = now
+          fireApplianceRuleAction(rule)
+        }
+      }
+    }
   }
 
   private fun triggerHomeAlert(title: String, detail: String, severity: String, speakWith: List<String>) {
@@ -1055,6 +1248,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
     val count = haosClient.speakText(entityIds, clean)
     showFeedback(if (count > 0) "已向 $count 台小爱音箱播报：$clean" else "未找到可用的小爱音箱播报实体")
+  }
+
+  fun executeXiaoAiDirective(entityIds: List<String>, directive: String) {
+    val clean = directive.trim()
+    if (clean.isEmpty()) {
+      showFeedback("请输入要让小爱执行的指令文本")
+      return
+    }
+    val count = haosClient.executeTextDirective(entityIds, clean)
+    showFeedback(if (count > 0) "已下发小爱语音指令：$clean" else "未找到可用小爱音箱")
   }
 
   fun turnOffHaosEntities(entityIds: List<String>, label: String) {
@@ -1091,6 +1294,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun toggleGuestLock(enabled: Boolean) {
     updateConfig(_uiState.value.config.copy(guestLockEnabled = enabled))
     showFeedback(if (enabled) "已开启壁挂访客只读锁（隐藏高级设置与删除操作）" else "已解除壁挂访客只读锁")
+  }
+
+  fun updateUiScale(scale: Float) {
+    val clamped = scale.coerceIn(0.72f, 1.35f)
+    updateConfig(_uiState.value.config.copy(uiScale = clamped))
   }
 
   fun startQuickTimer(minutes: Int, label: String) {

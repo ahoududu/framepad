@@ -10,9 +10,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,10 +84,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.framepad.data.calendar.AgendaEvent
@@ -114,16 +119,19 @@ internal val FrameTextPrimary = Color(0xFFF1F5F9)
 internal val FrameTextMuted = Color(0xFF94A3B8)
 
 internal enum class DashboardDetailTarget {
-  PC, PVE, OMV, CALENDAR, HAOS, FLOORPLAN_LIGHTS, WEATHER, TEMP_HISTORY, ENERGY, PHOTO, BRIGHTNESS, WEB_CONFIG
+  PC, PVE, OMV, CALENDAR, HAOS, FLOORPLAN_LIGHTS, WEATHER, TEMP_HISTORY, ENERGY, APPLIANCES, PHOTO, BRIGHTNESS, WEB_CONFIG
 }
 
 internal data class WidgetCallbacks(
   val onOpenDetail: (DashboardDetailTarget) -> Unit,
+  val onOpenApplianceCategory: (String) -> Unit = {},
+  val onOpenOmvSection: (String) -> Unit = { onOpenDetail(DashboardDetailTarget.OMV) },
   val onOpenSettings: (Int) -> Unit,
   val onSendPcCommand: (String, Int?) -> Unit,
   val onSendWol: () -> Unit,
   val onToggleHaosEntity: (String) -> Unit,
   val onSetHaosNumberValue: (String, Int) -> Unit,
+  val onSetHaosEntitySwitch: (String, Boolean, String) -> Unit = { _, _, _ -> },
   val onPressHaosButton: (String, String) -> Unit,
   val onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   val onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
@@ -313,9 +321,15 @@ private fun FloatingAnchorSlot(
   val activeIndex = (((autoOffset + manualOffset) % widgets.size) + widgets.size) % widgets.size
   val activeWidget = widgets[activeIndex]
   val floatingStyle = FloatingStyle(bgColor = glassBg, borderColor = glassBorder)
+  val cardScale = state.config.floatingCardScale.coerceIn(0.80f, 1.30f)
+  val curDensity = LocalDensity.current
+  val slotDensity = remember(curDensity, cardScale) {
+    Density(density = curDensity.density * cardScale, fontScale = curDensity.fontScale)
+  }
 
   Box(modifier = modifier, contentAlignment = alignment) {
-    Column(
+    CompositionLocalProvider(LocalDensity provides slotDensity) {
+      Column(
       verticalArrangement = Arrangement.spacedBy(4.dp),
       horizontalAlignment = if (alignment == Alignment.TopEnd || alignment == Alignment.BottomEnd) Alignment.End else Alignment.Start
     ) {
@@ -350,12 +364,13 @@ private fun FloatingAnchorSlot(
         label = "floating_slot_${anchor.name}"
       ) { widget ->
         Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
-          DashboardWidgetCard(
-            type = widget,
-            state = state,
-            callbacks = callbacks,
-            floatingStyle = floatingStyle
-          )
+            DashboardWidgetCard(
+              type = widget,
+              state = state,
+              callbacks = callbacks,
+              floatingStyle = floatingStyle
+            )
+          }
         }
       }
     }
@@ -380,6 +395,8 @@ private fun DashboardWidgetCard(
       floatingStyle = floatingStyle,
       onOpenWeather = { callbacks.onOpenDetail(DashboardDetailTarget.WEATHER) },
       onOpenTempHistory = { callbacks.onOpenDetail(DashboardDetailTarget.TEMP_HISTORY) },
+      onOpenCalendar = { callbacks.onOpenDetail(DashboardDetailTarget.CALENDAR) },
+      onOpenSpaces = { callbacks.onOpenApplianceCategory("spaces") },
       onClick = { callbacks.onOpenDetail(DashboardDetailTarget.BRIGHTNESS) }
     )
     DashboardWidgetType.CALENDAR_AGENDA -> CalendarAgendaWidget(
@@ -421,7 +438,7 @@ private fun DashboardWidgetCard(
       floatingStyle = floatingStyle,
       onClick = {
         if (state.omvState is SourceState.Unconfigured) callbacks.onOpenSettings(0)
-        else callbacks.onOpenDetail(DashboardDetailTarget.OMV)
+        else callbacks.onOpenOmvSection("all")
       }
     )
     DashboardWidgetType.NAS_TEMPS -> NasTempsWidget(
@@ -429,7 +446,7 @@ private fun DashboardWidgetCard(
       floatingStyle = floatingStyle,
       onClick = {
         if (state.omvState is SourceState.Unconfigured) callbacks.onOpenSettings(0)
-        else callbacks.onOpenDetail(DashboardDetailTarget.OMV)
+        else callbacks.onOpenOmvSection("temps")
       }
     )
     DashboardWidgetType.NAS_VOLUMES -> NasVolumesWidget(
@@ -437,12 +454,13 @@ private fun DashboardWidgetCard(
       floatingStyle = floatingStyle,
       onClick = {
         if (state.omvState is SourceState.Unconfigured) callbacks.onOpenSettings(0)
-        else callbacks.onOpenDetail(DashboardDetailTarget.OMV)
+        else callbacks.onOpenOmvSection("volumes")
       }
     )
     DashboardWidgetType.HAOS_ENV -> HaosWidget(
       uiState = state,
       floatingStyle = floatingStyle,
+      callbacks = callbacks,
       onToggleEntity = callbacks.onToggleHaosEntity,
       onClick = {
         if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
@@ -461,10 +479,13 @@ private fun DashboardWidgetCard(
       uiState = state,
       floatingStyle = floatingStyle,
       onSetHaosNumberValue = callbacks.onSetHaosNumberValue,
+      onSetHaosEntitySwitch = callbacks.onSetHaosEntitySwitch,
       onPressHaosButton = callbacks.onPressHaosButton,
+      onToggleHaosEntity = callbacks.onToggleHaosEntity,
+      onOpenApplianceDetail = callbacks.onOpenApplianceCategory,
       onClick = {
         if (state.haosState is SourceState.Unconfigured) callbacks.onOpenSettings(3)
-        else callbacks.onOpenDetail(DashboardDetailTarget.HAOS)
+        else callbacks.onOpenApplianceCategory("heater")
       }
     )
   }
@@ -494,11 +515,14 @@ private fun ClockAndEnvironmentWidget(
   floatingStyle: FloatingStyle?,
   onOpenWeather: () -> Unit,
   onOpenTempHistory: () -> Unit,
+  onOpenCalendar: () -> Unit = {},
+  onOpenSpaces: () -> Unit = {},
   onClick: () -> Unit
 ) {
   val haosData = (state.haosState as? SourceState.Online)?.data
   val brightText = state.manualBrightnessOverride?.let { "手动 ${(it * 100).toInt()}%" }
     ?: state.brightnessDecision.periodLabel
+  val haptic = LocalHapticFeedback.current
 
   WidgetShell(
     accentColor = FrameAccentBlue,
@@ -518,15 +542,26 @@ private fun ClockAndEnvironmentWidget(
           fontWeight = FontWeight.Bold,
           letterSpacing = 1.sp
         )
-        Text(
-          text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText}",
-          color = FrameTextMuted,
-          fontSize = 11.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        state.clock.festivalOrTerm?.let { fest ->
-          Text(fest, color = FrameAccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Column(
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onOpenCalendar()
+            }
+            .padding(vertical = 1.dp, horizontal = 2.dp),
+          verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+          Text(
+            text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText} ›",
+            color = FrameTextMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          state.clock.festivalOrTerm?.let { fest ->
+            Text(fest, color = FrameAccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
         }
         haosData?.weatherSummary?.let { w ->
           Surface(
@@ -570,11 +605,20 @@ private fun ClockAndEnvironmentWidget(
           val m = state.timerRemainingSec / 60
           val s = state.timerRemainingSec % 60
           val urgent = state.timerRemainingSec <= 10
-          BreathingStatusPill(
-            text = String.format(Locale.US, "⏰ %s %02d:%02d", state.timerLabel.ifBlank { "计时" }, m, s),
-            color = if (urgent) FrameAccentRed else FrameAccentAmber,
-            pulse = true
-          )
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(999.dp))
+              .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenCalendar()
+              }
+          ) {
+            BreathingStatusPill(
+              text = String.format(Locale.US, "⏰ %s %02d:%02d", state.timerLabel.ifBlank { "计时" }, m, s),
+              color = if (urgent) FrameAccentRed else FrameAccentAmber,
+              pulse = true
+            )
+          }
         }
         if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null || haosData.outdoorTempC != null)) {
           Surface(
@@ -603,16 +647,39 @@ private fun ClockAndEnvironmentWidget(
           }
         }
         if (haosData != null && haosData.securityAlerts.isNotEmpty()) {
-          Text(
-            text = "⚠ ${haosData.securityAlerts.first()}",
-            color = FrameAccentAmber,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
+          Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = FrameAccentAmber.copy(alpha = 0.16f),
+            border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
+            modifier = Modifier
+              .clip(RoundedCornerShape(6.dp))
+              .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenSpaces()
+              }
+          ) {
+            Text(
+              text = "⚠ ${haosData.securityAlerts.first()} ›",
+              color = FrameAccentAmber,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+          }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onClick()
+            }
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
           Icon(
             Icons.Outlined.BatteryChargingFull,
             contentDescription = null,
@@ -620,7 +687,7 @@ private fun ClockAndEnvironmentWidget(
             modifier = Modifier.size(13.dp)
           )
           val pctTxt = if (state.battery.levelPercent >= 0) "${state.battery.levelPercent}% · " else ""
-          Text(text = "$pctTxt$brightText", color = FrameTextMuted, fontSize = 11.sp)
+          Text(text = "$pctTxt$brightText ›", color = FrameTextMuted, fontSize = 11.sp)
         }
       }
     }
@@ -992,7 +1059,22 @@ private fun CalendarAgendaWidget(
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
               Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(RoundedCornerShape(6.dp))
+                  .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedDate = ev.date
+                    inlineMonth = YearMonth.from(ev.date)
+                    if (ev.isCustom) {
+                      editingEventId = ev.id
+                      quickTitle = ev.baseTitle
+                      quickTime = ev.timeLabel
+                      quickRepeatRule = ev.repeatRule
+                      showQuickAdd = true
+                    }
+                  }
+                  .padding(vertical = 2.dp, horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
@@ -1437,16 +1519,19 @@ private fun NasVolumesWidget(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HaosWidget(
   uiState: DashboardUiState,
   floatingStyle: FloatingStyle?,
+  callbacks: WidgetCallbacks,
   onToggleEntity: (String) -> Unit,
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
     is SourceState.Online -> {
       val d = state.data
+      val haptic = LocalHapticFeedback.current
       WidgetShell(accentColor = FrameAccentBlue, floatingStyle = floatingStyle, onClick = onClick) {
         Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1459,7 +1544,16 @@ private fun HaosWidget(
               false -> "无人待机"
               null -> "${d.controls.size} 个设备"
             }
-            BreathingStatusPill(occTxt, if (d.isOccupied == true) FrameAccentGreen else FrameAccentBlue)
+            Box(
+              modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  callbacks.onOpenApplianceCategory("spaces")
+                }
+            ) {
+              BreathingStatusPill(occTxt, if (d.isOccupied == true) FrameAccentGreen else FrameAccentBlue)
+            }
           }
           val envLine = listOfNotNull(
             d.indoorTempC?.let { "室内 $it" },
@@ -1467,33 +1561,118 @@ private fun HaosWidget(
             d.outdoorTempC?.let { "室外 $it" }
           ).joinToString("  ·  ")
           if (envLine.isNotEmpty()) {
-            Text(envLine, color = FrameTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  callbacks.onOpenDetail(DashboardDetailTarget.TEMP_HISTORY)
+                }
+                .padding(vertical = 1.dp, horizontal = 2.dp)
+            ) {
+              Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = FrameAccentBlue, modifier = Modifier.size(13.dp))
+              Text("$envLine ›", color = FrameTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+          }
+          val occupiedNames = remember(d.spaceZones) {
+            d.spaceZones.filter { it.occupied == true }.map { it.name }
+          }
+          if (occupiedNames.isNotEmpty() || d.waterLeakAlerts.isNotEmpty()) {
+            val statusLine = if (d.waterLeakAlerts.isNotEmpty()) {
+              "🚨 水浸告警：${d.waterLeakAlerts.joinToString("、")}"
+            } else {
+              "🟢 正在有人：${occupiedNames.take(5).joinToString(" · ")} ›"
+            }
+            Text(
+              text = statusLine,
+              color = if (d.waterLeakAlerts.isNotEmpty()) FrameAccentRed else FrameAccentGreen,
+              fontSize = 10.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  callbacks.onOpenApplianceCategory("spaces")
+                }
+                .padding(vertical = 1.dp)
+            )
           }
           if (d.securityAlerts.isNotEmpty()) {
             Text(
-              text = "⚠ 安防提醒：${d.securityAlerts.joinToString(" · ")}",
+              text = "⚠ 安防提醒：${d.securityAlerts.joinToString(" · ")} ›",
               color = FrameAccentAmber,
               fontSize = 10.sp,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  callbacks.onOpenApplianceCategory("spaces")
+                }
+                .padding(vertical = 1.dp)
             )
           }
           if (d.controls.isNotEmpty()) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               d.controls.take(6).forEach { entity ->
-                val icon = if (entity.domain == "light") Icons.Outlined.Lightbulb else Icons.Outlined.PowerSettingsNew
-                val extra = entity.extraLabel?.let { " ($it)" }.orEmpty()
-                FilterChip(
-                  selected = entity.isActive,
-                  onClick = { onToggleEntity(entity.entityId) },
-                  leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                  label = { Text("${entity.friendlyName}$extra", fontSize = 11.sp, maxLines = 1) },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = FrameAccentBlue.copy(alpha = 0.24f),
-                    selectedLabelColor = FrameAccentBlue,
-                    selectedLeadingIconColor = FrameAccentBlue
+                val activeCol = when {
+                  entity.domain == "climate" -> FrameAccentBlue
+                  entity.domain == "light" -> FrameAccentAmber
+                  else -> FrameAccentGreen
+                }
+                val cleanName = compactHaosDisplayName(entity.friendlyName)
+                val extra = entity.extraLabel?.let { " · $it" }.orEmpty()
+                Surface(
+                  shape = RoundedCornerShape(9.dp),
+                  color = if (entity.isActive) activeCol.copy(alpha = 0.20f) else Color(0xFF141E32),
+                  border = BorderStroke(0.75.dp, if (entity.isActive) activeCol.copy(alpha = 0.8f) else FrameCardBorder),
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .combinedClickable(
+                      onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleEntity(entity.entityId)
+                      },
+                      onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        when (entity.domain) {
+                          "climate" -> callbacks.onOpenApplianceCategory("climate")
+                          "fan" -> callbacks.onOpenApplianceCategory("printer_env")
+                          else -> callbacks.onOpenDetail(DashboardDetailTarget.HAOS)
+                        }
+                      }
+                    )
+                ) {
+                  Text(
+                    text = "$cleanName$extra",
+                    fontSize = 11.sp,
+                    fontWeight = if (entity.isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (entity.isActive) activeCol else FrameTextPrimary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                   )
-                )
+                }
+              }
+            }
+          }
+          Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(
+              "spaces" to "🏡 空间",
+              "climate" to "🌡 空调",
+              "heater" to "🔥 热水",
+              "washer" to "🧺 洗衣",
+              "yuba" to "♨ 浴霸",
+              "kitchen_stove" to "🍳 灶烟",
+              "printer_env" to "📷 监控·插座",
+              "rules" to "🎙 小爱·情景"
+            ).forEach { (cat, lbl) ->
+              ApplianceMiniPill(text = lbl, accent = FrameAccentBlue) {
+                callbacks.onOpenApplianceCategory(cat)
               }
             }
           }
@@ -1665,7 +1844,10 @@ private fun HomeAppliancesWidget(
   uiState: DashboardUiState,
   floatingStyle: FloatingStyle?,
   onSetHaosNumberValue: (String, Int) -> Unit,
+  onSetHaosEntitySwitch: (String, Boolean, String) -> Unit,
   onPressHaosButton: (String, String) -> Unit,
+  onToggleHaosEntity: (String) -> Unit,
+  onOpenApplianceDetail: (String) -> Unit,
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
@@ -1674,6 +1856,8 @@ private fun HomeAppliancesWidget(
       val items = apSummary?.items.orEmpty()
       val activeCount = items.count { it.isActive }
       val accent = if (apSummary?.networkHealthy == false) FrameAccentRed else if (activeCount > 0) FrameAccentAmber else FrameAccentBlue
+      val interactiveCats = setOf("heater", "washer", "yuba", "kitchen_stove")
+      val haptic = LocalHapticFeedback.current
       WidgetShell(accentColor = accent, floatingStyle = floatingStyle, onClick = onClick) {
         Column(
           modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -1686,7 +1870,7 @@ private fun HomeAppliancesWidget(
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               Icon(Icons.Outlined.Home, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-              Text("家电 · 网络 · UPS", color = FrameTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Text("家电精控 · 联动 · UPS", color = FrameTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             BreathingStatusPill(
               text = if (activeCount > 0) "${activeCount} 项运行中" else "${items.size} 项就绪",
@@ -1696,106 +1880,179 @@ private fun HomeAppliancesWidget(
           }
           apSummary?.networkStatusText?.let { netTxt ->
             Text(
-              text = "🌐 网关路由：$netTxt",
+              text = "🌐 网关路由：$netTxt ›",
               color = if (apSummary.networkHealthy) FrameAccentGreen else FrameAccentAmber,
               fontSize = 10.sp,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onOpenApplianceDetail("spaces")
+                }
+                .padding(vertical = 1.dp)
+            )
+          }
+          val activeRulesCount = uiState.applianceRules.count { it.enabled }
+          if (activeRulesCount > 0) {
+            Text(
+              text = "🎙 已激活 $activeRulesCount 条小爱智能联动 ›",
+              color = FrameAccentBlue,
+              fontSize = 10.sp,
+              maxLines = 1,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onOpenApplianceDetail("rules")
+                }
+                .padding(vertical = 1.dp)
             )
           }
           if (items.isEmpty()) {
-            Text("暂未发现洗衣机/热水器/打印机/UPS 实体", color = FrameTextMuted, fontSize = 11.sp)
+            Text("暂未发现热水器/洗衣机/浴霸/净烟机/UPS 实体", color = FrameTextMuted, fontSize = 11.sp)
           } else {
             items.forEach { ap ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(ap.title, color = FrameTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                  if (ap.detailText.isNotBlank()) {
-                    Text(ap.detailText, color = FrameTextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  }
-                }
-                Text(
-                  text = ap.statusText,
-                  color = if (ap.isActive) FrameAccentAmber else FrameAccentGreen,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1
-                )
+              val mappedTab = when (ap.category) {
+                "printer" -> "printer_env"
+                "ups" -> "spaces"
+                in interactiveCats -> ap.category
+                else -> null
               }
-              val haptic = LocalHapticFeedback.current
-              if (ap.category == "heater" && !ap.tempNumberEntityId.isNullOrBlank()) {
-                Row(
-                  horizontalArrangement = Arrangement.spacedBy(5.dp),
-                  modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 2.dp)
-                ) {
-                  listOf(40, 42, 45, 48).forEach { deg ->
-                    val selected = ap.targetTempC == deg
-                    Surface(
-                      shape = RoundedCornerShape(8.dp),
-                      color = if (selected) FrameAccentAmber.copy(alpha = 0.22f) else Color(0xFF151F33),
-                      border = BorderStroke(0.7.dp, if (selected) FrameAccentAmber else FrameCardBorder),
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                          onSetHaosNumberValue(ap.tempNumberEntityId, deg)
-                        }
-                    ) {
-                      Text(
-                        text = "${deg}°C",
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) FrameAccentAmber else FrameTextPrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                      )
+              val isRich = mappedTab != null
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isRich) Color(0xFF10192D) else Color.Transparent,
+                border = if (isRich) BorderStroke(0.6.dp, FrameCardBorder.copy(alpha = 0.7f)) else null,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = isRich) {
+                    if (mappedTab != null) {
+                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      onOpenApplianceDetail(mappedTab)
                     }
                   }
-                }
-              } else if (ap.category == "washer" && (!ap.pauseButtonEntityId.isNullOrBlank() || !ap.startButtonEntityId.isNullOrBlank())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)) {
-                  if (ap.isActive && !ap.pauseButtonEntityId.isNullOrBlank()) {
-                    Surface(
-                      shape = RoundedCornerShape(8.dp),
-                      color = FrameAccentAmber.copy(alpha = 0.16f),
-                      border = BorderStroke(0.7.dp, FrameAccentAmber.copy(alpha = 0.7f)),
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = if (isRich) 8.dp else 0.dp, vertical = if (isRich) 6.dp else 1.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(ap.title, color = FrameTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        if (isRich) {
+                          Text("详控 ›", color = FrameAccentBlue, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        }
+                      }
+                      if (ap.detailText.isNotBlank()) {
+                        Text(ap.detailText, color = FrameTextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      }
+                    }
+                    Text(
+                      text = ap.statusText,
+                      color = if (ap.isActive) FrameAccentAmber else FrameAccentGreen,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1
+                    )
+                  }
+                  if (ap.category == "heater" && !ap.tempNumberEntityId.isNullOrBlank()) {
+                    val curDeg = ap.targetTempC ?: 42
+                    Row(
+                      horizontalArrangement = Arrangement.spacedBy(5.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                      ApplianceMiniPill(text = "-1°", accent = FrameAccentBlue) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetHaosNumberValue(ap.tempNumberEntityId, (curDeg - 1).coerceIn(32, 60))
+                      }
+                      Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = FrameAccentAmber.copy(alpha = 0.2f),
+                        border = BorderStroke(0.7.dp, FrameAccentAmber),
+                        modifier = Modifier
+                          .clip(RoundedCornerShape(8.dp))
+                          .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenApplianceDetail("heater")
+                          }
+                      ) {
+                        Text(
+                          text = "${curDeg}°C · 调温/模式",
+                          fontSize = 10.sp,
+                          fontWeight = FontWeight.Bold,
+                          color = FrameAccentAmber,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                      }
+                      ApplianceMiniPill(text = "+1°", accent = FrameAccentAmber) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetHaosNumberValue(ap.tempNumberEntityId, (curDeg + 1).coerceIn(32, 60))
+                      }
+                    }
+                  } else if (ap.category == "washer" && (!ap.pauseButtonEntityId.isNullOrBlank() || !ap.startButtonEntityId.isNullOrBlank())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                      if (ap.isActive && !ap.pauseButtonEntityId.isNullOrBlank()) {
+                        ApplianceMiniPill(text = "⏸ 暂停", accent = FrameAccentAmber) {
                           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                           onPressHaosButton(ap.pauseButtonEntityId, "暂停洗衣")
                         }
-                    ) {
-                      Text(
-                        text = "⏸ 暂停洗衣",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FrameAccentAmber,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                      )
-                    }
-                  } else if (!ap.isActive && !ap.startButtonEntityId.isNullOrBlank()) {
-                    Surface(
-                      shape = RoundedCornerShape(8.dp),
-                      color = FrameAccentGreen.copy(alpha = 0.16f),
-                      border = BorderStroke(0.7.dp, FrameAccentGreen.copy(alpha = 0.7f)),
-                      modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
+                      } else if (!ap.isActive && !ap.startButtonEntityId.isNullOrBlank()) {
+                        ApplianceMiniPill(text = "▶ 开始", accent = FrameAccentGreen) {
                           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                           onPressHaosButton(ap.startButtonEntityId, "开始洗衣")
                         }
-                    ) {
-                      Text(
-                        text = "▶ 开始洗涤",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = FrameAccentGreen,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                      )
+                      }
+                      ApplianceMiniPill(text = "⚙ 程序/小爱提醒", accent = FrameAccentBlue) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenApplianceDetail("washer")
+                      }
+                    }
+                  } else if (ap.category == "yuba") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                      ap.lightEntityId?.let { lid ->
+                        ApplianceMiniPill(text = "💡 照明", accent = FrameAccentAmber) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onToggleHaosEntity(lid)
+                        }
+                      }
+                      ap.switchEntityId?.let { hid ->
+                        ApplianceMiniPill(text = "♨ 暖风/开关", accent = FrameAccentBlue) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onToggleHaosEntity(hid)
+                        }
+                      }
+                      ApplianceMiniPill(text = "吹风/换气/定时", accent = FrameAccentGreen) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenApplianceDetail("yuba")
+                      }
+                    }
+                  } else if (ap.category == "kitchen_stove") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                      ap.switchEntityId?.let { sid ->
+                        ApplianceMiniPill(text = "💨 烟机", accent = FrameAccentBlue) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onToggleHaosEntity(sid)
+                        }
+                      }
+                      ap.lightEntityId?.let { lid ->
+                        ApplianceMiniPill(text = "💡 照明", accent = FrameAccentAmber) {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          onToggleHaosEntity(lid)
+                        }
+                      }
+                      ApplianceMiniPill(text = "风速/灶具/提醒", accent = FrameAccentGreen) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenApplianceDetail("kitchen_stove")
+                      }
                     }
                   }
                 }
@@ -1810,10 +2067,42 @@ private fun HomeAppliancesWidget(
       icon = Icons.Outlined.Home,
       accent = FrameAccentBlue,
       badge = if (state is SourceState.Offline) "离线" else "未配置",
-      subtitle = "接入 HAOS 后自动汇总洗衣机、热水器、3D打印机、路由器与 UPS",
+      subtitle = "接入 HAOS 后自动汇总热水器、洗衣机、浴霸、净烟机与 UPS",
       pulse = false,
       floatingStyle = floatingStyle,
       onClick = onClick
+    )
+  }
+}
+
+private fun compactHaosDisplayName(raw: String): String {
+  var s = raw.trim()
+  s = s.replace("客厅左开关 ", "").replace("客厅右开关 ", "").replace("走廊右开关 ", "")
+  s = s.replace(" 开关 按键", "").replace(" 开关 开关", "").replace(" 开关", "")
+  s = s.replace(" 灯", "").replace(" 空调", "").replace(" 中键", "").replace(" 左键", "").replace(" 右键", "")
+  return s.trim().ifBlank { raw }.take(10)
+}
+
+@Composable
+private fun ApplianceMiniPill(
+  text: String,
+  accent: Color,
+  onClick: () -> Unit
+) {
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = accent.copy(alpha = 0.14f),
+    border = BorderStroke(0.7.dp, accent.copy(alpha = 0.55f)),
+    modifier = Modifier
+      .clip(RoundedCornerShape(8.dp))
+      .clickable(onClick = onClick)
+  ) {
+    Text(
+      text = text,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.SemiBold,
+      color = accent,
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
     )
   }
 }

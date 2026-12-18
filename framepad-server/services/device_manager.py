@@ -52,6 +52,7 @@ FLOAT_RANGES = {
     "frameSplitRatio": (0.45, 0.70),
     "floatingBgAlpha": (0.15, 0.80),
     "floatingCardScale": (0.80, 1.30),
+    "uiScale": (0.72, 1.35),
 }
 ENUM_SETS = {
     "photoProtocol": {"WEBDAV", "IMMICH", "HTTP_INDEX", "LOCAL_DEVICE"},
@@ -71,7 +72,7 @@ BOOL_KEYS = {
 STR_KEYS = {
     "pcHost", "pcMacAddress", "pveBaseUrl", "pveNode", "pveToken", "omvBaseUrl", "omvWorkbenchUrl",
     "photoSourceUrl", "photoUsername", "photoPassword", "photoHiddenUrlsJson", "photoFavoritesJson",
-    "photoFilterText", "icsUrl", "customEventsJson", "haosBaseUrl", "haosToken", "haosEntityIds",
+    "photoFilterText", "icsUrl", "customEventsJson", "applianceRulesJson", "haosBaseUrl", "haosToken", "haosEntityIds",
     "haosTempEntityId", "haosHumidityEntityId", "haosOutdoorTempEntityId", "haosWeatherEntityId",
     "haosOccupancyEntityId", "haosDoorbellEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "stackedWidgetOrderCsv",
     "floatingTopLeftCsv", "floatingTopRightCsv", "floatingBottomLeftCsv", "floatingBottomRightCsv",
