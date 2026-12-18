@@ -142,6 +142,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastBatteryActionMs = 0L
   private var cachedIcsEvents: List<AgendaEvent> = emptyList()
   private var consecutivePhotoErrors = 0
+  private var lastPhotoErrorToastMs = 0L
   private var manualNightClockOverride: Boolean? = null
   private var manualOverrideNightWindow: Boolean? = null
   private var unoccupiedSinceMs: Long? = null
@@ -334,8 +335,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           lib = _uiState.value.photoLibrary
         } else {
           _uiState.update { it.copy(photoLibrary = lib, photoIndex = 0) }
-          delay(5_000L)
-          if (isActive) {
+          var retryDelayMs = 5_000L
+          while (isActive && lib.items.isEmpty()) {
+            delay(retryDelayMs)
+            if (!isActive) break
             lib = photoClient.loadCatalog(
               protocol = cfg.photoProtocol,
               baseUrl = cfg.photoSourceUrl,
@@ -345,6 +348,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               includeVideos = cfg.photoIncludeVideos,
               localScanner = { LocalPhotoScanner.scan(getApplication()) }
             )
+            if (lib.items.isEmpty()) {
+              _uiState.update { it.copy(photoLibrary = lib) }
+              retryDelayMs = (retryDelayMs + 5_000L).coerceAtMost(30_000L)
+            }
           }
         }
       }
@@ -636,7 +643,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     if (consecutivePhotoErrors <= size.coerceAtMost(5)) {
       _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % size) }
     } else {
-      showFeedback("多张照片加载失败，请检查网络或照片源配置")
+      val now = System.currentTimeMillis()
+      if (now - lastPhotoErrorToastMs >= 180_000L) {
+        lastPhotoErrorToastMs = now
+        showFeedback("多张照片加载失败，请检查网络或照片源配置")
+      }
     }
   }
 
