@@ -244,6 +244,7 @@ fun DashboardScreen(
   state: DashboardUiState,
   onRefresh: () -> Unit,
   onRescanPhotos: () -> Unit,
+  onLoadNextPhotoBatch: () -> Unit = {},
   onRunDiagnostics: () -> Unit,
   onSaveConfig: (com.framepad.data.settings.FramePadConfig) -> Unit,
   onTogglePureFrame: () -> Unit,
@@ -842,6 +843,7 @@ fun DashboardScreen(
         state = state,
         guestLocked = state.config.guestLockEnabled,
         onRescan = onRescanPhotos,
+        onLoadNextBatch = onLoadNextPhotoBatch,
         onToggleFavorite = onToggleFavoritePhoto,
         onSetFilter = onSetPhotoFilter,
         onLoadCities = onLoadCities,
@@ -5289,6 +5291,7 @@ private fun PhotoDetailModal(
   state: DashboardUiState,
   guestLocked: Boolean,
   onRescan: () -> Unit,
+  onLoadNextBatch: () -> Unit = {},
   onToggleFavorite: () -> Unit,
   onSetFilter: (String) -> Unit,
   onLoadCities: () -> Unit,
@@ -5427,6 +5430,7 @@ private fun PhotoDetailModal(
         if (!guestLocked && hiddenCount > 0) {
           TextButton(onClick = { onClearHidden(); onDismiss() }) { Text("清空屏蔽") }
         }
+        TextButton(onClick = { onLoadNextBatch(); onDismiss() }) { Text("换一批", color = AccentBlue) }
         TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫") }
         TextButton(onClick = onDismiss) { Text("关闭") }
       }

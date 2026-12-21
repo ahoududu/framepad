@@ -34,6 +34,7 @@ class PhotoSourceClient(
     sortOrder: PhotoSortOrder = PhotoSortOrder.SHUFFLE,
     includeVideos: Boolean = true,
     filterText: String = "",
+    clientId: String = "",
     localScanner: (() -> PhotoLibraryState)? = null
   ): PhotoLibraryState = withContext(Dispatchers.IO) {
     if (protocol == PhotoProtocol.LOCAL_DEVICE) {
@@ -58,7 +59,7 @@ class PhotoSourceClient(
       val state = when (protocol) {
         PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey, includeVideos)
         PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey, includeVideos)
-        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText)
+        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId)
         PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
       }
       applySort(state, sortOrder)
@@ -187,7 +188,8 @@ class PhotoSourceClient(
     user: String,
     pass: String,
     includeVideos: Boolean,
-    filterText: String = ""
+    filterText: String = "",
+    clientId: String = ""
   ): PhotoLibraryState {
     val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
     val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
@@ -210,12 +212,14 @@ class PhotoSourceClient(
       )
     }
 
-    val reqUrl = buildFilteredHttpIndexUrl(url, filterText)
+    val reqUrl = buildFilteredHttpIndexUrl(url, filterText, clientId)
     val reqBuilder = Request.Builder().url(reqUrl).get()
     auth?.let { reqBuilder.header("Authorization", it) }
     client.newCall(reqBuilder.build()).execute().use { resp ->
       if (!resp.isSuccessful) error("HTTP ${resp.code}")
       val contentType = resp.header("Content-Type").orEmpty()
+      val totalPhotosHdr = resp.header("X-FramePad-Total-Photos")?.toIntOrNull()
+      val deckProgHdr = resp.header("X-FramePad-Deck-Progress").orEmpty()
       val body = resp.body?.string().orEmpty()
       val items = mutableListOf<PhotoItem>()
       val parsedUri = runCatching { URI(url) }.getOrNull()
@@ -278,13 +282,18 @@ class PhotoSourceClient(
           }
       }
 
-      val distinct = items.distinctBy { it.url }.take(300)
+      val distinct = items.distinctBy { it.url }.take(1000)
       val vidCnt = distinct.count { it.mediaType == MediaType.VIDEO }
       val imgCnt = distinct.size - vidCnt
+      val totalSuffix = when {
+        totalPhotosHdr != null && deckProgHdr.isNotBlank() -> " · 全库 $totalPhotosHdr 照 (进度 $deckProgHdr)"
+        totalPhotosHdr != null -> " · 全库 $totalPhotosHdr 照"
+        else -> ""
+      }
       val msg = when {
         distinct.isEmpty() -> "未在 HTTP 索引中发现媒体文件"
-        vidCnt > 0 -> "已索引 $imgCnt 张照片 · $vidCnt 个视频"
-        else -> "HTTP 已索引 $imgCnt 张照片"
+        vidCnt > 0 -> "已抽选 $imgCnt 照 · $vidCnt 视频$totalSuffix"
+        else -> "已抽选 $imgCnt 张照片$totalSuffix"
       }
       return PhotoLibraryState(
         items = distinct,
@@ -410,34 +419,38 @@ class PhotoSourceClient(
     return candidates.toList()
   }
 
-  private fun buildFilteredHttpIndexUrl(baseUrl: String, filterText: String): String {
+  private fun buildFilteredHttpIndexUrl(baseUrl: String, filterText: String, clientId: String = ""): String {
     val cleanFilter = filterText.trim()
-    if (cleanFilter.isEmpty() ||
-      cleanFilter == "★" || cleanFilter == "⭐" || cleanFilter == "收藏" ||
-      cleanFilter.equals("fav", ignoreCase = true) ||
-      cleanFilter.equals("type:video", ignoreCase = true) || cleanFilter == "仅视频"
-    ) {
-      return baseUrl
-    }
     val lower = baseUrl.substringBefore('?').lowercase()
     val supportsQuery = lower.endsWith("photos.txt") || lower.endsWith("/framepad-photos")
     if (!supportsQuery) return baseUrl
-    val sep = if ('?' in baseUrl) '&' else '?'
-    return when {
-      isOnThisDayFilter(cleanFilter) -> {
-        val mmdd = LocalDate.now().format(DateTimeFormatter.ofPattern("MMdd"))
-        "$baseUrl${sep}mmdd=$mmdd"
-      }
-      cleanFilter.startsWith("loc:", ignoreCase = true) -> {
-        val loc = cleanFilter.substring(4).trim()
-        val enc = URLEncoder.encode(loc, "UTF-8")
-        "$baseUrl${sep}loc=$enc"
-      }
-      else -> {
-        val enc = URLEncoder.encode(cleanFilter, "UTF-8")
-        "$baseUrl${sep}q=$enc"
+    val params = mutableListOf<String>()
+    val cleanClient = clientId.trim().take(40)
+    if (cleanClient.isNotEmpty()) {
+      params.add("client=${URLEncoder.encode(cleanClient, "UTF-8")}")
+    }
+    val hasExplicitFilter = cleanFilter.isNotEmpty() &&
+      cleanFilter != "★" && cleanFilter != "⭐" && cleanFilter != "收藏" &&
+      !cleanFilter.equals("fav", ignoreCase = true) &&
+      !cleanFilter.equals("type:video", ignoreCase = true) && cleanFilter != "仅视频"
+    if (hasExplicitFilter) {
+      when {
+        isOnThisDayFilter(cleanFilter) -> {
+          val mmdd = LocalDate.now().format(DateTimeFormatter.ofPattern("MMdd"))
+          params.add("mmdd=$mmdd")
+        }
+        cleanFilter.startsWith("loc:", ignoreCase = true) -> {
+          val loc = cleanFilter.substring(4).trim()
+          params.add("loc=${URLEncoder.encode(loc, "UTF-8")}")
+        }
+        else -> {
+          params.add("q=${URLEncoder.encode(cleanFilter, "UTF-8")}")
+        }
       }
     }
+    if (params.isEmpty()) return baseUrl
+    val sep = if ('?' in baseUrl) '&' else '?'
+    return "$baseUrl$sep${params.joinToString("&")}"
   }
 
   suspend fun fetchCachedCities(sourceBaseUrl: String, headers: Map<String, String> = emptyMap()): List<CityFootprint> =

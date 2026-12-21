@@ -37,6 +37,8 @@ _KEY_LOCKS_GUARD = threading.Lock()
 _KEY_LOCKS: dict[str, threading.Lock] = {}
 _EVICT_LOCK = threading.Lock()
 _GEO_LOCK = threading.Lock()
+_DECK_LOCK = threading.Lock()
+_DECK_CACHE: dict[str, tuple[int, int, int]] = {}
 _LAST_EVICT_AT = 0.0
 _WARM_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
@@ -52,6 +54,9 @@ def _geo_db() -> sqlite3.Connection:
     )
     conn.execute(
         "CREATE TABLE IF NOT EXISTS bad_media (rel_path TEXT PRIMARY KEY, reason TEXT, updated_at REAL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS deck_state (deck_key TEXT PRIMARY KEY, seed INTEGER, cursor INTEGER, total INTEGER, updated_at REAL)"
     )
     for col in ("rel_path TEXT DEFAULT ''", "location_name TEXT DEFAULT ''"):
         try:
@@ -415,6 +420,51 @@ def lookup_paths_by_location(loc_query: str) -> set[str]:
                 return {str(r[0]) for r in rows if r[0]}
         except Exception:
             return set()
+
+
+def deal_shuffle_deck(entries: list[str], count: int, deck_key: str) -> tuple[list[str], int, int]:
+    """Deals the next `count` unseen items from a persistent per-client shuffled deck."""
+    total = len(entries)
+    if total == 0 or count <= 0:
+        return [], 0, total
+    take_n = min(count, total)
+    with _DECK_LOCK:
+        state = _DECK_CACHE.get(deck_key)
+        if state is None:
+            try:
+                with closing(_geo_db()) as conn:
+                    row = conn.execute(
+                        "SELECT seed, cursor, total FROM deck_state WHERE deck_key = ?",
+                        (deck_key,),
+                    ).fetchone()
+                    if row:
+                        state = (int(row[0]), int(row[1]), int(row[2]))
+            except Exception:
+                state = None
+
+        seed, cursor, prev_total = state if state else (0, 0, 0)
+        if seed <= 0 or prev_total != total or cursor >= total:
+            seed = random.SystemRandom().randint(1, 2_147_483_647)
+            cursor = 0
+
+        idx_list = list(range(total))
+        random.Random(seed).shuffle(idx_list)
+        chosen_idx = idx_list[cursor : cursor + take_n]
+        next_cursor = cursor + len(chosen_idx)
+
+        # If reaching the end cleanly and total > take_n, persist next_cursor >= total so next call reshuffles
+        _DECK_CACHE[deck_key] = (seed, next_cursor, total)
+        try:
+            with closing(_geo_db()) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO deck_state(deck_key, seed, cursor, total, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (deck_key, seed, next_cursor, total, time.time()),
+                )
+                conn.commit()
+        except Exception:
+            pass
+
+        return [entries[i] for i in chosen_idx], next_cursor, total
 
 
 def _record_bad_media(rel_norm: str, reason: str) -> None:
@@ -866,6 +916,13 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         q_filter = qs.get("q", [""])[0]
         mmdd_filter = qs.get("mmdd", [""])[0]
         loc_filter = qs.get("loc", [""])[0]
+        client_id = (
+            qs.get("client", [None])[0]
+            or self.headers.get("X-FramePad-Client")
+            or self.headers.get("X-Forwarded-For")
+            or self.client_address[0]
+            or "default"
+        ).split(",")[0].strip()[:48] or "default"
         bad_set = _load_bad_media_set()
         filtered_items = filter_catalog_entries(items, q_filter, mmdd_filter, loc_filter, bad_set)
         filtered_videos = filter_catalog_entries(videos, q_filter, mmdd_filter, loc_filter, None)
@@ -873,12 +930,17 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             v_target = 0
             p_target = limit
 
+        p_progress = ""
         if order in ("seq", "sequential"):
             sampled_p = filtered_items[:p_target]
             sampled_v = filtered_videos[:v_target]
+            p_progress = f"{len(sampled_p)}/{len(filtered_items)}"
         else:
-            sampled_p = random.sample(filtered_items, min(p_target, len(filtered_items))) if filtered_items and p_target > 0 else []
-            sampled_v = random.sample(filtered_videos, min(v_target, len(filtered_videos))) if filtered_videos and v_target > 0 else []
+            filt_sig = f"{q_filter}|{mmdd_filter}|{loc_filter}"
+            sampled_p, p_cursor, p_total = deal_shuffle_deck(filtered_items, p_target, f"{client_id}|p|{filt_sig}")
+            sampled_v, _, _ = deal_shuffle_deck(filtered_videos, v_target, f"{client_id}|v|{filt_sig}")
+            if p_total > 0:
+                p_progress = f"{p_cursor}/{p_total}"
 
         host = (
             self.headers.get("X-Forwarded-Host")
@@ -904,6 +966,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-FramePad-Total-Photos", str(len(filtered_items)))
+        self.send_header("X-FramePad-Total-Videos", str(len(filtered_videos)))
+        if p_progress:
+            self.send_header("X-FramePad-Deck-Progress", p_progress)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)

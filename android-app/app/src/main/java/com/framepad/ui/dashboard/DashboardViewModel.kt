@@ -28,6 +28,7 @@ import com.framepad.data.photo.MediaType
 import com.framepad.data.photo.PhotoItem
 import com.framepad.data.photo.PhotoLibraryState
 import com.framepad.data.photo.PhotoProtocol
+import com.framepad.data.photo.PhotoSortOrder
 import com.framepad.data.photo.PhotoSourceClient
 import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
@@ -173,6 +174,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastPollKey: String? = null
   private var lastPhotoKey: String? = null
   private var lastPhotoSourceKey: String? = null
+  private val recentPlayedLock = Any()
+  private val recentPlayedSet = LinkedHashSet<String>()
+  @Volatile
+  private var isRollingNextBatch = false
   private var lastIcsKey: String? = null
   private var lastSyncKey: String? = null
   private var prevWasherState: String? = null
@@ -356,10 +361,110 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  private fun resolvePhotoClientId(cfg: FramePadConfig): String =
+    cfg.serverDeviceId.ifBlank { android.os.Build.MODEL.orEmpty() }.ifBlank { "framepad" }
+
+  private fun recordPhotoShown(url: String?) {
+    if (url.isNullOrBlank()) return
+    synchronized(recentPlayedLock) {
+      recentPlayedSet.remove(url)
+      recentPlayedSet.add(url)
+      while (recentPlayedSet.size > 2500) {
+        val it = recentPlayedSet.iterator()
+        if (!it.hasNext()) break
+        it.next()
+        it.remove()
+      }
+    }
+  }
+
+  private fun applyCatalogFiltersAndEnrich(
+    cfg: FramePadConfig,
+    lib: PhotoLibraryState,
+    preferFresh: Boolean
+  ): Triple<PhotoLibraryState, List<String>, Int> {
+    val filterText = cfg.photoFilterText.trim()
+    val hiddenSet = decodeUrlSet(cfg.photoHiddenUrlsJson)
+    val favSet = decodeUrlSet(cfg.photoFavoritesJson)
+    var items = lib.items
+    var emptyMsg = lib.statusMessage
+    if (hiddenSet.isNotEmpty() && items.isNotEmpty()) {
+      items = items.filterNot { it.url in hiddenSet }
+      if (items.isEmpty()) emptyMsg = "媒体均已被本地屏蔽"
+    }
+    val groups = items
+      .map { it.subtitle.trim() }
+      .filter { it.isNotEmpty() }
+      .groupingBy { it }
+      .eachCount()
+      .entries
+      .sortedByDescending { it.value }
+      .map { it.key }
+      .take(12)
+    val totalVideoCount = items.count { it.mediaType == MediaType.VIDEO }
+
+    if (items.isNotEmpty() && filterText.isNotEmpty()) {
+      items = if (isFavoritesFilter(filterText)) {
+        val matched = items.filter { it.url in favSet }
+        if (matched.isEmpty()) emptyMsg = "收藏夹为空，点击照片上的 ★ 即可收藏"
+        matched
+      } else if (filterText.equals("type:video", ignoreCase = true) || filterText == "仅视频") {
+        val matched = items.filter { it.mediaType == MediaType.VIDEO }
+        if (matched.isEmpty()) emptyMsg = "当前媒体库中暂无视频文件"
+        matched
+      } else if (PhotoSourceClient.isOnThisDayFilter(filterText)) {
+        val today = java.time.LocalDate.now()
+        val mmddDash = String.format(java.util.Locale.US, "%02d-%02d", today.monthValue, today.dayOfMonth)
+        val mmddCompact = String.format(java.util.Locale.US, "%02d%02d", today.monthValue, today.dayOfMonth)
+        val matched = items.filter {
+          it.capturedAt.contains(mmddDash) ||
+            it.subtitle.contains(mmddDash) ||
+            it.url.contains(mmddCompact) ||
+            it.url.contains(mmddDash)
+        }
+        if (matched.isEmpty()) emptyMsg = "今日 ($mmddDash) 暂无历史同日照片"
+        matched
+      } else if (filterText.startsWith("loc:", ignoreCase = true)) {
+        val city = filterText.drop(4).trim()
+        val matched = if (city.isEmpty()) items else items.filter {
+          it.locationName.contains(city, ignoreCase = true) ||
+            it.subtitle.contains(city, ignoreCase = true) ||
+            it.url.contains(city, ignoreCase = true)
+        }
+        if (matched.isEmpty()) emptyMsg = "未找到拍摄于「$city」的照片"
+        matched
+      } else {
+        val matched = items.filter {
+          it.title.contains(filterText, ignoreCase = true) ||
+            it.subtitle.contains(filterText, ignoreCase = true) ||
+            it.url.contains(filterText, ignoreCase = true) ||
+            it.locationName.contains(filterText, ignoreCase = true) ||
+            it.capturedAt.contains(filterText, ignoreCase = true)
+        }
+        if (matched.isEmpty()) emptyMsg = "未找到匹配「$filterText」的媒体"
+        matched
+      }
+    }
+
+    if (preferFresh && items.size > 20) {
+      val unseen = synchronized(recentPlayedLock) {
+        items.filterNot { it.url in recentPlayedSet }
+      }
+      if (unseen.size >= 15) {
+        items = unseen
+      } else if (unseen.isNotEmpty()) {
+        val unseenSet = unseen.map { it.url }.toHashSet()
+        items = unseen + items.filterNot { it.url in unseenSet }
+      }
+    }
+    return Triple(lib.copy(items = enrichFromMetaCache(items), statusMessage = emptyMsg), groups, totalVideoCount)
+  }
+
   private fun restartPhotoLoop(cfg: FramePadConfig) {
     photoJob?.cancel()
     val filterText = cfg.photoFilterText.trim()
     val sourceKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIncludeVideos}|$filterText"
+    val clientId = resolvePhotoClientId(cfg)
     photoJob = viewModelScope.launch {
       var lib = photoClient.loadCatalog(
         protocol = cfg.photoProtocol,
@@ -369,6 +474,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         sortOrder = cfg.photoSortOrder,
         includeVideos = cfg.photoIncludeVideos,
         filterText = filterText,
+        clientId = clientId,
         localScanner = { LocalPhotoScanner.scan(getApplication()) }
       )
       if (lib.items.isEmpty() && lib.statusMessage.contains("失败") && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
@@ -388,6 +494,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               sortOrder = cfg.photoSortOrder,
               includeVideos = cfg.photoIncludeVideos,
               filterText = filterText,
+              clientId = clientId,
               localScanner = { LocalPhotoScanner.scan(getApplication()) }
             )
             if (lib.items.isEmpty()) {
@@ -397,81 +504,21 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           }
         }
       }
-      val hiddenSet = decodeUrlSet(cfg.photoHiddenUrlsJson)
-      val favSet = decodeUrlSet(cfg.photoFavoritesJson)
-      var items = lib.items
-      var emptyMsg = lib.statusMessage
-      if (hiddenSet.isNotEmpty() && items.isNotEmpty()) {
-        items = items.filterNot { it.url in hiddenSet }
-        if (items.isEmpty()) emptyMsg = "媒体均已被本地屏蔽"
-      }
-      val groups = items
-        .map { it.subtitle.trim() }
-        .filter { it.isNotEmpty() }
-        .groupingBy { it }
-        .eachCount()
-        .entries
-        .sortedByDescending { it.value }
-        .map { it.key }
-        .take(12)
-      val totalVideoCount = items.count { it.mediaType == MediaType.VIDEO }
-
-      if (items.isNotEmpty() && filterText.isNotEmpty()) {
-        items = if (isFavoritesFilter(filterText)) {
-          val matched = items.filter { it.url in favSet }
-          if (matched.isEmpty()) emptyMsg = "收藏夹为空，点击照片上的 ★ 即可收藏"
-          matched
-        } else if (filterText.equals("type:video", ignoreCase = true) || filterText == "仅视频") {
-          val matched = items.filter { it.mediaType == MediaType.VIDEO }
-          if (matched.isEmpty()) emptyMsg = "当前媒体库中暂无视频文件"
-          matched
-        } else if (PhotoSourceClient.isOnThisDayFilter(filterText)) {
-          val today = java.time.LocalDate.now()
-          val mmddDash = String.format(java.util.Locale.US, "%02d-%02d", today.monthValue, today.dayOfMonth)
-          val mmddCompact = String.format(java.util.Locale.US, "%02d%02d", today.monthValue, today.dayOfMonth)
-          val matched = items.filter {
-            it.capturedAt.contains(mmddDash) ||
-              it.subtitle.contains(mmddDash) ||
-              it.url.contains(mmddCompact) ||
-              it.url.contains(mmddDash)
-          }
-          if (matched.isEmpty()) emptyMsg = "今日 ($mmddDash) 暂无历史同日照片"
-          matched
-        } else if (filterText.startsWith("loc:", ignoreCase = true)) {
-          val city = filterText.drop(4).trim()
-          val matched = if (city.isEmpty()) items else items.filter {
-            it.locationName.contains(city, ignoreCase = true) ||
-              it.subtitle.contains(city, ignoreCase = true) ||
-              it.url.contains(city, ignoreCase = true)
-          }
-          if (matched.isEmpty()) emptyMsg = "未找到拍摄于「$city」的照片"
-          matched
-        } else {
-          val matched = items.filter {
-            it.title.contains(filterText, ignoreCase = true) ||
-              it.subtitle.contains(filterText, ignoreCase = true) ||
-              it.url.contains(filterText, ignoreCase = true) ||
-              it.locationName.contains(filterText, ignoreCase = true) ||
-              it.capturedAt.contains(filterText, ignoreCase = true)
-          }
-          if (matched.isEmpty()) emptyMsg = "未找到匹配「$filterText」的媒体"
-          matched
-        }
-      }
-      lib = lib.copy(items = enrichFromMetaCache(items), statusMessage = emptyMsg)
-      if (lib.items.isNotEmpty() || lastPhotoSourceKey != sourceKey) {
+      val (enrichedLib, groups, totalVideoCount) = applyCatalogFiltersAndEnrich(cfg, lib, preferFresh = true)
+      if (enrichedLib.items.isNotEmpty() || lastPhotoSourceKey != sourceKey) {
         lastPhotoSourceKey = sourceKey
         _uiState.update { cur ->
-          val keepIndex = if (lib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
-            cur.photoIndex.coerceIn(0, lib.items.size - 1)
+          val keepIndex = if (enrichedLib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
+            cur.photoIndex.coerceIn(0, enrichedLib.items.size - 1)
           } else 0
           cur.copy(
-            photoLibrary = lib,
+            photoLibrary = enrichedLib,
             photoIndex = keepIndex,
             availablePhotoGroups = groups,
             videoCount = totalVideoCount
           )
         }
+        recordPhotoShown(_uiState.value.currentPhoto?.url)
         scheduleMetaPrefetch()
       } else {
         _uiState.update { it.copy(availablePhotoGroups = groups, videoCount = totalVideoCount) }
@@ -486,6 +533,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         if (cur.photoIndex != lastObservedIdx) {
           lastObservedIdx = cur.photoIndex
           elapsedMs = 0L
+          recordPhotoShown(cur.currentPhoto?.url)
           scheduleMetaPrefetch()
           continue
         }
@@ -498,8 +546,62 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (elapsedMs >= limitMs) {
           elapsedMs = 0L
-          _uiState.update { it.copy(photoIndex = (it.photoIndex + 1) % it.photoLibrary.items.size) }
+          val total = cur.photoLibrary.items.size
+          val nextIdx = (cur.photoIndex + 1) % total
+          if (nextIdx == 0 && total >= 20 && cfg.photoSortOrder == PhotoSortOrder.SHUFFLE &&
+            cfg.photoProtocol in setOf(PhotoProtocol.HTTP_INDEX, PhotoProtocol.IMMICH)
+          ) {
+            loadNextPhotoBatch(silent = true)
+          } else {
+            _uiState.update { it.copy(photoIndex = nextIdx) }
+            recordPhotoShown(_uiState.value.currentPhoto?.url)
+          }
         }
+      }
+    }
+  }
+
+  fun loadNextPhotoBatch(silent: Boolean = false) {
+    if (isRollingNextBatch) return
+    val cfg = _uiState.value.config
+    if (cfg.photoProtocol == PhotoProtocol.LOCAL_DEVICE) {
+      refreshPhotosOnly()
+      return
+    }
+    isRollingNextBatch = true
+    viewModelScope.launch {
+      try {
+        val rawLib = photoClient.loadCatalog(
+          protocol = cfg.photoProtocol,
+          baseUrl = cfg.photoSourceUrl,
+          username = cfg.photoUsername,
+          passwordOrApiKey = cfg.photoPassword,
+          sortOrder = cfg.photoSortOrder,
+          includeVideos = cfg.photoIncludeVideos,
+          filterText = cfg.photoFilterText.trim(),
+          clientId = resolvePhotoClientId(cfg),
+          localScanner = null
+        )
+        val (enrichedLib, groups, totalVideoCount) = applyCatalogFiltersAndEnrich(cfg, rawLib, preferFresh = true)
+        if (enrichedLib.items.isNotEmpty()) {
+          _uiState.update { cur ->
+            cur.copy(
+              photoLibrary = enrichedLib,
+              photoIndex = 0,
+              availablePhotoGroups = groups,
+              videoCount = totalVideoCount
+            )
+          }
+          recordPhotoShown(_uiState.value.currentPhoto?.url)
+          scheduleMetaPrefetch()
+          if (!silent) {
+            showFeedback("🎲 已切至全新一批媒体（${enrichedLib.items.size} 项）")
+          }
+        } else if (!silent) {
+          showFeedback("未能获取下一批媒体，将继续当前轮播")
+        }
+      } finally {
+        isRollingNextBatch = false
       }
     }
   }
@@ -626,10 +728,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun stepPhoto(delta: Int) {
     if (delta == 0) return
     consecutivePhotoErrors = 0
-    val size = _uiState.value.photoLibrary.items.size
+    val st = _uiState.value
+    val cfg = st.config
+    val size = st.photoLibrary.items.size
     if (size > 0) {
+      val nextRaw = st.photoIndex + delta
+      if (delta > 0 && nextRaw >= size && size >= 20 && cfg.photoSortOrder == PhotoSortOrder.SHUFFLE &&
+        cfg.photoProtocol in setOf(PhotoProtocol.HTTP_INDEX, PhotoProtocol.IMMICH)
+      ) {
+        loadNextPhotoBatch(silent = true)
+        return
+      }
       val shift = ((delta % size) + size) % size
       _uiState.update { it.copy(photoIndex = (it.photoIndex + shift) % size) }
+      recordPhotoShown(_uiState.value.currentPhoto?.url)
       scheduleMetaPrefetch()
     } else {
       val shift = ((delta % 4) + 4) % 4

@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
           state = uiState,
           onRefresh = viewModel::refreshNow,
           onRescanPhotos = viewModel::refreshPhotosOnly,
+          onLoadNextPhotoBatch = { viewModel.loadNextPhotoBatch(silent = false) },
           onRunDiagnostics = viewModel::runDiagnostics,
           onSaveConfig = viewModel::updateConfig,
           onTogglePureFrame = viewModel::togglePureFrameMode,
