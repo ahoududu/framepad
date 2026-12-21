@@ -66,9 +66,11 @@ import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosPickerCategory
 import com.framepad.data.haos.HaosSelectableEntity
 import com.framepad.data.network.ProbeDiagnosticResult
+import com.framepad.data.photo.PhotoFrameStyle
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
+import com.framepad.data.photo.PhotoTransitionStyle
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
@@ -128,6 +130,19 @@ fun SettingsDialog(
   var photoFilterText by remember(config) { mutableStateOf(config.photoFilterText) }
   var photoAutoCollage by remember(config) { mutableStateOf(config.photoAutoCollage) }
   var photoPlayMotion by remember(config) { mutableStateOf(config.photoPlayMotion) }
+  var photoTransitionStyle by remember(config) { mutableStateOf(config.photoTransitionStyle) }
+  var photoFrameStyle by remember(config) { mutableStateOf(config.photoFrameStyle) }
+  var photoAmbientPalette by remember(config) { mutableStateOf(config.photoAmbientPalette) }
+  var photoFilterNonScenic by remember(config) { mutableStateOf(config.photoFilterNonScenic) }
+  var photoCollapseBursts by remember(config) { mutableStateOf(config.photoCollapseBursts) }
+  var photoOnThisDayWindowDays by remember(config) { mutableStateOf(config.photoOnThisDayWindowDays.toString()) }
+  var photoGuestSafeMode by remember(config) { mutableStateOf(config.photoGuestSafeMode) }
+  var photoPauseWhenUnoccupied by remember(config) { mutableStateOf(config.photoPauseWhenUnoccupied) }
+  var photoWelcomeOnThisDay by remember(config) { mutableStateOf(config.photoWelcomeOnThisDay) }
+  var photoBgmEnabled by remember(config) { mutableStateOf(config.photoBgmEnabled) }
+  var photoBgmUrl by remember(config) { mutableStateOf(config.photoBgmUrl) }
+  var photoBgmVolumePct by remember(config) { mutableStateOf(config.photoBgmVolumePct.toString()) }
+  var photoSyncServerState by remember(config) { mutableStateOf(config.photoSyncServerState) }
   var icsUrl by remember(config) { mutableStateOf(config.icsUrl) }
   var haosBaseUrl by remember(config) { mutableStateOf(config.haosBaseUrl) }
   var haosToken by remember(config) { mutableStateOf(config.haosToken) }
@@ -327,6 +342,55 @@ fun SettingsDialog(
                 Checkbox(checked = photoPlayMotion, onCheckedChange = { photoPlayMotion = it })
                 Text("动态照片微动播放（自动播放 MVIMG 内嵌小视频）", fontSize = 12.sp)
               }
+              Text("转场动画风格", fontSize = 12.sp, color = Color(0xFF94A3B8))
+              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PhotoTransitionStyle.entries.forEach { t ->
+                  FilterChip(selected = photoTransitionStyle == t, onClick = { photoTransitionStyle = t }, label = { Text(t.label, fontSize = 11.sp) })
+                }
+              }
+              Text("画框视觉风格", fontSize = 12.sp, color = Color(0xFF94A3B8))
+              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PhotoFrameStyle.entries.forEach { f ->
+                  FilterChip(selected = photoFrameStyle == f, onClick = { photoFrameStyle = f }, label = { Text(f.label, fontSize = 11.sp) })
+                }
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoAmbientPalette, onCheckedChange = { photoAmbientPalette = it })
+                Text("照片色调自适应边框微光（Ambient Palette）", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoFilterNonScenic, onCheckedChange = { photoFilterNonScenic = it })
+                Text("净屏过滤（自动跳过白底截图、证件/文档翻拍）", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoCollapseBursts, onCheckedChange = { photoCollapseBursts = it })
+                Text("相似连拍折叠去重（保留精选与收藏）", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoGuestSafeMode, onCheckedChange = { photoGuestSafeMode = it })
+                Text("访客锁启用时仅展示★安全精选收藏相册", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoPauseWhenUnoccupied, onCheckedChange = { photoPauseWhenUnoccupied = it })
+                Text("HAOS 检测到客厅无人超过 3 分钟自动停播省电", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoWelcomeOnThisDay, onCheckedChange = { photoWelcomeOnThisDay = it })
+                Text("清晨回家自动提示「那年今日」回忆", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoSyncServerState, onCheckedChange = { photoSyncServerState = it })
+                Text("全屋多平板云端同步收藏、屏蔽与便签", fontSize = 12.sp)
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = photoOnThisDayWindowDays, onValueChange = { photoOnThisDayWindowDays = it }, label = { Text("那年今日±天数") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = photoBgmVolumePct, onValueChange = { photoBgmVolumePct = it }, label = { Text("BGM音量(0~100)") }, singleLine = true, modifier = Modifier.weight(1f))
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = photoBgmEnabled, onCheckedChange = { photoBgmEnabled = it })
+                Text("开启相册背景音乐（播放有声视频时自动闪避静音）", fontSize = 12.sp)
+              }
+              OutlinedTextField(value = photoBgmUrl, onValueChange = { photoBgmUrl = it }, label = { Text("自定义 BGM 音频流 URL（留空自动读取服务端音乐目录）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = photoFilterText, onValueChange = { photoFilterText = it }, label = { Text("相册过滤词（留空显示全部，★ 收藏，on_this_day 那年今日）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = icsUrl, onValueChange = { icsUrl = it }, label = { Text("ICS 日程订阅链接（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
@@ -1027,6 +1091,19 @@ fun SettingsDialog(
             photoFilterText = photoFilterText.trim(),
             photoAutoCollage = photoAutoCollage,
             photoPlayMotion = photoPlayMotion,
+            photoTransitionStyle = photoTransitionStyle,
+            photoFrameStyle = photoFrameStyle,
+            photoAmbientPalette = photoAmbientPalette,
+            photoFilterNonScenic = photoFilterNonScenic,
+            photoCollapseBursts = photoCollapseBursts,
+            photoOnThisDayWindowDays = (photoOnThisDayWindowDays.toIntOrNull() ?: 3).coerceIn(0, 15),
+            photoGuestSafeMode = photoGuestSafeMode,
+            photoPauseWhenUnoccupied = photoPauseWhenUnoccupied,
+            photoWelcomeOnThisDay = photoWelcomeOnThisDay,
+            photoBgmEnabled = photoBgmEnabled,
+            photoBgmUrl = photoBgmUrl.trim(),
+            photoBgmVolumePct = (photoBgmVolumePct.toIntOrNull() ?: 30).coerceIn(0, 100),
+            photoSyncServerState = photoSyncServerState,
             icsUrl = icsUrl.trim(),
             haosBaseUrl = haosBaseUrl.trim(),
             haosToken = haosToken.trim(),

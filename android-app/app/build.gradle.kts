@@ -14,8 +14,8 @@ android {
     applicationId = "com.framepad"
     minSdk = 28
     targetSdk = 36
-    versionCode = 17
-    versionName = "0.4.4"
+    versionCode = 18
+    versionName = "0.5.0"
   }
 
   signingConfigs {
@@ -83,6 +83,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
 
   implementation(libs.coil.compose)
+  implementation(libs.androidx.media3.exoplayer)
   implementation(libs.okhttp)
   implementation(libs.zxing.core)
   implementation(libs.kotlinx.coroutines.android)

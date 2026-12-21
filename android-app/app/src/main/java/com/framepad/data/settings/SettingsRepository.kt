@@ -9,9 +9,11 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.framepad.data.photo.PhotoFrameStyle
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
+import com.framepad.data.photo.PhotoTransitionStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -45,6 +47,19 @@ class SettingsRepository(private val context: Context) {
     val photoFilterText = stringPreferencesKey("photo_filter_text")
     val photoAutoCollage = booleanPreferencesKey("photo_auto_collage")
     val photoPlayMotion = booleanPreferencesKey("photo_play_motion")
+    val photoTransitionStyle = stringPreferencesKey("photo_transition_style")
+    val photoFrameStyle = stringPreferencesKey("photo_frame_style")
+    val photoAmbientPalette = booleanPreferencesKey("photo_ambient_palette")
+    val photoFilterNonScenic = booleanPreferencesKey("photo_filter_non_scenic")
+    val photoCollapseBursts = booleanPreferencesKey("photo_collapse_bursts")
+    val photoOnThisDayWindowDays = intPreferencesKey("photo_otd_window_days")
+    val photoGuestSafeMode = booleanPreferencesKey("photo_guest_safe_mode")
+    val photoPauseWhenUnoccupied = booleanPreferencesKey("photo_pause_when_unoccupied")
+    val photoWelcomeOnThisDay = booleanPreferencesKey("photo_welcome_on_this_day")
+    val photoBgmEnabled = booleanPreferencesKey("photo_bgm_enabled")
+    val photoBgmUrl = stringPreferencesKey("photo_bgm_url")
+    val photoBgmVolumePct = intPreferencesKey("photo_bgm_volume_pct")
+    val photoSyncServerState = booleanPreferencesKey("photo_sync_server_state")
     val icsUrl = stringPreferencesKey("ics_url")
     val customEventsJson = stringPreferencesKey("custom_events_json")
     val applianceRulesJson = stringPreferencesKey("appliance_rules_json")
@@ -144,6 +159,19 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoFilterText] = next.photoFilterText.trim()
       prefs[Keys.photoAutoCollage] = next.photoAutoCollage
       prefs[Keys.photoPlayMotion] = next.photoPlayMotion
+      prefs[Keys.photoTransitionStyle] = next.photoTransitionStyle.name
+      prefs[Keys.photoFrameStyle] = next.photoFrameStyle.name
+      prefs[Keys.photoAmbientPalette] = next.photoAmbientPalette
+      prefs[Keys.photoFilterNonScenic] = next.photoFilterNonScenic
+      prefs[Keys.photoCollapseBursts] = next.photoCollapseBursts
+      prefs[Keys.photoOnThisDayWindowDays] = next.photoOnThisDayWindowDays.coerceIn(0, 15)
+      prefs[Keys.photoGuestSafeMode] = next.photoGuestSafeMode
+      prefs[Keys.photoPauseWhenUnoccupied] = next.photoPauseWhenUnoccupied
+      prefs[Keys.photoWelcomeOnThisDay] = next.photoWelcomeOnThisDay
+      prefs[Keys.photoBgmEnabled] = next.photoBgmEnabled
+      prefs[Keys.photoBgmUrl] = next.photoBgmUrl.trim()
+      prefs[Keys.photoBgmVolumePct] = next.photoBgmVolumePct.coerceIn(0, 100)
+      prefs[Keys.photoSyncServerState] = next.photoSyncServerState
       prefs[Keys.icsUrl] = next.icsUrl.trim()
       prefs[Keys.customEventsJson] = next.customEventsJson
       prefs[Keys.applianceRulesJson] = next.applianceRulesJson
@@ -221,6 +249,12 @@ class SettingsRepository(private val context: Context) {
     val scaleMode = prefs[Keys.photoScaleMode]?.let { name ->
       runCatching { PhotoScaleMode.valueOf(name) }.getOrNull()
     } ?: defaults.photoScaleMode
+    val transitionStyle = prefs[Keys.photoTransitionStyle]?.let { name ->
+      runCatching { PhotoTransitionStyle.valueOf(name) }.getOrNull()
+    } ?: defaults.photoTransitionStyle
+    val frameStyle = prefs[Keys.photoFrameStyle]?.let { name ->
+      runCatching { PhotoFrameStyle.valueOf(name) }.getOrNull()
+    } ?: defaults.photoFrameStyle
     val savedLayoutMode = prefs[Keys.layoutMode]?.let { name ->
       runCatching { DashboardLayoutMode.valueOf(name) }.getOrNull()
     } ?: defaults.layoutMode
@@ -254,6 +288,19 @@ class SettingsRepository(private val context: Context) {
       photoFilterText = prefs[Keys.photoFilterText] ?: defaults.photoFilterText,
       photoAutoCollage = prefs[Keys.photoAutoCollage] ?: defaults.photoAutoCollage,
       photoPlayMotion = prefs[Keys.photoPlayMotion] ?: defaults.photoPlayMotion,
+      photoTransitionStyle = transitionStyle,
+      photoFrameStyle = frameStyle,
+      photoAmbientPalette = prefs[Keys.photoAmbientPalette] ?: defaults.photoAmbientPalette,
+      photoFilterNonScenic = prefs[Keys.photoFilterNonScenic] ?: defaults.photoFilterNonScenic,
+      photoCollapseBursts = prefs[Keys.photoCollapseBursts] ?: defaults.photoCollapseBursts,
+      photoOnThisDayWindowDays = (prefs[Keys.photoOnThisDayWindowDays] ?: defaults.photoOnThisDayWindowDays).coerceIn(0, 15),
+      photoGuestSafeMode = prefs[Keys.photoGuestSafeMode] ?: defaults.photoGuestSafeMode,
+      photoPauseWhenUnoccupied = prefs[Keys.photoPauseWhenUnoccupied] ?: defaults.photoPauseWhenUnoccupied,
+      photoWelcomeOnThisDay = prefs[Keys.photoWelcomeOnThisDay] ?: defaults.photoWelcomeOnThisDay,
+      photoBgmEnabled = prefs[Keys.photoBgmEnabled] ?: defaults.photoBgmEnabled,
+      photoBgmUrl = prefs[Keys.photoBgmUrl] ?: defaults.photoBgmUrl,
+      photoBgmVolumePct = (prefs[Keys.photoBgmVolumePct] ?: defaults.photoBgmVolumePct).coerceIn(0, 100),
+      photoSyncServerState = prefs[Keys.photoSyncServerState] ?: defaults.photoSyncServerState,
       icsUrl = prefs[Keys.icsUrl] ?: defaults.icsUrl,
       customEventsJson = prefs[Keys.customEventsJson] ?: defaults.customEventsJson,
       applianceRulesJson = prefs[Keys.applianceRulesJson] ?: defaults.applianceRulesJson,

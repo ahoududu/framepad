@@ -287,11 +287,74 @@ location = {web_prefix}/health {{
 location = {web_prefix}/meta {{
     proxy_pass http://127.0.0.1:61210/meta$is_args$args;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
 }}
 
 location = {web_prefix}/cities {{
     proxy_pass http://127.0.0.1:61210/cities$is_args$args;
     proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/feed {{
+    proxy_pass http://127.0.0.1:61210/feed$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/stories {{
+    proxy_pass http://127.0.0.1:61210/stories$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/timeline {{
+    proxy_pass http://127.0.0.1:61210/timeline$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/state {{
+    proxy_pass http://127.0.0.1:61210/state$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/upload {{
+    client_max_body_size 32M;
+    proxy_pass http://127.0.0.1:61210/upload$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/bgm {{
+    proxy_pass http://127.0.0.1:61210/bgm$is_args$args;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location {web_prefix}/bgm/ {{
+    proxy_pass http://127.0.0.1:61210;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
 }}
 
 location {web_prefix}/thumb/ {{
@@ -349,11 +412,74 @@ location /framepad-admin/ {{
     location = /meta {{
         proxy_pass http://127.0.0.1:61210/meta$is_args$args;
         proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
     }}
 
     location = /cities {{
         proxy_pass http://127.0.0.1:61210/cities$is_args$args;
         proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /feed {{
+        proxy_pass http://127.0.0.1:61210/feed$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /stories {{
+        proxy_pass http://127.0.0.1:61210/stories$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /timeline {{
+        proxy_pass http://127.0.0.1:61210/timeline$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /state {{
+        proxy_pass http://127.0.0.1:61210/state$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /upload {{
+        client_max_body_size 32M;
+        proxy_pass http://127.0.0.1:61210/upload$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /bgm {{
+        proxy_pass http://127.0.0.1:61210/bgm$is_args$args;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location /bgm/ {{
+        proxy_pass http://127.0.0.1:61210;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
     }}
 
     location /thumb/ {{
@@ -531,13 +657,13 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self) -> dict:
+    def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> dict:
         try:
             length = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError as exc:
             raise ValueError("invalid Content-Length") from exc
-        if length <= 0 or length > 2 * 1024 * 1024:
-            raise ValueError("request body empty or exceeds 2MB limit")
+        if length <= 0 or length > max_bytes:
+            raise ValueError("request body empty or exceeds limit")
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
 
@@ -635,6 +761,24 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "urls": urls})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc), "urls": []})
+            return
+
+        if path == "/api/photos/state":
+            cfg = ensure_config()
+            prefix = "/" + str(cfg["photo"].get("web_prefix", "/framepad-photos")).strip("/")
+            host_hdr = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or socket.gethostname()
+            proto = self.headers.get("X-Forwarded-Proto") or "http"
+            via_prefix = self.headers.get("X-Forwarded-Prefix", "")
+            req_prefix = "" if via_prefix == "/admin" else prefix
+            try:
+                req = urllib.request.Request(
+                    "http://127.0.0.1:61210/state",
+                    headers={"X-Forwarded-Host": host_hdr, "X-Forwarded-Proto": proto, "X-Forwarded-Prefix": req_prefix},
+                )
+                with urllib.request.urlopen(req, timeout=4) as resp:
+                    self._send_json(json.loads(resp.read().decode("utf-8")))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
         if path == "/api/devices":
@@ -759,6 +903,23 @@ class AdminHandler(BaseHTTPRequestHandler):
                 "started": started,
                 "message": "已触发后台全量扫描" if started else "扫描任务正在进行中",
             })
+            return
+
+        if path in ("/api/photos/state", "/api/photos/upload"):
+            try:
+                max_b = 32 * 1024 * 1024 if path.endswith("/upload") else 2 * 1024 * 1024
+                body = self._read_json(max_bytes=max_b)
+                target_ep = "/upload" if path.endswith("/upload") else "/state"
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:61210{target_ep}",
+                    data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json; charset=utf-8"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    self._send_json(json.loads(resp.read().decode("utf-8")))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         if path == "/api/devices/common":

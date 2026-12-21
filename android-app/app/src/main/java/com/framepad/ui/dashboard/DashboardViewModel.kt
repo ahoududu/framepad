@@ -1,6 +1,7 @@
 package com.framepad.ui.dashboard
 
 import android.app.Application
+import android.media.MediaPlayer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.framepad.data.calendar.AgendaEvent
@@ -24,14 +25,21 @@ import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
 import com.framepad.data.pc.PcMetricsClient
 import com.framepad.data.pc.SourceState
+import com.framepad.data.photo.BgmTrack
 import com.framepad.data.photo.CityFootprint
 import com.framepad.data.photo.LocalPhotoScanner
 import com.framepad.data.photo.MediaType
+import com.framepad.data.photo.PhotoFlaggedItem
+import com.framepad.data.photo.PhotoFrameStyle
 import com.framepad.data.photo.PhotoItem
 import com.framepad.data.photo.PhotoLibraryState
+import com.framepad.data.photo.PhotoPinNotice
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoSortOrder
 import com.framepad.data.photo.PhotoSourceClient
+import com.framepad.data.photo.PhotoStoryItem
+import com.framepad.data.photo.PhotoTimelineBucket
+import com.framepad.data.photo.PhotoTransitionStyle
 import com.framepad.data.pve.PveClient
 import com.framepad.data.pve.PveOverview
 import com.framepad.data.settings.LayoutConfigHelper
@@ -116,6 +124,15 @@ data class DashboardUiState(
   val familyNotes: List<FamilyNoteDto> = emptyList(),
   val dismissedNoteIds: Set<String> = emptySet(),
   val cachedCities: List<CityFootprint> = emptyList(),
+  val pinnedPhotoNotice: PhotoPinNotice? = null,
+  val photoStories: List<PhotoStoryItem> = emptyList(),
+  val timelineBuckets: List<PhotoTimelineBucket> = emptyList(),
+  val timelineItems: List<PhotoItem> = emptyList(),
+  val timelineTotal: Int = 0,
+  val isLoadingTimeline: Boolean = false,
+  val flaggedNonScenic: List<PhotoFlaggedItem> = emptyList(),
+  val bgmTracks: List<BgmTrack> = emptyList(),
+  val autoPausedByUnoccupied: Boolean = false,
   val activeHomeAlert: HomeEventAlert? = null,
   val doorbellCameraName: String? = null,
   val applianceRules: List<ApplianceAutomationRule> = emptyList(),
@@ -196,6 +213,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var ruleCountdownJob: Job? = null
   private val prevWatchedEntityStates = ConcurrentHashMap<String, String>()
   private val lastRuleFiredMs = ConcurrentHashMap<String, Long>()
+  private var bgmMediaPlayer: MediaPlayer? = null
+  private var activeBgmUrl: String = ""
+  private var bgmTracksLoadedForSource: String = ""
+  private var lastOccupiedForPhotoMs: Long = System.currentTimeMillis()
+  private var prevOccupiedForPhoto: Boolean? = null
+  private var lastWelcomeOnThisDayDate: String = ""
+  private var lastSeenPinKey: String = ""
 
   init {
     _uiState.update { it.copy(launcherModeEnabled = LauncherModeHelper.isEnabled(application)) }
@@ -218,7 +242,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           config = st.config
         )
         val nightActive = evaluateNightMode(st.config, decision, occ)
+        evaluatePhotoOccupancyAndWelcome(st.config, occ)
         _uiState.update { it.copy(clock = CalendarSummary.now(), brightnessDecision = decision, nightClockMode = nightActive) }
+        evaluateBgmPlayback()
         delay(10_000L)
       }
     }
@@ -251,9 +277,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           config = cfg
         )
         val nightActive = evaluateNightMode(cfg, decision, occ)
+        evaluatePhotoOccupancyAndWelcome(cfg, occ)
         _uiState.update { it.copy(haosState = st, brightnessDecision = decision, nightClockMode = nightActive) }
         evaluateBatteryProtection()
         evaluateProactiveAlerts(cfg, st)
+        evaluateBgmPlayback()
       }
     }
   }
@@ -328,13 +356,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           restartPolling(cfg)
         }
 
-        val filterNorm = cfg.photoFilterText.trim()
+        val filterNorm = resolveEffectivePhotoFilter(cfg)
         val favKey = if (isFavoritesFilter(filterNorm)) cfg.photoFavoritesJson else ""
-        val photoKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIntervalSec}|${cfg.photoIncludeVideos}|${cfg.photoVideoMaxSec}|$filterNorm|$favKey|${cfg.photoHiddenUrlsJson}"
+        val photoKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIntervalSec}|${cfg.photoIncludeVideos}|${cfg.photoVideoMaxSec}|$filterNorm|$favKey|${cfg.photoHiddenUrlsJson}|${cfg.photoFilterNonScenic}|${cfg.photoCollapseBursts}|${cfg.photoOnThisDayWindowDays}|${cfg.photoAutoCollage}"
         if (photoKey != lastPhotoKey) {
           lastPhotoKey = photoKey
           restartPhotoLoop(cfg)
         }
+        evaluateBgmPlayback()
 
         val icsKey = cfg.icsUrl
         if (icsKey != lastIcsKey) {
@@ -393,19 +422,60 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  private fun resolveEffectivePhotoFilter(cfg: FramePadConfig): String {
+    val raw = cfg.photoFilterText.trim()
+    if (raw.isNotEmpty()) return raw
+    if (cfg.guestLockEnabled && cfg.photoGuestSafeMode && decodeUrlSet(cfg.photoFavoritesJson).isNotEmpty()) {
+      return "★"
+    }
+    return ""
+  }
+
+  private fun buildPhotoAuthHeaders(cfg: FramePadConfig): Map<String, String> =
+    if (cfg.photoUsername.isNotBlank() || cfg.photoPassword.isNotBlank()) {
+      mapOf("Authorization" to okhttp3.Credentials.basic(cfg.photoUsername, cfg.photoPassword))
+    } else {
+      emptyMap()
+    }
+
+  private fun pairSameStoryPortraits(items: List<PhotoItem>): List<PhotoItem> {
+    if (items.size < 3) return items
+    val out = ArrayList<PhotoItem>(items.size)
+    val pool = items.toMutableList()
+    while (pool.isNotEmpty()) {
+      val head = pool.removeAt(0)
+      out.add(head)
+      if (head.mediaType == MediaType.IMAGE && head.isPortrait && pool.isNotEmpty()) {
+        val headDay = head.capturedAt.take(10)
+        val matchIdx = pool.indexOfFirst { cand ->
+          cand.mediaType == MediaType.IMAGE && cand.isPortrait && (
+            (headDay.length == 10 && cand.capturedAt.startsWith(headDay)) ||
+              (head.locationName.isNotBlank() && cand.locationName == head.locationName)
+            )
+        }.let { idx ->
+          if (idx >= 0) idx else pool.indexOfFirst { it.mediaType == MediaType.IMAGE && it.isPortrait }
+        }
+        if (matchIdx >= 0 && matchIdx < 24) {
+          out.add(pool.removeAt(matchIdx))
+        }
+      }
+    }
+    return out
+  }
+
   private fun applyCatalogFiltersAndEnrich(
     cfg: FramePadConfig,
     lib: PhotoLibraryState,
     preferFresh: Boolean
   ): Triple<PhotoLibraryState, List<String>, Int> {
-    val filterText = cfg.photoFilterText.trim()
+    val filterText = resolveEffectivePhotoFilter(cfg)
     val hiddenSet = decodeUrlSet(cfg.photoHiddenUrlsJson)
-    val favSet = decodeUrlSet(cfg.photoFavoritesJson)
+    val favSet = _uiState.value.favoritePhotoUrls + decodeUrlSet(cfg.photoFavoritesJson)
     var items = lib.items
     var emptyMsg = lib.statusMessage
     if (hiddenSet.isNotEmpty() && items.isNotEmpty()) {
       items = items.filterNot { it.url in hiddenSet }
-      if (items.isEmpty()) emptyMsg = "媒体均已被本地屏蔽"
+      if (items.isEmpty()) emptyMsg = "媒体均已被屏蔽"
     }
     val groups = items
       .map { it.subtitle.trim() }
@@ -420,7 +490,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     if (items.isNotEmpty() && filterText.isNotEmpty()) {
       items = if (isFavoritesFilter(filterText)) {
-        val matched = items.filter { it.url in favSet }
+        val matched = items.filter { it.isFavorite || it.url in favSet }
         if (matched.isEmpty()) emptyMsg = "收藏夹为空，点击照片上的 ★ 即可收藏"
         matched
       } else if (filterText.equals("type:video", ignoreCase = true) || filterText == "仅视频") {
@@ -429,15 +499,23 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         matched
       } else if (PhotoSourceClient.isOnThisDayFilter(filterText)) {
         val today = java.time.LocalDate.now()
-        val mmddDash = String.format(java.util.Locale.US, "%02d-%02d", today.monthValue, today.dayOfMonth)
-        val mmddCompact = String.format(java.util.Locale.US, "%02d%02d", today.monthValue, today.dayOfMonth)
+        val winDays = cfg.photoOnThisDayWindowDays.coerceIn(0, 15)
         val matched = items.filter {
-          it.capturedAt.contains(mmddDash) ||
-            it.subtitle.contains(mmddDash) ||
-            it.url.contains(mmddCompact) ||
-            it.url.contains(mmddDash)
+          PhotoSourceClient.isOnThisDayMatch(it.capturedAt, today, winDays) ||
+            PhotoSourceClient.isOnThisDayMatch(it.url, today, winDays)
         }
-        if (matched.isEmpty()) emptyMsg = "今日 ($mmddDash) 暂无历史同日照片"
+        if (matched.isEmpty()) emptyMsg = "近 $winDays 天窗口内暂无历年同日照片"
+        matched
+      } else if (filterText.startsWith("ym:", ignoreCase = true)) {
+        val body = filterText.substring(3).trim()
+        val ym = body.substringBefore("|loc:").trim()
+        val loc = if ("|loc:" in body) body.substringAfter("|loc:").trim() else ""
+        val matched = items.filter {
+          val okYm = ym.isEmpty() || it.capturedAt.startsWith(ym) || it.url.contains(ym.replace("-", "/")) || it.url.contains(ym.replace("-", ""))
+          val okLoc = loc.isEmpty() || it.locationName.contains(loc, true) || it.url.contains(loc, true)
+          okYm && okLoc
+        }
+        if (matched.isEmpty()) emptyMsg = "未找到「$body」专题媒体"
         matched
       } else if (filterText.startsWith("loc:", ignoreCase = true)) {
         val city = filterText.drop(4).trim()
@@ -454,7 +532,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             it.subtitle.contains(filterText, ignoreCase = true) ||
             it.url.contains(filterText, ignoreCase = true) ||
             it.locationName.contains(filterText, ignoreCase = true) ||
-            it.capturedAt.contains(filterText, ignoreCase = true)
+            it.capturedAt.contains(filterText, ignoreCase = true) ||
+            it.caption.contains(filterText, ignoreCase = true)
         }
         if (matched.isEmpty()) emptyMsg = "未找到匹配「$filterText」的媒体"
         matched
@@ -472,13 +551,34 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         items = unseen + items.filterNot { it.url in unseenSet }
       }
     }
-    return Triple(lib.copy(items = enrichFromMetaCache(items), statusMessage = emptyMsg), groups, totalVideoCount)
+    var enriched = enrichFromMetaCache(items).map { item ->
+      if (!item.isFavorite && item.url in favSet) item.copy(isFavorite = true) else item
+    }
+    if (cfg.photoAutoCollage) {
+      enriched = pairSameStoryPortraits(enriched)
+    }
+    val pin = lib.pinned
+    if (pin != null && pin.mediaUrl.isNotBlank()) {
+      val pinTitle = pin.mediaRel.substringAfterLast('/').ifBlank { "置顶推荐照片" }
+      val pinItem = PhotoItem(
+        id = pin.mediaUrl,
+        url = pin.mediaUrl,
+        title = pinTitle,
+        subtitle = "📌 ${pin.sender} 推送置顶",
+        headers = buildPhotoAuthHeaders(cfg),
+        caption = pin.caption,
+        isFavorite = true,
+        relPath = pin.mediaRel
+      )
+      enriched = listOf(pinItem) + enriched.filterNot { it.url == pin.mediaUrl }
+    }
+    return Triple(lib.copy(items = enriched, statusMessage = emptyMsg), groups, totalVideoCount)
   }
 
   private fun restartPhotoLoop(cfg: FramePadConfig) {
     photoJob?.cancel()
-    val filterText = cfg.photoFilterText.trim()
-    val sourceKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIncludeVideos}|$filterText"
+    val filterText = resolveEffectivePhotoFilter(cfg)
+    val sourceKey = "${cfg.photoProtocol}|${cfg.photoSourceUrl}|${cfg.photoUsername}|${cfg.photoPassword}|${cfg.photoSortOrder}|${cfg.photoIncludeVideos}|$filterText|${cfg.photoFilterNonScenic}|${cfg.photoCollapseBursts}"
     val clientId = resolvePhotoClientId(cfg)
     photoJob = viewModelScope.launch {
       var lib = photoClient.loadCatalog(
@@ -490,9 +590,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         includeVideos = cfg.photoIncludeVideos,
         filterText = filterText,
         clientId = clientId,
+        preferRichFeed = true,
+        filterNonScenic = cfg.photoFilterNonScenic,
+        collapseBursts = cfg.photoCollapseBursts,
+        onThisDayWindowDays = cfg.photoOnThisDayWindowDays,
         localScanner = { LocalPhotoScanner.scan(getApplication()) }
       )
-      if (lib.items.isEmpty() && lib.statusMessage.contains("失败") && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != com.framepad.data.photo.PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
+      if (lib.items.isEmpty() && lib.statusMessage.contains("失败") && cfg.photoSourceUrl.isNotBlank() && cfg.photoProtocol != PhotoProtocol.LOCAL_DEVICE && filterText.isEmpty()) {
         if (_uiState.value.photoLibrary.items.isNotEmpty() && lastPhotoSourceKey == sourceKey) {
           lib = _uiState.value.photoLibrary
         } else {
@@ -510,6 +614,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               includeVideos = cfg.photoIncludeVideos,
               filterText = filterText,
               clientId = clientId,
+              preferRichFeed = true,
+              filterNonScenic = cfg.photoFilterNonScenic,
+              collapseBursts = cfg.photoCollapseBursts,
+              onThisDayWindowDays = cfg.photoOnThisDayWindowDays,
               localScanner = { LocalPhotoScanner.scan(getApplication()) }
             )
             if (lib.items.isEmpty()) {
@@ -519,24 +627,36 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           }
         }
       }
+      if (cfg.photoSyncServerState && cfg.photoProtocol == PhotoProtocol.HTTP_INDEX && cfg.photoSourceUrl.isNotBlank()) {
+        syncPhotoSharedStateFromServer(cfg)
+      }
       val (enrichedLib, groups, totalVideoCount) = applyCatalogFiltersAndEnrich(cfg, lib, preferFresh = true)
       if (enrichedLib.items.isNotEmpty() || lastPhotoSourceKey != sourceKey) {
         lastPhotoSourceKey = sourceKey
         _uiState.update { cur ->
-          val keepIndex = if (enrichedLib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
+          val pin = enrichedLib.pinned
+          val pinChanged = pin != null && "${pin.mediaUrl}|${pin.expiresAtSec}" != lastSeenPinKey
+          if (pinChanged) {
+            lastSeenPinKey = "${pin.mediaUrl}|${pin.expiresAtSec}"
+          }
+          val keepIndex = if (pinChanged) {
+            0
+          } else if (enrichedLib.items.size == cur.photoLibrary.items.size && cur.photoLibrary.items.isNotEmpty()) {
             cur.photoIndex.coerceIn(0, enrichedLib.items.size - 1)
           } else 0
           cur.copy(
             photoLibrary = enrichedLib,
             photoIndex = keepIndex,
             availablePhotoGroups = groups,
-            videoCount = totalVideoCount
+            videoCount = totalVideoCount,
+            pinnedPhotoNotice = enrichedLib.pinned
           )
         }
         recordPhotoShown(_uiState.value.currentPhoto?.url)
         scheduleMetaPrefetch()
+        evaluateBgmPlayback()
       } else {
-        _uiState.update { it.copy(availablePhotoGroups = groups, videoCount = totalVideoCount) }
+        _uiState.update { it.copy(availablePhotoGroups = groups, videoCount = totalVideoCount, pinnedPhotoNotice = enrichedLib.pinned) }
       }
       consecutivePhotoErrors = 0
       var lastObservedIdx = -1
@@ -544,12 +664,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       while (isActive) {
         delay(1_000L)
         val cur = _uiState.value
-        if (cur.photoLibrary.items.size <= 1 || cur.photoPaused) continue
+        if (cur.photoLibrary.items.size <= 1 || cur.photoPaused || cur.autoPausedByUnoccupied || cur.nightClockMode) continue
         if (cur.photoIndex != lastObservedIdx) {
           lastObservedIdx = cur.photoIndex
           elapsedMs = 0L
           recordPhotoShown(cur.currentPhoto?.url)
           scheduleMetaPrefetch()
+          evaluateBgmPlayback()
           continue
         }
         elapsedMs += 1_000L
@@ -570,6 +691,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           } else {
             _uiState.update { it.copy(photoIndex = nextIdx) }
             recordPhotoShown(_uiState.value.currentPhoto?.url)
+            evaluateBgmPlayback()
           }
         }
       }
@@ -593,8 +715,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           passwordOrApiKey = cfg.photoPassword,
           sortOrder = cfg.photoSortOrder,
           includeVideos = cfg.photoIncludeVideos,
-          filterText = cfg.photoFilterText.trim(),
+          filterText = resolveEffectivePhotoFilter(cfg),
           clientId = resolvePhotoClientId(cfg),
+          preferRichFeed = true,
+          filterNonScenic = cfg.photoFilterNonScenic,
+          collapseBursts = cfg.photoCollapseBursts,
+          onThisDayWindowDays = cfg.photoOnThisDayWindowDays,
           localScanner = null
         )
         val (enrichedLib, groups, totalVideoCount) = applyCatalogFiltersAndEnrich(cfg, rawLib, preferFresh = true)
@@ -758,6 +884,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       _uiState.update { it.copy(photoIndex = (it.photoIndex + shift) % size) }
       recordPhotoShown(_uiState.value.currentPhoto?.url)
       scheduleMetaPrefetch()
+      evaluateBgmPlayback()
     } else {
       val shift = ((delta % 4) + 4) % 4
       _uiState.update { it.copy(ambientThemeIndex = (it.ambientThemeIndex + shift) % 4) }
@@ -772,7 +899,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         capturedAt = cached.capturedAt.ifBlank { item.capturedAt },
         locationName = cached.locationName.ifBlank { item.locationName },
         cameraModel = cached.cameraModel.ifBlank { item.cameraModel },
-        motionUrl = if (cached.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl
+        motionUrl = if (cached.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl,
+        width = if (cached.width > 0) cached.width else item.width,
+        height = if (cached.height > 0) cached.height else item.height,
+        isPortrait = cached.isPortrait || item.isPortrait,
+        focusX = cached.focusX,
+        focusY = cached.focusY,
+        caption = cached.caption.ifBlank { item.caption },
+        isFavorite = cached.isFavorite || item.isFavorite
       )
     }
   }
@@ -814,7 +948,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
             capturedAt = dto.capturedAt.ifBlank { item.capturedAt },
             locationName = dto.locationName.ifBlank { item.locationName },
             cameraModel = dto.cameraModel.ifBlank { item.cameraModel },
-            motionUrl = if (dto.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl
+            motionUrl = if (dto.hasMotion) PhotoSourceClient.buildMotionUrl(item.url) else item.motionUrl,
+            width = if (dto.width > 0) dto.width else item.width,
+            height = if (dto.height > 0) dto.height else item.height,
+            isPortrait = dto.isPortrait || item.isPortrait,
+            focusX = dto.focusX,
+            focusY = dto.focusY,
+            caption = dto.caption.ifBlank { item.caption },
+            isFavorite = dto.isFavorite || item.isFavorite
           )
         }
         cur.copy(photoLibrary = cur.photoLibrary.copy(items = updated))
@@ -902,13 +1043,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         count = hidden.size
         latest.copy(photoHiddenUrlsJson = json.encodeToString(hidden))
       }
+      if (st.config.photoSyncServerState && st.config.photoProtocol == PhotoProtocol.HTTP_INDEX) {
+        val cid = resolvePhotoClientId(st.config)
+        val body = """{"rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cur.url)},"hidden":true,"client":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cid)}}"""
+        photoClient.postSharedState(st.config.photoSourceUrl, body, buildPhotoAuthHeaders(st.config))
+      }
       showFeedback("已屏蔽：${cur.title}（共屏蔽 $count 项）")
     }
   }
 
   fun clearHiddenPhotos() {
     viewModelScope.launch {
+      val cfg = _uiState.value.config
       settingsRepo.updateConfig { latest -> latest.copy(photoHiddenUrlsJson = "[]") }
+      if (cfg.photoSyncServerState && cfg.photoProtocol == PhotoProtocol.HTTP_INDEX) {
+        photoClient.postSharedState(cfg.photoSourceUrl, """{"action":"restore_hidden"}""", buildPhotoAuthHeaders(cfg))
+      }
       refreshPhotosOnly()
       showFeedback("已清空照片屏蔽列表，正在重新加载")
     }
@@ -931,10 +1081,22 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           true
         }
         count = favs.size
-        _uiState.update { it.copy(favoritePhotoUrls = favs.toSet()) }
+        _uiState.update { curSt ->
+          curSt.copy(
+            favoritePhotoUrls = favs.toSet(),
+            photoLibrary = curSt.photoLibrary.copy(
+              items = curSt.photoLibrary.items.map { if (it.url == url) it.copy(isFavorite = added) else it }
+            )
+          )
+        }
         latest.copy(photoFavoritesJson = json.encodeToString(favs))
       }
-      showFeedback(if (added) "已收藏：$curTitle（共 $count 项）" else "已取消收藏：$curTitle")
+      if (st.config.photoSyncServerState && st.config.photoProtocol == PhotoProtocol.HTTP_INDEX) {
+        val cid = resolvePhotoClientId(st.config)
+        val body = """{"rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), url)},"favorite":$added,"client":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cid)}}"""
+        photoClient.postSharedState(st.config.photoSourceUrl, body, buildPhotoAuthHeaders(st.config))
+      }
+      showFeedback(if (added) "已云端收藏：$curTitle（共 $count 项）" else "已取消收藏：$curTitle")
     }
   }
 
@@ -1378,6 +1540,267 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         latest.copy(photoPlayMotion = next)
       }
       showFeedback(if (next) "已开启动态照片微动播放" else "已关闭动态照片自动播放")
+    }
+  }
+
+  fun cyclePhotoTransitionStyle() {
+    viewModelScope.launch {
+      var next = PhotoTransitionStyle.KEN_BURNS_PAN
+      settingsRepo.updateConfig { latest ->
+        val all = PhotoTransitionStyle.entries
+        next = all[(all.indexOf(latest.photoTransitionStyle) + 1) % all.size]
+        latest.copy(photoTransitionStyle = next)
+      }
+      showFeedback("转场风格：${next.label}")
+    }
+  }
+
+  fun cyclePhotoFrameStyle() {
+    viewModelScope.launch {
+      var next = PhotoFrameStyle.AMBIENT_BLUR
+      settingsRepo.updateConfig { latest ->
+        val all = PhotoFrameStyle.entries
+        next = all[(all.indexOf(latest.photoFrameStyle) + 1) % all.size]
+        latest.copy(photoFrameStyle = next)
+      }
+      showFeedback("画框风格：${next.label}")
+    }
+  }
+
+  fun togglePhotoBgm() {
+    viewModelScope.launch {
+      var next = false
+      settingsRepo.updateConfig { latest ->
+        next = !latest.photoBgmEnabled
+        latest.copy(photoBgmEnabled = next)
+      }
+      if (next && _uiState.value.bgmTracks.isEmpty() && _uiState.value.config.photoBgmUrl.isBlank()) {
+        loadBgmPlaylist()
+      }
+      showFeedback(if (next) "🎵 已开启相册背景音乐" else "🎵 已关闭相册背景音乐")
+    }
+  }
+
+  fun loadBgmPlaylist() {
+    val cfg = _uiState.value.config
+    if (cfg.photoSourceUrl.isBlank()) return
+    viewModelScope.launch {
+      val tracks = photoClient.fetchBgmTracks(cfg.photoSourceUrl, buildPhotoAuthHeaders(cfg))
+      _uiState.update { it.copy(bgmTracks = tracks) }
+      evaluateBgmPlayback()
+    }
+  }
+
+  fun loadStoriesAndTimeline(
+    ym: String = "",
+    q: String = "",
+    loc: String = "",
+    favOnly: Boolean = false,
+    offset: Int = 0
+  ) {
+    val cfg = _uiState.value.config
+    if (cfg.photoSourceUrl.isBlank() || cfg.photoProtocol != PhotoProtocol.HTTP_INDEX) return
+    val headers = buildPhotoAuthHeaders(cfg)
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingTimeline = true) }
+      val storiesDef = async { photoClient.fetchStories(cfg.photoSourceUrl, headers) }
+      val tlDef = async { photoClient.fetchTimeline(cfg.photoSourceUrl, ym, q, loc, favOnly, offset, 60, headers) }
+      val sharedDef = async { photoClient.fetchSharedState(cfg.photoSourceUrl, resolvePhotoClientId(cfg), headers) }
+      val (stories, storyBuckets) = storiesDef.await()
+      val (total, tlBuckets, tlItems) = tlDef.await()
+      val shared = sharedDef.await()
+      _uiState.update { cur ->
+        cur.copy(
+          photoStories = stories.ifEmpty { cur.photoStories },
+          timelineBuckets = tlBuckets.ifEmpty { storyBuckets },
+          timelineItems = if (offset > 0) (cur.timelineItems + tlItems).distinctBy { it.url } else tlItems,
+          timelineTotal = total,
+          isLoadingTimeline = false,
+          flaggedNonScenic = shared?.flaggedNonScenic ?: cur.flaggedNonScenic,
+          pinnedPhotoNotice = shared?.pinned ?: cur.pinnedPhotoNotice
+        )
+      }
+    }
+  }
+
+  fun jumpToPhotoItem(item: PhotoItem) {
+    _uiState.update { cur ->
+      val existingIdx = cur.photoLibrary.items.indexOfFirst { it.url == item.url }
+      if (existingIdx >= 0) {
+        cur.copy(photoIndex = existingIdx)
+      } else {
+        val nextList = listOf(item) + cur.photoLibrary.items
+        cur.copy(photoLibrary = cur.photoLibrary.copy(items = nextList), photoIndex = 0)
+      }
+    }
+    recordPhotoShown(item.url)
+    scheduleMetaPrefetch()
+    showFeedback("已切换至：${item.title}")
+  }
+
+  fun savePhotoCaption(targetUrl: String, caption: String) {
+    val cfg = _uiState.value.config
+    val cleanCap = caption.trim()
+    _uiState.update { cur ->
+      cur.copy(
+        photoLibrary = cur.photoLibrary.copy(
+          items = cur.photoLibrary.items.map { if (it.url == targetUrl) it.copy(caption = cleanCap) else it }
+        )
+      )
+    }
+    if (cfg.photoProtocol == PhotoProtocol.HTTP_INDEX && cfg.photoSourceUrl.isNotBlank()) {
+      viewModelScope.launch {
+        val cid = resolvePhotoClientId(cfg)
+        val body = """{"rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), targetUrl)},"caption":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cleanCap)},"client":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cid)}}"""
+        photoClient.postSharedState(cfg.photoSourceUrl, body, buildPhotoAuthHeaders(cfg))
+      }
+    }
+    showFeedback(if (cleanCap.isNotEmpty()) "📝 已保存家庭便签：$cleanCap" else "已清除该照片便签")
+  }
+
+  fun pinPhotoToAllFrames(targetUrl: String, caption: String, targetClient: String = "all") {
+    val cfg = _uiState.value.config
+    if (cfg.photoSourceUrl.isBlank()) return
+    viewModelScope.launch {
+      val cid = resolvePhotoClientId(cfg)
+      val body = """{"action":"pin","rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), targetUrl)},"caption":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), caption)},"target_client":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), targetClient)},"sender":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cid)},"duration_min":15}"""
+      val ok = photoClient.postSharedState(cfg.photoSourceUrl, body, buildPhotoAuthHeaders(cfg))
+      showFeedback(if (ok) "📌 已推送该照片至全屋相框置顶 15 分钟" else "推送置顶失败，请检查网络")
+    }
+  }
+
+  fun clearPinnedPhoto() {
+    val cfg = _uiState.value.config
+    _uiState.update { it.copy(pinnedPhotoNotice = null) }
+    if (cfg.photoSourceUrl.isNotBlank()) {
+      viewModelScope.launch {
+        photoClient.postSharedState(cfg.photoSourceUrl, """{"action":"clear_pin","target_client":"all"}""", buildPhotoAuthHeaders(cfg))
+      }
+    }
+    showFeedback("已解除置顶展示")
+  }
+
+  fun unflagNonScenicPhoto(rel: String) {
+    val cfg = _uiState.value.config
+    if (cfg.photoSourceUrl.isBlank()) return
+    viewModelScope.launch {
+      val body = """{"rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), rel)},"allow_scenic":1}"""
+      if (photoClient.postSharedState(cfg.photoSourceUrl, body, buildPhotoAuthHeaders(cfg))) {
+        _uiState.update { cur -> cur.copy(flaggedNonScenic = cur.flaggedNonScenic.filterNot { it.rel == rel }) }
+        showFeedback("已放行该图片，后续轮播可见")
+      }
+    }
+  }
+
+  private suspend fun syncPhotoSharedStateFromServer(cfg: FramePadConfig) {
+    val shared = photoClient.fetchSharedState(cfg.photoSourceUrl, resolvePhotoClientId(cfg), buildPhotoAuthHeaders(cfg)) ?: return
+    val serverFavs = shared.favoriteUrls.toSet()
+    val mergedFavs = decodeUrlSet(cfg.photoFavoritesJson) + serverFavs
+    val mergedHidden = decodeUrlSet(cfg.photoHiddenUrlsJson) + shared.hiddenUrls.toSet()
+    if (mergedFavs.size != decodeUrlSet(cfg.photoFavoritesJson).size || mergedHidden.size != decodeUrlSet(cfg.photoHiddenUrlsJson).size) {
+      settingsRepo.updateConfig { latest ->
+        latest.copy(
+          photoFavoritesJson = json.encodeToString(mergedFavs.toList()),
+          photoHiddenUrlsJson = json.encodeToString(mergedHidden.toList())
+        )
+      }
+    }
+    _uiState.update { cur ->
+      cur.copy(
+        favoritePhotoUrls = mergedFavs,
+        flaggedNonScenic = shared.flaggedNonScenic,
+        pinnedPhotoNotice = shared.pinned ?: cur.pinnedPhotoNotice
+      )
+    }
+  }
+
+  private fun evaluatePhotoOccupancyAndWelcome(cfg: FramePadConfig, haosOccupied: Boolean?) {
+    val nowMs = System.currentTimeMillis()
+    if (haosOccupied == true) {
+      lastOccupiedForPhotoMs = nowMs
+      if (_uiState.value.autoPausedByUnoccupied) {
+        _uiState.update { it.copy(autoPausedByUnoccupied = false) }
+      }
+      if (cfg.photoWelcomeOnThisDay && prevOccupiedForPhoto == false) {
+        val hour = java.time.LocalTime.now().hour
+        val todayStr = java.time.LocalDate.now().toString()
+        if (hour in 6..11 && lastWelcomeOnThisDayDate != todayStr) {
+          lastWelcomeOnThisDayDate = todayStr
+          showFeedback("🕰 早安！欢迎回到客厅，可点击「那年今日」回顾往年精彩")
+        }
+      }
+    } else if (haosOccupied == false && cfg.photoPauseWhenUnoccupied) {
+      if (nowMs - lastOccupiedForPhotoMs >= 3 * 60_000L && !_uiState.value.autoPausedByUnoccupied) {
+        _uiState.update { it.copy(autoPausedByUnoccupied = true) }
+      }
+    }
+    if (haosOccupied != null) {
+      prevOccupiedForPhoto = haosOccupied
+    }
+  }
+
+  private fun evaluateBgmPlayback() {
+    val st = _uiState.value
+    val cfg = st.config
+    val targetUrl = cfg.photoBgmUrl.trim().ifBlank { st.bgmTracks.firstOrNull()?.url.orEmpty() }
+    if (!cfg.photoBgmEnabled) {
+      stopBgmPlayer()
+      return
+    }
+    if (targetUrl.isBlank()) {
+      if (cfg.photoSourceUrl.isNotBlank() && bgmTracksLoadedForSource != cfg.photoSourceUrl) {
+        bgmTracksLoadedForSource = cfg.photoSourceUrl
+        loadBgmPlaylist()
+      }
+      return
+    }
+    val shouldDuckOrPause = st.nightClockMode ||
+      st.photoPaused ||
+      st.autoPausedByUnoccupied ||
+      (st.currentPhoto?.mediaType == MediaType.VIDEO && !cfg.photoVideoMuted)
+
+    val vol = if (shouldDuckOrPause) 0f else (cfg.photoBgmVolumePct.coerceIn(0, 100) / 100f)
+    val existing = bgmMediaPlayer
+    if (existing != null && activeBgmUrl == targetUrl) {
+      runCatching {
+        existing.setVolume(vol, vol)
+        if (shouldDuckOrPause && existing.isPlaying) existing.pause()
+        else if (!shouldDuckOrPause && !existing.isPlaying) existing.start()
+      }
+      return
+    }
+    if (shouldDuckOrPause) return
+    stopBgmPlayer()
+    activeBgmUrl = targetUrl
+    runCatching {
+      val mp = MediaPlayer().apply {
+        isLooping = true
+        setDataSource(targetUrl)
+        setOnPreparedListener { ready ->
+          if (bgmMediaPlayer === ready) {
+            ready.setVolume(vol, vol)
+            ready.start()
+          } else {
+            runCatching { ready.release() }
+          }
+        }
+        setOnErrorListener { _, _, _ ->
+          stopBgmPlayer()
+          true
+        }
+        prepareAsync()
+      }
+      bgmMediaPlayer = mp
+    }
+  }
+
+  private fun stopBgmPlayer() {
+    val mp = bgmMediaPlayer
+    bgmMediaPlayer = null
+    activeBgmUrl = ""
+    if (mp != null) {
+      runCatching { mp.stop() }
+      runCatching { mp.release() }
     }
   }
 
@@ -1992,5 +2415,6 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     pcClient.stop()
     haosClient.stop()
     configWebServer.stop()
+    stopBgmPlayer()
   }
 }

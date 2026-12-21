@@ -314,7 +314,48 @@
         </div>
       </div>
       <label class="chk"><input type="checkbox" id="photo_video_en"> 启用相框视频混播（默认静音流式播放）</label>
+      <div class="row" style="margin-top:10px">
+        <div><label>那年今日回忆窗口（±天数，0~15）</label><input type="number" id="photo_otd_win"></div>
+        <div><label>手机快传存储子目录</label><input type="text" id="photo_upload_subdir"></div>
+      </div>
+      <div class="row">
+        <div><label>非摄影过滤关键词（截屏/证件/发票等，逗号分隔）</label><input type="text" id="photo_ns_kw"></div>
+        <div><label>相册背景音乐目录列表（每行一个路径，如 /media/music）</label><textarea id="photo_bgm_roots" style="min-height:46px"></textarea></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="photo_filter_ns"> 开启净屏过滤（自动跳过白底截图、文档/证件翻拍、超长图与关键词图片）</label>
+      <label class="chk"><input type="checkbox" id="photo_collapse_burst"> 自动折叠连续相似连拍照片（保留精选与收藏）</label>
       <div id="photoThumbs" class="thumbs"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <h2 style="margin:0">手机/网页快传上墙 & 净屏/隐藏审阅</h2>
+        <div class="actions"><button onclick="loadPhotoSharedState()">刷新分享与拦截清单</button></div>
+      </div>
+      <div class="row">
+        <div>
+          <label>选择照片（支持拍照或本地相册多图）</label>
+          <input type="file" id="uploadPhotoFile" accept="image/*" multiple>
+        </div>
+        <div>
+          <label>推送到哪块平板立即置顶展示</label>
+          <select id="uploadPinTo">
+            <option value="all">全部平板置顶 15 分钟</option>
+            <option value="living-room-sm-t510">仅客厅三星平板</option>
+            <option value="study-xiaomi">仅小屋小米平板</option>
+            <option value="none">仅入库不置顶</option>
+          </select>
+        </div>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <div><label>附带家庭手写便签字幕（可选）</label><input type="text" id="uploadCaption" placeholder="例如：今天公园抓拍 / 刚到的快递美食"></div>
+        <div style="display:flex;align-items:flex-end;gap:8px">
+          <button onclick="uploadQuickPhoto()">立即上传并推到相框</button>
+          <button class="sm" onclick="clearPinnedFrame()">取消当前置顶</button>
+        </div>
+      </div>
+      <div id="photoSharedMeta" class="mono" style="margin-top:10px;color:var(--muted)"></div>
+      <div id="photoFlaggedList" class="thumbs"></div>
     </div>
   </section>
 
@@ -609,6 +650,12 @@ function renderPhotoTab(meta) {
   document.getElementById("photo_video_roots").value = (p.video_roots || ["/media/video"]).join("\n");
   document.getElementById("photo_video_ratio").value = p.video_ratio_pct ?? 15;
   document.getElementById("photo_video_exts").value = (p.video_exts || [".mp4", ".mov", ".m4v", ".webm"]).join(", ");
+  document.getElementById("photo_otd_win").value = p.on_this_day_window_days ?? 3;
+  document.getElementById("photo_upload_subdir").value = p.upload_subdir || "家庭快传";
+  document.getElementById("photo_ns_kw").value = (p.non_scenic_keywords || []).join(", ");
+  document.getElementById("photo_bgm_roots").value = (p.bgm_roots || ["/media/music"]).join("\n");
+  document.getElementById("photo_filter_ns").checked = p.filter_non_scenic !== false;
+  document.getElementById("photo_collapse_burst").checked = p.collapse_bursts !== false;
 
   const m = meta || {};
   const ts = m.last_scan_at ? new Date(m.last_scan_at * 1000).toLocaleString() : "尚未扫描";
@@ -656,6 +703,12 @@ function collectConfig() {
   CFG.photo.video_roots = document.getElementById("photo_video_roots").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   CFG.photo.video_ratio_pct = Number(document.getElementById("photo_video_ratio").value || 15);
   CFG.photo.video_exts = document.getElementById("photo_video_exts").value.split(",").map(s => s.trim()).filter(Boolean);
+  CFG.photo.on_this_day_window_days = Number(document.getElementById("photo_otd_win").value ?? 3);
+  CFG.photo.upload_subdir = document.getElementById("photo_upload_subdir").value.trim() || "家庭快传";
+  CFG.photo.non_scenic_keywords = document.getElementById("photo_ns_kw").value.split(",").map(s => s.trim()).filter(Boolean);
+  CFG.photo.bgm_roots = document.getElementById("photo_bgm_roots").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  CFG.photo.filter_non_scenic = document.getElementById("photo_filter_ns").checked;
+  CFG.photo.collapse_bursts = document.getElementById("photo_collapse_burst").checked;
 
   CFG.local_glances.enabled = document.getElementById("gl_enabled").checked;
   CFG.local_glances.port = Number(document.getElementById("gl_port").value || 61212);
@@ -740,6 +793,60 @@ async function loadPhotoSamples() {
   const el = document.getElementById("photoThumbs");
   if (!res.ok) { toast("预览失败: " + res.error, true); return; }
   el.innerHTML = res.urls.map(u => `<a href="${u}" target="_blank"><img src="${u}" loading="lazy"></a>`).join("");
+}
+
+async function uploadQuickPhoto() {
+  const inp = document.getElementById("uploadPhotoFile");
+  const files = inp.files;
+  if (!files || !files.length) { toast("请先选择图片文件", true); return; }
+  const pinTo = document.getElementById("uploadPinTo").value;
+  const caption = document.getElementById("uploadCaption").value.trim();
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const b64 = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = reject;
+      r.readAsDataURL(f);
+    });
+    const res = await fetchJson("/api/photos/upload", {
+      method: "POST",
+      body: JSON.stringify({ filename: f.name, data_base64: b64, caption, pin_to: i === 0 ? pinTo : "none", duration_min: 15, sender: "网页快传" })
+    });
+    if (!res.ok) { toast(`上传失败(${f.name}): ${res.error}`, true); return; }
+  }
+  toast(`已成功上传 ${files.length} 张照片并推送上墙`);
+  inp.value = "";
+  loadPhotoSharedState();
+}
+
+async function clearPinnedFrame() {
+  await fetchJson("/api/photos/state", { method: "POST", body: JSON.stringify({ action: "clear_pin", target_client: "all" }) });
+  toast("已取消全屋置顶展示");
+  loadPhotoSharedState();
+}
+
+async function restoreScenicPhoto(rel) {
+  await fetchJson("/api/photos/state", { method: "POST", body: JSON.stringify({ rel, allow_scenic: 1 }) });
+  toast("已放行该照片参与轮播");
+  loadPhotoSharedState();
+}
+
+async function loadPhotoSharedState() {
+  const res = await fetchJson("/api/photos/state");
+  if (!res.ok) return;
+  const capCount = Object.keys(res.captions || {}).length;
+  const pinTxt = res.pinned ? `当前置顶：${res.pinned.caption || res.pinned.mediaRel} (发送人 ${res.pinned.sender})` : "暂无置顶照片";
+  document.getElementById("photoSharedMeta").textContent =
+    `云端收藏：${(res.favorites || []).length} 张 · 云端屏蔽：${(res.hidden || []).length} 张 · 家庭便签：${capCount} 条 · 净屏待审：${(res.flaggedNonScenic || []).length} 张 · ${pinTxt}`;
+  const el = document.getElementById("photoFlaggedList");
+  el.innerHTML = (res.flaggedNonScenic || []).slice(0, 16).map(it =>
+    `<div style="background:#0f172a;padding:6px;border-radius:8px;border:1px solid var(--border)">
+      <a href="${it.thumbUrl}" target="_blank"><img src="${it.thumbUrl}" loading="lazy"></a>
+      <div style="font-size:11px;color:#fbbf24;margin:4px 0">${escHtml(it.reason || "非摄影图")}</div>
+      <button class="sm" onclick="restoreScenicPhoto('${escHtml(it.rel)}')">误杀放行</button>
+    </div>`
+  ).join("");
 }
 
 async function loadProbeJson() {

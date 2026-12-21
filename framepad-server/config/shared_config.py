@@ -55,6 +55,12 @@ DEFAULT_CONFIG = {
         "thumb_quality": 84,
         "thumb_cache_max_mb": 512,
         "preload_count": 12,
+        "filter_non_scenic": True,
+        "non_scenic_keywords": ["screenshot", "screen_shot", "截屏", "截图", "wx_camera", "invoice", "发票", "身份证", "房产证", "qrcode", "二维码"],
+        "collapse_bursts": True,
+        "on_this_day_window_days": 3,
+        "upload_subdir": "家庭快传",
+        "bgm_roots": ["/media/music"],
     },
     "local_glances": {
         "enabled": False,
@@ -159,8 +165,17 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     _clamp_int(photo, "thumb_cache_max_mb", 64, 8192, 512)
     _clamp_int(photo, "preload_count", 0, 30, 12)
     _clamp_int(photo, "video_ratio_pct", 0, 100, 15)
+    _clamp_int(photo, "on_this_day_window_days", 0, 15, 3)
     if photo.get("default_sort") not in ("shuffle", "sequential"):
         photo["default_sort"] = "shuffle"
+    photo["filter_non_scenic"] = bool(photo.get("filter_non_scenic", True))
+    photo["collapse_bursts"] = bool(photo.get("collapse_bursts", True))
+    photo["non_scenic_keywords"] = [
+        str(k).strip().lower()
+        for k in (photo.get("non_scenic_keywords") or [])
+        if str(k).strip()
+    ]
+    photo["upload_subdir"] = str(photo.get("upload_subdir") or "家庭快传").replace("/", "").replace("\\", "").strip() or "家庭快传"
     if snmp["listen_port"] in (61210, 61211):
         warnings.append(f"snmp.listen_port ({snmp['listen_port']}) 与内部服务端口冲突，已回退 61208")
         snmp["listen_port"] = 61208
@@ -178,6 +193,7 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     photo["web_prefix"] = wp
     photo["roots"] = [p for p in (_safe_nginx_token(r) for r in (photo.get("roots") or [])) if p] or ["/media/photo"]
     photo["video_roots"] = [p for p in (_safe_nginx_token(r) for r in (photo.get("video_roots") or [])) if p]
+    photo["bgm_roots"] = [p for p in (_safe_nginx_token(r) for r in (photo.get("bgm_roots") or [])) if p]
 
     lg = merged["local_glances"]
     _clamp_int(lg, "port", 1024, 65535, 61212)

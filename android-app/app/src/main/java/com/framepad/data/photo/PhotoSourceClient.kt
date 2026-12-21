@@ -35,6 +35,10 @@ class PhotoSourceClient(
     includeVideos: Boolean = true,
     filterText: String = "",
     clientId: String = "",
+    preferRichFeed: Boolean = false,
+    filterNonScenic: Boolean = true,
+    collapseBursts: Boolean = true,
+    onThisDayWindowDays: Int = 3,
     localScanner: (() -> PhotoLibraryState)? = null
   ): PhotoLibraryState = withContext(Dispatchers.IO) {
     if (protocol == PhotoProtocol.LOCAL_DEVICE) {
@@ -59,7 +63,12 @@ class PhotoSourceClient(
       val state = when (protocol) {
         PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey, includeVideos)
         PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey, includeVideos)
-        PhotoProtocol.HTTP_INDEX -> loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId)
+        PhotoProtocol.HTTP_INDEX -> {
+          val rich = if (preferRichFeed) {
+            tryLoadRichFeed(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays, sortOrder)
+          } else null
+          rich ?: loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
+        }
         PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
       }
       applySort(state, sortOrder)
@@ -183,13 +192,76 @@ class PhotoSourceClient(
     }
   }
 
+  private fun tryLoadRichFeed(
+    url: String,
+    user: String,
+    pass: String,
+    includeVideos: Boolean,
+    filterText: String,
+    clientId: String,
+    filterNonScenic: Boolean,
+    collapseBursts: Boolean,
+    onThisDayWindowDays: Int,
+    sortOrder: PhotoSortOrder
+  ): PhotoLibraryState? {
+    val cleanUrl = url.substringBefore('?')
+    val lower = cleanUrl.lowercase()
+    val feedBase = when {
+      lower.endsWith("/feed") -> cleanUrl
+      lower.endsWith("/photos.txt") -> cleanUrl.substringBeforeLast('/') + "/feed"
+      lower.endsWith("/framepad-photos") -> "$cleanUrl/feed"
+      else -> return null
+    }
+    val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
+    val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
+    val reqUrl = buildFeedQueryUrl(
+      feedBase,
+      filterText = filterText,
+      clientId = clientId,
+      includeVideos = includeVideos,
+      filterNonScenic = filterNonScenic,
+      collapseBursts = collapseBursts,
+      onThisDayWindowDays = onThisDayWindowDays,
+      sortOrder = sortOrder
+    )
+    return runCatching {
+      val reqBuilder = Request.Builder().url(reqUrl).get()
+      auth?.let { reqBuilder.header("Authorization", it) }
+      client.newCall(reqBuilder.build()).execute().use { resp ->
+        if (!resp.isSuccessful) return@use null
+        val body = resp.body?.string().orEmpty()
+        if (!body.trimStart().startsWith("{")) return@use null
+        val dto = json.decodeFromString<FeedResponseDto>(body)
+        if (!dto.ok) return@use null
+        val mapped = dto.items.mapNotNull { it.toPhotoItem(headers, includeVideos) }
+        val vidCnt = mapped.count { it.mediaType == MediaType.VIDEO }
+        val imgCnt = mapped.size - vidCnt
+        val prog = if (dto.deckProgress.isNotBlank()) " · 全库 ${dto.totalPhotos} 照 (进度 ${dto.deckProgress})" else if (dto.totalPhotos > 0) " · 全库 ${dto.totalPhotos} 照" else ""
+        val msg = when {
+          mapped.isEmpty() -> "当前过滤条件下暂无匹配媒体"
+          vidCnt > 0 -> "已抽选 $imgCnt 照 · $vidCnt 视频$prog"
+          else -> "已抽选 $imgCnt 张照片$prog"
+        }
+        PhotoLibraryState(
+          items = mapped,
+          sourceLabel = if (vidCnt > 0) "照片与视频" else "智能相册",
+          statusMessage = msg,
+          pinned = dto.pinned?.toModel()
+        )
+      }
+    }.getOrNull()
+  }
+
   private fun loadHttpIndex(
     url: String,
     user: String,
     pass: String,
     includeVideos: Boolean,
     filterText: String = "",
-    clientId: String = ""
+    clientId: String = "",
+    filterNonScenic: Boolean = true,
+    collapseBursts: Boolean = true,
+    onThisDayWindowDays: Int = 3
   ): PhotoLibraryState {
     val auth = if (user.isNotBlank() || pass.isNotBlank()) Credentials.basic(user, pass) else null
     val headers = auth?.let { mapOf("Authorization" to it) } ?: emptyMap()
@@ -212,7 +284,7 @@ class PhotoSourceClient(
       )
     }
 
-    val reqUrl = buildFilteredHttpIndexUrl(url, filterText, clientId)
+    val reqUrl = buildFilteredHttpIndexUrl(url, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
     val reqBuilder = Request.Builder().url(reqUrl).get()
     auth?.let { reqBuilder.header("Authorization", it) }
     client.newCall(reqBuilder.build()).execute().use { resp ->
@@ -419,16 +491,38 @@ class PhotoSourceClient(
     return candidates.toList()
   }
 
-  private fun buildFilteredHttpIndexUrl(baseUrl: String, filterText: String, clientId: String = ""): String {
+  private fun buildFeedQueryUrl(
+    feedBase: String,
+    filterText: String,
+    clientId: String,
+    includeVideos: Boolean,
+    filterNonScenic: Boolean,
+    collapseBursts: Boolean,
+    onThisDayWindowDays: Int,
+    sortOrder: PhotoSortOrder
+  ): String {
+    val params = buildFilterQueryParams(filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
+    params.add("video=${if (includeVideos) 1 else 0}")
+    params.add("order=${if (sortOrder == PhotoSortOrder.SEQUENTIAL) "seq" else "shuffle"}")
+    val sep = if ('?' in feedBase) '&' else '?'
+    return "$feedBase$sep${params.joinToString("&")}"
+  }
+
+  private fun buildFilterQueryParams(
+    filterText: String,
+    clientId: String,
+    filterNonScenic: Boolean,
+    collapseBursts: Boolean,
+    onThisDayWindowDays: Int
+  ): MutableList<String> {
     val cleanFilter = filterText.trim()
-    val lower = baseUrl.substringBefore('?').lowercase()
-    val supportsQuery = lower.endsWith("photos.txt") || lower.endsWith("/framepad-photos")
-    if (!supportsQuery) return baseUrl
     val params = mutableListOf<String>()
     val cleanClient = clientId.trim().take(40)
     if (cleanClient.isNotEmpty()) {
       params.add("client=${URLEncoder.encode(cleanClient, "UTF-8")}")
     }
+    if (!filterNonScenic) params.add("include_non_scenic=1")
+    if (!collapseBursts) params.add("collapse_bursts=0")
     val hasExplicitFilter = cleanFilter.isNotEmpty() &&
       cleanFilter != "★" && cleanFilter != "⭐" && cleanFilter != "收藏" &&
       !cleanFilter.equals("fav", ignoreCase = true) &&
@@ -438,6 +532,18 @@ class PhotoSourceClient(
         isOnThisDayFilter(cleanFilter) -> {
           val mmdd = LocalDate.now().format(DateTimeFormatter.ofPattern("MMdd"))
           params.add("mmdd=$mmdd")
+          params.add("window=${onThisDayWindowDays.coerceIn(0, 15)}")
+        }
+        cleanFilter.startsWith("ym:", ignoreCase = true) -> {
+          val body = cleanFilter.substring(3).trim()
+          if ("|loc:" in body) {
+            val ym = body.substringBefore("|loc:").trim()
+            val loc = body.substringAfter("|loc:").trim()
+            if (ym.isNotEmpty()) params.add("ym=${URLEncoder.encode(ym, "UTF-8")}")
+            if (loc.isNotEmpty()) params.add("loc=${URLEncoder.encode(loc, "UTF-8")}")
+          } else {
+            params.add("ym=${URLEncoder.encode(body, "UTF-8")}")
+          }
         }
         cleanFilter.startsWith("loc:", ignoreCase = true) -> {
           val loc = cleanFilter.substring(4).trim()
@@ -448,9 +554,146 @@ class PhotoSourceClient(
         }
       }
     }
+    return params
+  }
+
+  private fun buildFilteredHttpIndexUrl(
+    baseUrl: String,
+    filterText: String,
+    clientId: String = "",
+    filterNonScenic: Boolean = true,
+    collapseBursts: Boolean = true,
+    onThisDayWindowDays: Int = 3
+  ): String {
+    val lower = baseUrl.substringBefore('?').lowercase()
+    val supportsQuery = lower.endsWith("photos.txt") || lower.endsWith("/framepad-photos")
+    if (!supportsQuery) return baseUrl
+    val params = buildFilterQueryParams(filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
     if (params.isEmpty()) return baseUrl
     val sep = if ('?' in baseUrl) '&' else '?'
     return "$baseUrl$sep${params.joinToString("&")}"
+  }
+
+  suspend fun fetchStories(sourceBaseUrl: String, headers: Map<String, String> = emptyMap()): Pair<List<PhotoStoryItem>, List<PhotoTimelineBucket>> =
+    withContext(Dispatchers.IO) {
+      for (ep in buildEndpointCandidatesFor(sourceBaseUrl, "", "stories")) {
+        val reqBuilder = Request.Builder().url(ep).get()
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        val res = runCatching {
+          client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val parsed = json.decodeFromString<StoriesResponseDto>(resp.body?.string().orEmpty())
+            val stories = parsed.stories.map {
+              PhotoStoryItem(it.id, it.title, it.subtitle, it.yearMonth, it.locationName, it.count, it.coverUrl, it.filterExpr)
+            }
+            val buckets = parsed.buckets.map { PhotoTimelineBucket(it.ym, it.count) }
+            stories to buckets
+          }
+        }.getOrNull()
+        if (res != null) return@withContext res
+      }
+      emptyList<PhotoStoryItem>() to emptyList()
+    }
+
+  suspend fun fetchTimeline(
+    sourceBaseUrl: String,
+    ym: String = "",
+    q: String = "",
+    loc: String = "",
+    favOnly: Boolean = false,
+    offset: Int = 0,
+    limit: Int = 60,
+    headers: Map<String, String> = emptyMap()
+  ): Triple<Int, List<PhotoTimelineBucket>, List<PhotoItem>> = withContext(Dispatchers.IO) {
+    val params = buildList {
+      add("offset=${offset.coerceAtLeast(0)}")
+      add("limit=${limit.coerceIn(1, 120)}")
+      if (ym.isNotBlank()) add("ym=${URLEncoder.encode(ym.trim(), "UTF-8")}")
+      if (q.isNotBlank()) add("q=${URLEncoder.encode(q.trim(), "UTF-8")}")
+      if (loc.isNotBlank()) add("loc=${URLEncoder.encode(loc.trim(), "UTF-8")}")
+      if (favOnly) add("fav=1")
+    }.joinToString("&")
+    for (ep in buildEndpointCandidatesFor(sourceBaseUrl, "", "timeline")) {
+      val reqBuilder = Request.Builder().url("$ep?$params").get()
+      headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+      val res = runCatching {
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+          if (!resp.isSuccessful) return@use null
+          val parsed = json.decodeFromString<TimelineResponseDto>(resp.body?.string().orEmpty())
+          val buckets = parsed.buckets.map { PhotoTimelineBucket(it.ym, it.count) }
+          val items = parsed.items.mapNotNull { it.toPhotoItem(headers, includeVideos = false) }
+          Triple(parsed.total, buckets, items)
+        }
+      }.getOrNull()
+      if (res != null) return@withContext res
+    }
+    Triple(0, emptyList(), emptyList())
+  }
+
+  suspend fun fetchSharedState(
+    sourceBaseUrl: String,
+    clientId: String = "",
+    headers: Map<String, String> = emptyMap()
+  ): PhotoSharedState? = withContext(Dispatchers.IO) {
+    val suffix = if (clientId.isNotBlank()) "state?client=${URLEncoder.encode(clientId, "UTF-8")}" else "state"
+    for (ep in buildEndpointCandidatesFor(sourceBaseUrl, "", suffix)) {
+      val reqBuilder = Request.Builder().url(ep).get()
+      headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+      val res = runCatching {
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+          if (!resp.isSuccessful) return@use null
+          val dto = json.decodeFromString<SharedStateResponseDto>(resp.body?.string().orEmpty())
+          if (!dto.ok) return@use null
+          PhotoSharedState(
+            favorites = dto.favorites,
+            favoriteUrls = dto.favoriteUrls,
+            hidden = dto.hidden,
+            hiddenUrls = dto.hiddenUrls,
+            captions = dto.captions,
+            flaggedNonScenic = dto.flaggedNonScenic.map { PhotoFlaggedItem(it.rel, it.reason, it.thumbUrl) },
+            pinned = dto.pinned?.toModel()
+          )
+        }
+      }.getOrNull()
+      if (res != null) return@withContext res
+    }
+    null
+  }
+
+  suspend fun postSharedState(
+    sourceBaseUrl: String,
+    payloadJson: String,
+    headers: Map<String, String> = emptyMap()
+  ): Boolean = withContext(Dispatchers.IO) {
+    for (ep in buildEndpointCandidatesFor(sourceBaseUrl, "", "state")) {
+      val reqBuilder = Request.Builder()
+        .url(ep)
+        .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+      headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+      val ok = runCatching {
+        client.newCall(reqBuilder.build()).execute().use { resp -> resp.isSuccessful }
+      }.getOrDefault(false)
+      if (ok) return@withContext true
+    }
+    false
+  }
+
+  suspend fun fetchBgmTracks(
+    sourceBaseUrl: String,
+    headers: Map<String, String> = emptyMap()
+  ): List<BgmTrack> = withContext(Dispatchers.IO) {
+    for (ep in buildEndpointCandidatesFor(sourceBaseUrl, "", "bgm")) {
+      val reqBuilder = Request.Builder().url(ep).get()
+      headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+      val tracks = runCatching {
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+          if (!resp.isSuccessful) return@use null
+          json.decodeFromString<BgmResponseDto>(resp.body?.string().orEmpty()).tracks.map { BgmTrack(it.name, it.url) }
+        }
+      }.getOrNull()
+      if (tracks != null) return@withContext tracks
+    }
+    emptyList()
   }
 
   suspend fun fetchCachedCities(sourceBaseUrl: String, headers: Map<String, String> = emptyMap()): List<CityFootprint> =
@@ -510,8 +753,139 @@ class PhotoSourceClient(
     val cameraModel: String = "",
     val lat: Double? = null,
     val lon: Double? = null,
-    val hasMotion: Boolean = false
+    val hasMotion: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    val isPortrait: Boolean = false,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.42f,
+    val caption: String = "",
+    val isFavorite: Boolean = false
   )
+
+  @Serializable
+  private data class FeedItemDto(
+    val rel: String = "",
+    val url: String = "",
+    val thumbUrl: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val mediaType: String = "IMAGE",
+    val capturedAt: String = "",
+    val locationName: String = "",
+    val cameraModel: String = "",
+    val hasMotion: Boolean = false,
+    val motionUrl: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val isPortrait: Boolean = false,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.42f,
+    val caption: String = "",
+    val isFavorite: Boolean = false,
+    val burstGroup: String = ""
+  ) {
+    fun toPhotoItem(headers: Map<String, String>, includeVideos: Boolean): PhotoItem? {
+      val mt = if (mediaType.equals("VIDEO", true)) MediaType.VIDEO else MediaType.IMAGE
+      if (mt == MediaType.VIDEO && !includeVideos) return null
+      if (url.isBlank()) return null
+      return PhotoItem(
+        id = url,
+        url = url,
+        title = title.ifBlank { url.substringAfterLast('/') },
+        subtitle = subtitle,
+        headers = headers,
+        mediaType = mt,
+        capturedAt = capturedAt,
+        locationName = locationName,
+        cameraModel = cameraModel,
+        motionUrl = motionUrl,
+        width = width,
+        height = height,
+        isPortrait = isPortrait || (height > width && width > 0),
+        focusX = focusX,
+        focusY = focusY,
+        caption = caption,
+        isFavorite = isFavorite,
+        burstGroup = burstGroup,
+        thumbUrl = thumbUrl,
+        relPath = rel
+      )
+    }
+  }
+
+  @Serializable
+  private data class PinDto(
+    val targetClient: String = "",
+    val mediaRel: String = "",
+    val mediaUrl: String = "",
+    val caption: String = "",
+    val sender: String = "",
+    val expiresAt: Double = 0.0
+  ) {
+    fun toModel() = PhotoPinNotice(targetClient, mediaRel, mediaUrl, caption, sender, expiresAt)
+  }
+
+  @Serializable
+  private data class FeedResponseDto(
+    val ok: Boolean = false,
+    @kotlinx.serialization.SerialName("total_photos") val totalPhotos: Int = 0,
+    @kotlinx.serialization.SerialName("total_videos") val totalVideos: Int = 0,
+    @kotlinx.serialization.SerialName("deck_progress") val deckProgress: String = "",
+    val pinned: PinDto? = null,
+    val items: List<FeedItemDto> = emptyList()
+  )
+
+  @Serializable
+  private data class StoryDto(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val yearMonth: String = "",
+    val locationName: String = "",
+    val count: Int = 0,
+    val coverUrl: String = "",
+    val filterExpr: String = ""
+  )
+
+  @Serializable
+  private data class BucketDto(val ym: String = "", val count: Int = 0)
+
+  @Serializable
+  private data class StoriesResponseDto(
+    val ok: Boolean = false,
+    val stories: List<StoryDto> = emptyList(),
+    val buckets: List<BucketDto> = emptyList()
+  )
+
+  @Serializable
+  private data class TimelineResponseDto(
+    val ok: Boolean = false,
+    val total: Int = 0,
+    val buckets: List<BucketDto> = emptyList(),
+    val items: List<FeedItemDto> = emptyList()
+  )
+
+  @Serializable
+  private data class FlaggedDto(val rel: String = "", val reason: String = "", val thumbUrl: String = "")
+
+  @Serializable
+  private data class SharedStateResponseDto(
+    val ok: Boolean = false,
+    val favorites: List<String> = emptyList(),
+    val favoriteUrls: List<String> = emptyList(),
+    val hidden: List<String> = emptyList(),
+    val hiddenUrls: List<String> = emptyList(),
+    val captions: Map<String, String> = emptyMap(),
+    val flaggedNonScenic: List<FlaggedDto> = emptyList(),
+    val pinned: PinDto? = null
+  )
+
+  @Serializable
+  private data class BgmDto(val name: String = "", val url: String = "")
+
+  @Serializable
+  private data class BgmResponseDto(val ok: Boolean = false, val tracks: List<BgmDto> = emptyList())
 
   @Serializable
   private data class CityDto(val name: String = "", val count: Int = 0)
@@ -557,6 +931,15 @@ class PhotoSourceClient(
     fun isOnThisDayFilter(raw: String): Boolean {
       val norm = raw.trim()
       return norm.equals("on_this_day", ignoreCase = true) || norm == "那年今日" || norm == "🕰"
+    }
+
+    fun isOnThisDayMatch(capturedAt: String, today: LocalDate = LocalDate.now(), windowDays: Int = 3): Boolean {
+      val m = Regex("""(?:19|20)\d{2}[-_.](\d{2})[-_.](\d{2})""").find(capturedAt) ?: return false
+      val mo = m.groupValues[1].toIntOrNull() ?: return false
+      val day = m.groupValues[2].toIntOrNull() ?: return false
+      val cand = runCatching { LocalDate.of(today.year, mo, day) }.getOrNull() ?: return false
+      val diff = kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(today, cand))
+      return diff <= windowDays.coerceIn(0, 15)
     }
 
     fun parseFilenameCaptureTime(nameOrUrl: String): String {

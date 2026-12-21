@@ -1,8 +1,10 @@
 package com.framepad.data.settings
 
+import com.framepad.data.photo.PhotoFrameStyle
 import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
+import com.framepad.data.photo.PhotoTransitionStyle
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -32,6 +34,19 @@ data class FramePadConfig(
   val photoFilterText: String = "",
   val photoAutoCollage: Boolean = false,
   val photoPlayMotion: Boolean = true,
+  val photoTransitionStyle: PhotoTransitionStyle = PhotoTransitionStyle.KEN_BURNS_PAN,
+  val photoFrameStyle: PhotoFrameStyle = PhotoFrameStyle.AMBIENT_BLUR,
+  val photoAmbientPalette: Boolean = true,
+  val photoFilterNonScenic: Boolean = true,
+  val photoCollapseBursts: Boolean = true,
+  val photoOnThisDayWindowDays: Int = 3,
+  val photoGuestSafeMode: Boolean = true,
+  val photoPauseWhenUnoccupied: Boolean = true,
+  val photoWelcomeOnThisDay: Boolean = true,
+  val photoBgmEnabled: Boolean = false,
+  val photoBgmUrl: String = "",
+  val photoBgmVolumePct: Int = 30,
+  val photoSyncServerState: Boolean = true,
   val icsUrl: String = "",
   val customEventsJson: String = "[]",
   val applianceRulesJson: String = "[]",

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import base64
+import colorsys
 import concurrent.futures
 from contextlib import closing
 import datetime
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import random
@@ -58,7 +61,26 @@ def _geo_db() -> sqlite3.Connection:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS deck_state (deck_key TEXT PRIMARY KEY, seed INTEGER, cursor INTEGER, total INTEGER, updated_at REAL)"
     )
-    for col in ("rel_path TEXT DEFAULT ''", "location_name TEXT DEFAULT ''"):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shared_photo_state (rel_key TEXT PRIMARY KEY, is_favorite INTEGER DEFAULT 0, is_hidden INTEGER DEFAULT 0, allow_scenic INTEGER DEFAULT 0, caption TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at REAL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pinned_frame (target_client TEXT PRIMARY KEY, media_rel TEXT, media_url TEXT, caption TEXT, sender TEXT, expires_at REAL)"
+    )
+    for col in (
+        "rel_path TEXT DEFAULT ''",
+        "location_name TEXT DEFAULT ''",
+        "width INTEGER DEFAULT 0",
+        "height INTEGER DEFAULT 0",
+        "is_portrait INTEGER DEFAULT 0",
+        "focus_x REAL DEFAULT 0.5",
+        "focus_y REAL DEFAULT 0.42",
+        "dhash TEXT DEFAULT ''",
+        "non_scenic INTEGER DEFAULT 0",
+        "non_scenic_reason TEXT DEFAULT ''",
+        "ym TEXT DEFAULT ''",
+        "mmdd TEXT DEFAULT ''",
+    ):
         try:
             conn.execute(f"ALTER TABLE file_meta_cache ADD COLUMN {col}")
         except sqlite3.OperationalError:
@@ -287,6 +309,121 @@ def extract_motion_photo_bytes(rel_encoded: str, pcfg: dict) -> bytes | None:
         return None
 
 
+def _compute_dhash(img: Image.Image) -> str:
+    """Computes a fast 64-bit difference hash (16 hex chars) for burst deduplication."""
+    try:
+        small = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+        px = list(small.getdata())
+        bits = 0
+        for row in range(8):
+            off = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        return f"{bits:016x}"
+    except Exception:
+        return ""
+
+
+def _analyze_pil_image(img: Image.Image, rel_norm: str, pcfg: dict) -> dict:
+    """Extracts oriented size, smart focus point, dHash, and non-scenic document/screenshot heuristics."""
+    w, h = img.size
+    is_portrait = h > w
+    dhash = _compute_dhash(img)
+
+    # Smart focus anchor (focusX, focusY) using 48x48 RGB edge/skin saliency + upper-center prior
+    focus_x = 0.5
+    focus_y = 0.38 if is_portrait else 0.44
+    mean_sat = 0.5
+    vivid_ratio = 0.2
+    paper_ratio = 0.0
+    try:
+        rgb = img.convert("RGB").resize((48, 48), Image.Resampling.BILINEAR)
+        pixels = list(rgb.getdata())
+        cell_scores = [0.0] * 64
+        sat_sum = 0.0
+        vivid_cnt = 0
+        paper_cnt = 0
+        for y in range(48):
+            cy = min(7, y // 6)
+            for x in range(48):
+                cx = min(7, x // 6)
+                r, g, b = pixels[y * 48 + x]
+                mx = max(r, g, b)
+                mn = min(r, g, b)
+                sat = (mx - mn) / float(mx) if mx > 0 else 0.0
+                val = mx / 255.0
+                sat_sum += sat
+                if sat > 0.26 and mx > 45:
+                    vivid_cnt += 1
+                if sat < 0.14 and val > 0.55:
+                    paper_cnt += 1
+                edge = 0.0
+                if x > 0:
+                    pr, pg, pb = pixels[y * 48 + x - 1]
+                    edge += (abs(r - pr) + abs(g - pg) + abs(b - pb)) / 765.0
+                if y > 0:
+                    ur, ug, ub = pixels[(y - 1) * 48 + x]
+                    edge += (abs(r - ur) + abs(g - ug) + abs(b - ub)) / 765.0
+                skin = 0.35 if (r > 95 and g > 45 and b > 25 and (r - g) > 12 and (r - b) > 20 and max(r, g, b) - min(r, g, b) > 15) else 0.0
+                prior = 1.25 if (1 <= cx <= 6 and 1 <= cy <= 4) else 0.75
+                cell_scores[cy * 8 + cx] += (edge * 0.8 + skin + sat * 0.25) * prior
+        total_px = 48 * 48
+        mean_sat = sat_sum / total_px
+        vivid_ratio = vivid_cnt / total_px
+        paper_ratio = paper_cnt / total_px
+
+        sorted_cells = sorted(enumerate(cell_scores), key=lambda t: t[1], reverse=True)[:10]
+        w_sum = sum(sc for _, sc in sorted_cells)
+        if w_sum > 0:
+            fx = sum(((idx % 8) + 0.5) / 8.0 * sc for idx, sc in sorted_cells) / w_sum
+            fy = sum(((idx // 8) + 0.5) / 8.0 * sc for idx, sc in sorted_cells) / w_sum
+            focus_x = round(max(0.18, min(0.82, fx)), 3)
+            focus_y = round(max(0.16, min(0.76, fy)), 3)
+    except Exception:
+        pass
+
+    non_scenic = False
+    reason = ""
+    rel_low = unquote(rel_norm or "").lower()
+    keywords = [str(k).strip().lower() for k in (pcfg.get("non_scenic_keywords") or []) if str(k).strip()]
+    for kw in keywords:
+        if kw in rel_low:
+            non_scenic = True
+            reason = f"文件名/路径含「{kw}」"
+            break
+    if not non_scenic and w > 0 and h > 0:
+        ratio = max(w / float(h), h / float(w))
+        if ratio > 2.45 and min(w, h) < 1600:
+            non_scenic = True
+            reason = "超长截屏/拼接比例"
+        elif min(w, h) < 360:
+            non_scenic = True
+            reason = "分辨率过低（缩略/表情图）"
+        elif (mean_sat < 0.105 and vivid_ratio < 0.04) or (paper_ratio > 0.62 and vivid_ratio < 0.06):
+            non_scenic = True
+            reason = "疑似白底截图或证件/文档翻拍"
+
+    return {
+        "width": w,
+        "height": h,
+        "isPortrait": is_portrait,
+        "focusX": focus_x,
+        "focusY": focus_y,
+        "dhash": dhash,
+        "nonScenic": non_scenic,
+        "nonScenicReason": reason,
+    }
+
+
+def _extract_ym_mmdd(captured_at: str) -> tuple[str, str]:
+    m = re.search(r"((?:19|20)\d{2})[-_/]?(\d{2})[-_/]?(\d{2})", captured_at or "")
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1990 <= y <= 2035 and 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}", f"{mo:02d}{d:02d}"
+    return "", ""
+
+
 def _normalized_rel_from_input(rel_or_url: str, pcfg: dict) -> str:
     raw = rel_or_url.strip()
     if raw.startswith(("http://", "https://")):
@@ -310,20 +447,39 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
     with _GEO_LOCK:
         try:
             with closing(_geo_db()) as conn:
-                row = conn.execute("SELECT meta_json, rel_path FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
+                row = conn.execute("SELECT meta_json, rel_path, width FROM file_meta_cache WHERE file_key = ?", (file_key,)).fetchone()
                 if row and row[0]:
                     cached = json.loads(row[0])
-                    if "hasMotion" not in cached:
-                        cached["hasMotion"] = (not is_video) and (_find_motion_mp4_offset(src) is not None)
+                    needs_visual = (not is_video) and (int(row[2] or 0) <= 0 or "focusX" not in cached or "dhash" not in cached or "nonScenic" not in cached)
+                    if "hasMotion" not in cached or needs_visual or (not row[1] and rel_norm):
+                        if "hasMotion" not in cached:
+                            cached["hasMotion"] = (not is_video) and (_find_motion_mp4_offset(src) is not None)
+                        if needs_visual:
+                            try:
+                                with Image.open(src) as im0:
+                                    im0 = ImageOps.exif_transpose(im0)
+                                    cached.update(_analyze_pil_image(im0, rel_norm, pcfg))
+                            except Exception:
+                                pass
+                        ym, mmdd = _extract_ym_mmdd(cached.get("capturedAt") or "")
                         conn.execute(
-                            "UPDATE file_meta_cache SET meta_json = ?, rel_path = ?, location_name = ? WHERE file_key = ?",
-                            (json.dumps(cached, ensure_ascii=False), rel_norm, cached.get("locationName") or "", file_key),
-                        )
-                        conn.commit()
-                    elif not row[1] and rel_norm:
-                        conn.execute(
-                            "UPDATE file_meta_cache SET rel_path = ?, location_name = ? WHERE file_key = ?",
-                            (rel_norm, cached.get("locationName") or "", file_key),
+                            "UPDATE file_meta_cache SET meta_json = ?, rel_path = ?, location_name = ?, width = ?, height = ?, is_portrait = ?, focus_x = ?, focus_y = ?, dhash = ?, non_scenic = ?, non_scenic_reason = ?, ym = ?, mmdd = ? WHERE file_key = ?",
+                            (
+                                json.dumps(cached, ensure_ascii=False),
+                                rel_norm,
+                                cached.get("locationName") or "",
+                                int(cached.get("width") or 0),
+                                int(cached.get("height") or 0),
+                                1 if cached.get("isPortrait") else 0,
+                                float(cached.get("focusX") if cached.get("focusX") is not None else 0.5),
+                                float(cached.get("focusY") if cached.get("focusY") is not None else 0.42),
+                                str(cached.get("dhash") or ""),
+                                1 if cached.get("nonScenic") else 0,
+                                str(cached.get("nonScenicReason") or ""),
+                                ym,
+                                mmdd,
+                                file_key,
+                            ),
                         )
                         conn.commit()
                     return cached
@@ -334,13 +490,14 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
     camera = ""
     lat = None
     lon = None
+    visual = {"width": 0, "height": 0, "isPortrait": False, "focusX": 0.5, "focusY": 0.42, "dhash": "", "nonScenic": False, "nonScenicReason": ""}
 
     if is_video:
         captured_at, lat, lon = _parse_mp4_meta(src)
     else:
         try:
-            with Image.open(src) as img:
-                ex = img.getexif()
+            with Image.open(src) as raw_img:
+                ex = raw_img.getexif()
                 raw_dt = ex.get(36867) or ex.get(36868) or ex.get(306)
                 exif_ifd = ex.get_ifd(34665) if 34665 in ex else None
                 if not raw_dt and exif_ifd:
@@ -359,6 +516,8 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
                 if gps and 2 in gps and 4 in gps:
                     lat = _dms_to_deg(gps.get(2), gps.get(1))
                     lon = _dms_to_deg(gps.get(4), gps.get(3))
+                oriented = ImageOps.exif_transpose(raw_img)
+                visual = _analyze_pil_image(oriented, rel_norm, pcfg)
         except Exception:
             pass
 
@@ -369,6 +528,7 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
 
     location_name = _reverse_geocode(lat, lon) if (lat is not None and lon is not None) else ""
     has_motion = (not is_video) and (_find_motion_mp4_offset(src) is not None)
+    ym, mmdd = _extract_ym_mmdd(captured_at)
     meta = {
         "capturedAt": captured_at,
         "locationName": location_name,
@@ -376,18 +536,34 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
         "lat": round(lat, 5) if lat is not None else None,
         "lon": round(lon, 5) if lon is not None else None,
         "hasMotion": has_motion,
+        **visual,
     }
-    if location_name or captured_at:
-        with _GEO_LOCK:
-            try:
-                with closing(_geo_db()) as conn:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at, rel_path, location_name) VALUES (?, ?, ?, ?, ?)",
-                        (file_key, json.dumps(meta, ensure_ascii=False), time.time(), rel_norm, location_name),
-                    )
-                    conn.commit()
-            except Exception:
-                pass
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO file_meta_cache(file_key, meta_json, updated_at, rel_path, location_name, width, height, is_portrait, focus_x, focus_y, dhash, non_scenic, non_scenic_reason, ym, mmdd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        file_key,
+                        json.dumps(meta, ensure_ascii=False),
+                        time.time(),
+                        rel_norm,
+                        location_name,
+                        int(visual.get("width") or 0),
+                        int(visual.get("height") or 0),
+                        1 if visual.get("isPortrait") else 0,
+                        float(visual.get("focusX") or 0.5),
+                        float(visual.get("focusY") or 0.42),
+                        str(visual.get("dhash") or ""),
+                        1 if visual.get("nonScenic") else 0,
+                        str(visual.get("nonScenicReason") or ""),
+                        ym,
+                        mmdd,
+                    ),
+                )
+                conn.commit()
+        except Exception:
+            pass
     return meta
 
 
@@ -687,11 +863,33 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
                     img = img.convert("RGB")
                 elif img.mode == "L":
                     img = img.convert("RGB")
+                vis = _analyze_pil_image(img, unquote(rel_encoded).lstrip("/"), pcfg)
                 if max(img.size) > max_w:
                     img.thumbnail((max_w, max_w), Image.Resampling.LANCZOS)
                 img.save(tmp, format="JPEG", quality=quality, optimize=True, progressive=True)
             os.replace(tmp, thumb_path)
             maybe_evict_thumbs(int(pcfg.get("thumb_cache_max_mb", 512) or 512))
+            if vis.get("nonScenic"):
+                rel_n = unquote(rel_encoded).lstrip("/")
+                with _GEO_LOCK:
+                    try:
+                        with closing(_geo_db()) as conn:
+                            conn.execute(
+                                "UPDATE file_meta_cache SET non_scenic = 1, non_scenic_reason = ?, width = ?, height = ?, is_portrait = ?, focus_x = ?, focus_y = ?, dhash = ? WHERE rel_path = ?",
+                                (
+                                    vis.get("nonScenicReason") or "",
+                                    int(vis.get("width") or 0),
+                                    int(vis.get("height") or 0),
+                                    1 if vis.get("isPortrait") else 0,
+                                    float(vis.get("focusX") or 0.5),
+                                    float(vis.get("focusY") or 0.42),
+                                    str(vis.get("dhash") or ""),
+                                    rel_n,
+                                ),
+                            )
+                            conn.commit()
+                    except Exception:
+                        pass
             with open(thumb_path, "rb") as f:
                 return f.read(), "image/jpeg"
         except Exception as exc:
@@ -753,8 +951,235 @@ def warm_thumbs_async(rels: list[str], pcfg: dict) -> None:
     for rel in rels:
         try:
             get_or_build_thumb(rel, pcfg)
+            extract_media_metadata(rel, pcfg)
         except Exception:
             pass
+
+
+def _load_shared_state_maps() -> tuple[set[str], set[str], set[str], dict[str, str]]:
+    favs: set[str] = set()
+    hidden: set[str] = set()
+    allow_scenic: set[str] = set()
+    captions: dict[str, str] = {}
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                rows = conn.execute(
+                    "SELECT rel_key, is_favorite, is_hidden, allow_scenic, caption FROM shared_photo_state"
+                ).fetchall()
+                for rk, is_f, is_h, allow_s, cap in rows:
+                    if not rk:
+                        continue
+                    if is_f:
+                        favs.add(rk)
+                    if is_h:
+                        hidden.add(rk)
+                    if allow_s:
+                        allow_scenic.add(rk)
+                    if cap:
+                        captions[rk] = cap
+        except Exception:
+            pass
+    return favs, hidden, allow_scenic, captions
+
+
+def _load_non_scenic_set(allow_scenic: set[str] | None = None) -> set[str]:
+    out: set[str] = set()
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                rows = conn.execute(
+                    "SELECT rel_path FROM file_meta_cache WHERE non_scenic = 1 AND rel_path != ''"
+                ).fetchall()
+                for (rp,) in rows:
+                    if rp and (not allow_scenic or rp not in allow_scenic):
+                        out.add(rp)
+        except Exception:
+            pass
+    return out
+
+
+def _load_meta_map_by_rel(rels: list[str]) -> dict[str, dict]:
+    norms = [unquote(r).lstrip("/") for r in rels if r]
+    if not norms:
+        return {}
+    out: dict[str, dict] = {}
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                for idx in range(0, len(norms), 400):
+                    chunk = norms[idx:idx + 400]
+                    qmarks = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT rel_path, meta_json FROM file_meta_cache WHERE rel_path IN ({qmarks})",
+                        chunk,
+                    ).fetchall()
+                    for rp, mj in rows:
+                        if rp and mj:
+                            try:
+                                out[rp] = json.loads(mj)
+                            except Exception:
+                                pass
+        except Exception:
+            pass
+    return out
+
+
+def _dhash_distance(h1: str, h2: str) -> int:
+    if not h1 or not h2 or len(h1) != len(h2):
+        return 64
+    try:
+        return (int(h1, 16) ^ int(h2, 16)).bit_count()
+    except Exception:
+        return 64
+
+
+def _collapse_burst_entries(entries: list[str], meta_map: dict[str, dict], fav_set: set[str]) -> tuple[list[str], dict[str, str]]:
+    """Removes near-duplicate burst shots while preserving favorites."""
+    kept: list[str] = []
+    burst_groups: dict[str, str] = {}
+    recent_hashes: list[tuple[str, str, str, str]] = []  # (rel_norm, dhash, ts_sec, folder)
+    for rel in entries:
+        rn = unquote(rel).lstrip("/")
+        m = meta_map.get(rn) or {}
+        dh = str(m.get("dhash") or "")
+        cap_at = str(m.get("capturedAt") or "")
+        folder = rn.rsplit("/", 1)[0] if "/" in rn else ""
+        is_fav = rn in fav_set
+        dup_of = None
+        if dh and not is_fav:
+            for prev_rn, prev_dh, prev_cap, prev_folder in recent_hashes[-24:]:
+                if prev_folder == folder and _dhash_distance(dh, prev_dh) <= 6:
+                    dup_of = prev_rn
+                    break
+                if prev_folder == folder and cap_at and prev_cap and cap_at[:16] == prev_cap[:16] and _dhash_distance(dh, prev_dh) <= 12:
+                    dup_of = prev_rn
+                    break
+        if dup_of:
+            continue
+        kept.append(rel)
+        if dh:
+            recent_hashes.append((rn, dh, cap_at, folder))
+            burst_groups[rn] = dh[:6]
+    return kept, burst_groups
+
+
+def _build_mmdd_window(mmdd_clean: str, window_days: int) -> set[str]:
+    if len(mmdd_clean) != 4:
+        return set()
+    mm, dd = int(mmdd_clean[:2]), int(mmdd_clean[2:])
+    try:
+        anchor = datetime.date(2024, mm, dd)  # leap year covers 02-29 safely
+    except ValueError:
+        return {mmdd_clean}
+    out = set()
+    for delta in range(-max(0, window_days), max(0, window_days) + 1):
+        d = anchor + datetime.timedelta(days=delta)
+        out.add(d.strftime("%m%d"))
+    return out
+
+
+def _get_active_pin(client_id: str) -> dict | None:
+    now = time.time()
+    with _GEO_LOCK:
+        try:
+            with closing(_geo_db()) as conn:
+                row = conn.execute(
+                    "SELECT target_client, media_rel, media_url, caption, sender, expires_at FROM pinned_frame WHERE (target_client = ? OR target_client = 'all') AND expires_at > ? ORDER BY CASE WHEN target_client = ? THEN 0 ELSE 1 END, expires_at DESC LIMIT 1",
+                    (client_id, now, client_id),
+                ).fetchone()
+                if row:
+                    return {
+                        "targetClient": row[0],
+                        "mediaRel": row[1],
+                        "mediaUrl": row[2],
+                        "caption": row[3] or "",
+                        "sender": row[4] or "家人",
+                        "expiresAt": row[5],
+                    }
+        except Exception:
+            pass
+    return None
+
+
+def _list_bgm_tracks(pcfg: dict) -> list[dict]:
+    roots = [str(r).rstrip("/") for r in (pcfg.get("bgm_roots") or []) if str(r).strip()]
+    local_bgm = os.path.join(CACHE_DIR, "bgm")
+    all_roots = roots + ([local_bgm] if os.path.isdir(local_bgm) else [])
+    exts = {".mp3", ".m4a", ".ogg", ".wav", ".flac", ".aac"}
+    tracks = []
+    for r_idx, root in enumerate(all_roots):
+        if not os.path.isdir(root):
+            continue
+        for dp, _, fns in os.walk(root):
+            for fn in sorted(fns):
+                if os.path.splitext(fn)[1].lower() in exts:
+                    rel = os.path.relpath(os.path.join(dp, fn), root).replace(os.sep, "/")
+                    tracks.append({"name": os.path.splitext(fn)[0], "rel": f"{r_idx}/{quote(rel, safe='/')}", "path": os.path.join(dp, fn)})
+    return tracks[:200]
+
+
+def _build_stories_and_timeline(items: list[str], pcfg: dict) -> tuple[list[dict], list[dict]]:
+    """Aggregates memory stories and year-month timeline buckets from metadata cache + filenames."""
+    meta_map = _load_meta_map_by_rel(items)
+    favs, _, _, _ = _load_shared_state_maps()
+    buckets_cnt: dict[str, int] = {}
+    story_groups: dict[tuple[str, str], list[str]] = {}
+
+    for rel in items:
+        rn = unquote(rel).lstrip("/")
+        m = meta_map.get(rn) or {}
+        cap = str(m.get("capturedAt") or "") or _parse_filename_time(os.path.basename(rn))
+        ym, _ = _extract_ym_mmdd(cap)
+        if not ym:
+            ym_m = re.search(r"(?:^|[^0-9])(199\d|20[0-2]\d|203[0-5])[-_/](0[1-9]|1[0-2])(?:[^0-9]|$)", rn)
+            if ym_m:
+                ym = f"{ym_m.group(1)}-{ym_m.group(2)}"
+        loc = str(m.get("locationName") or "").strip()
+        if ym:
+            buckets_cnt[ym] = buckets_cnt.get(ym, 0) + 1
+            loc_key = loc.split(" · ")[0].strip() if loc else ""
+            if loc_key:
+                story_groups.setdefault((ym, loc_key), []).append(rel)
+
+    buckets = [{"ym": k, "count": v} for k, v in sorted(buckets_cnt.items(), reverse=True)]
+    stories = []
+    if favs:
+        stories.append({
+            "id": "favorites",
+            "title": "★ 全屋全家最爱收藏",
+            "subtitle": f"{len(favs)} 项家庭珍藏",
+            "yearMonth": "",
+            "locationName": "",
+            "count": len(favs),
+            "coverRel": next(iter(favs), ""),
+            "filterExpr": "★",
+        })
+    stories.append({
+        "id": "on_this_day",
+        "title": "🕰 那年今日回忆精选",
+        "subtitle": "历年同日 ±3 天回忆",
+        "yearMonth": "",
+        "locationName": "",
+        "count": 0,
+        "coverRel": "",
+        "filterExpr": "on_this_day",
+    })
+    ranked = sorted(story_groups.items(), key=lambda kv: (len(kv[1]), kv[0][0]), reverse=True)[:24]
+    for (ym, loc), rels in ranked:
+        if len(rels) < 2:
+            continue
+        stories.append({
+            "id": f"story:{ym}:{loc}",
+            "title": f"{ym} · {loc}",
+            "subtitle": f"{len(rels)} 张记忆瞬间",
+            "yearMonth": ym,
+            "locationName": loc,
+            "count": len(rels),
+            "coverRel": rels[0],
+            "filterExpr": f"ym:{ym}|loc:{loc}",
+        })
+    return stories, buckets
 
 
 def interleave_media(photo_urls: list[str], video_urls: list[str]) -> list[str]:
@@ -776,17 +1201,50 @@ def interleave_media(photo_urls: list[str], video_urls: list[str]) -> list[str]:
     return out
 
 
-def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "", loc: str = "", bad_set: set[str] | None = None) -> list[str]:
+def filter_catalog_entries(
+    entries: list[str],
+    q: str = "",
+    mmdd: str = "",
+    loc: str = "",
+    bad_set: set[str] | None = None,
+    window_days: int = 3,
+    ym: str = "",
+    non_scenic_set: set[str] | None = None,
+    non_scenic_keywords: list[str] | None = None,
+    fav_only_set: set[str] | None = None,
+) -> list[str]:
     out = entries
     if bad_set:
         out = [rel for rel in out if unquote(rel).lstrip("/") not in bad_set]
+    if non_scenic_set is not None or non_scenic_keywords:
+        kws = [k.lower() for k in (non_scenic_keywords or []) if k]
+        ns = non_scenic_set or set()
+        out = [
+            rel for rel in out
+            if (unquote(rel).lstrip("/") not in ns)
+            and (not kws or not any(kw in unquote(rel).lower() for kw in kws))
+        ]
+    if fav_only_set is not None:
+        out = [rel for rel in out if unquote(rel).lstrip("/") in fav_only_set]
     q_norm = (q or "").strip().lower()
     if q_norm:
         out = [rel for rel in out if q_norm in unquote(rel).lower()]
+    ym_clean = (ym or "").strip()
+    if ym_clean:
+        meta_ym = _load_meta_map_by_rel(out) if len(out) <= 8000 else {}
+        ym_pat = re.compile(rf"(?:^|[^0-9]){re.escape(ym_clean[:4])}[-_/]?{re.escape(ym_clean[5:7])}(?:[^0-9]|$)") if len(ym_clean) >= 7 else None
+        filtered_ym = []
+        for rel in out:
+            rn = unquote(rel).lstrip("/")
+            cap = str((meta_ym.get(rn) or {}).get("capturedAt") or "")
+            if cap.startswith(ym_clean) or (ym_pat and ym_pat.search(rn)):
+                filtered_ym.append(rel)
+        out = filtered_ym
     mmdd_clean = re.sub(r"[^0-9]", "", mmdd or "")
     if len(mmdd_clean) == 4:
-        mm, dd = mmdd_clean[:2], mmdd_clean[2:]
-        pat = re.compile(rf"(?:19|20)\d{{2}}[-_/]?{mm}[-_/]?{dd}(?:[^0-9]|$)")
+        win_set = _build_mmdd_window(mmdd_clean, window_days)
+        alts = "|".join(f"{w[:2]}[-_/]?{w[2:]}" for w in sorted(win_set))
+        pat = re.compile(rf"(?:19|20)\d{{2}}[-_/]?(?:{alts})(?:[^0-9]|$)")
         out = [rel for rel in out if pat.search(unquote(rel))]
     loc_clean = (loc or "").strip()
     if loc_clean:
@@ -799,6 +1257,217 @@ def filter_catalog_entries(entries: list[str], q: str = "", mmdd: str = "", loc:
 class PhotoIndexHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
         return
+
+    def _send_json(self, obj: dict | list, status: int = 200, cache_sec: int = 0) -> None:
+        payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", f"public, max-age={cache_sec}" if cache_sec > 0 else "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _read_json(self, max_bytes: int = 40 * 1024 * 1024) -> dict:
+        ln = int(self.headers.get("Content-Length", "0") or 0)
+        if ln <= 0 or ln > max_bytes:
+            return {}
+        raw = self.rfile.read(ln)
+        return json.loads(raw.decode("utf-8"))
+
+    def _base_prefix(self) -> tuple[str, str, str]:
+        host = (
+            self.headers.get("X-Forwarded-Host")
+            or self.headers.get("Host")
+            or socket.gethostname()
+        )
+        proto = self.headers.get("X-Forwarded-Proto") or "http"
+        prefix = (self.headers.get("X-Forwarded-Prefix") or "").rstrip("/")
+        return proto, host, prefix
+
+    def _build_media_item(
+        self,
+        rel_encoded: str,
+        is_video: bool,
+        use_thumb: bool,
+        proto: str,
+        host: str,
+        prefix: str,
+        meta_map: dict[str, dict],
+        fav_set: set[str],
+        captions: dict[str, str],
+        burst_groups: dict[str, str],
+    ) -> dict:
+        norm = rel_encoded if (rel_encoded.startswith("media") or rel_encoded.startswith("video")) else ("video/" if is_video else "media/") + rel_encoded.lstrip("/")
+        rn = unquote(norm).lstrip("/")
+        m = meta_map.get(rn) or {}
+        url = f"{proto}://{host}{prefix}/{norm}" if is_video else f"{proto}://{host}{prefix}{'/thumb/' if use_thumb else '/'}{norm}"
+        thumb_url = url if not is_video else ""
+        has_motion = bool(m.get("hasMotion"))
+        motion_url = f"{proto}://{host}{prefix}/motion/{norm}" if (not is_video and has_motion) else ""
+        parts = [p for p in rn.split("/") if p]
+        title = os.path.basename(rn)
+        subtitle = parts[-2] if len(parts) >= 2 else ("视频库" if is_video else "网络相册")
+        cap_at = str(m.get("capturedAt") or "") or _parse_filename_time(title)
+        return {
+            "rel": rn,
+            "url": url,
+            "thumbUrl": thumb_url,
+            "title": title,
+            "subtitle": subtitle,
+            "mediaType": "VIDEO" if is_video else "IMAGE",
+            "capturedAt": cap_at,
+            "locationName": str(m.get("locationName") or ""),
+            "cameraModel": str(m.get("cameraModel") or ""),
+            "hasMotion": has_motion,
+            "motionUrl": motion_url,
+            "width": int(m.get("width") or 0),
+            "height": int(m.get("height") or 0),
+            "isPortrait": bool(m.get("isPortrait")),
+            "focusX": float(m.get("focusX") if m.get("focusX") is not None else 0.5),
+            "focusY": float(m.get("focusY") if m.get("focusY") is not None else 0.42),
+            "caption": captions.get(rn, ""),
+            "isFavorite": rn in fav_set,
+            "burstGroup": burst_groups.get(rn, ""),
+        }
+
+    def _sample_feed(self, items: list[str], videos: list[str], pcfg: dict, qs: dict) -> dict:
+        default_limit = int(pcfg.get("default_limit", 500) or 500)
+        try:
+            limit = int(qs.get("limit", [str(default_limit)])[0])
+        except ValueError:
+            limit = default_limit
+        limit = max(1, min(limit, 500))
+        order = qs.get("order", [str(pcfg.get("default_sort", "shuffle"))])[0].lower()
+        use_thumb = bool(pcfg.get("thumb_enabled", True)) and qs.get("raw", ["0"])[0] != "1"
+
+        video_q = qs.get("video", [None])[0]
+        video_enabled = bool(pcfg.get("video_enabled", True)) if video_q is None else (video_q == "1")
+        ratio_pct = max(0, min(100, int(pcfg.get("video_ratio_pct", 15) or 0))) if video_enabled else 0
+        if not videos:
+            ratio_pct = 0
+
+        v_target = int(round(limit * ratio_pct / 100.0)) if ratio_pct > 0 else 0
+        if ratio_pct > 0 and v_target == 0 and limit >= 5:
+            v_target = 1
+        p_target = max(0, limit - v_target)
+
+        q_filter = qs.get("q", [""])[0]
+        mmdd_filter = qs.get("mmdd", [""])[0]
+        loc_filter = qs.get("loc", [""])[0]
+        ym_filter = qs.get("ym", [""])[0]
+        fav_only = qs.get("fav", ["0"])[0] == "1"
+        include_hidden = qs.get("include_hidden", ["0"])[0] == "1"
+        include_non_scenic = qs.get("include_non_scenic", ["0"])[0] == "1"
+        filter_ns = bool(pcfg.get("filter_non_scenic", True)) and not include_non_scenic
+        collapse_b = bool(pcfg.get("collapse_bursts", True)) and qs.get("collapse_bursts", ["1"])[0] != "0"
+        win_days = int(qs.get("window", [str(pcfg.get("on_this_day_window_days", 3) or 3)])[0] or 3)
+        client_id = (
+            qs.get("client", [None])[0]
+            or self.headers.get("X-FramePad-Client")
+            or self.headers.get("X-Forwarded-For")
+            or self.client_address[0]
+            or "default"
+        ).split(",")[0].strip()[:48] or "default"
+
+        fav_set, hidden_set, allow_scenic, captions = _load_shared_state_maps()
+        bad_set = _load_bad_media_set()
+        if not include_hidden and hidden_set:
+            bad_set = bad_set | hidden_set
+        ns_set = _load_non_scenic_set(allow_scenic) if filter_ns else None
+        ns_kws = (pcfg.get("non_scenic_keywords") or []) if filter_ns else []
+
+        filtered_items = filter_catalog_entries(
+            items,
+            q=q_filter,
+            mmdd=mmdd_filter,
+            loc=loc_filter,
+            bad_set=bad_set,
+            window_days=win_days,
+            ym=ym_filter,
+            non_scenic_set=ns_set,
+            non_scenic_keywords=ns_kws,
+            fav_only_set=fav_set if fav_only else None,
+        )
+        filtered_videos = filter_catalog_entries(
+            videos,
+            q=q_filter,
+            mmdd=mmdd_filter,
+            loc=loc_filter,
+            bad_set=hidden_set if not include_hidden else None,
+            window_days=win_days,
+            ym=ym_filter,
+            fav_only_set=fav_set if fav_only else None,
+        )
+        if not filtered_videos:
+            v_target = 0
+            p_target = limit
+
+        p_progress = ""
+        if order in ("seq", "sequential"):
+            sampled_p = filtered_items[:p_target]
+            sampled_v = filtered_videos[:v_target]
+            p_progress = f"{len(sampled_p)}/{len(filtered_items)}"
+        else:
+            filt_sig = f"{q_filter}|{mmdd_filter}|{loc_filter}|{ym_filter}|{'fav' if fav_only else 'all'}|{'ns0' if filter_ns else 'ns1'}"
+            sampled_p, p_cursor, p_total = deal_shuffle_deck(filtered_items, p_target, f"{client_id}|p|{filt_sig}")
+            sampled_v, _, _ = deal_shuffle_deck(filtered_videos, v_target, f"{client_id}|v|{filt_sig}")
+            if p_total > 0:
+                p_progress = f"{p_cursor}/{p_total}"
+
+        normalized_p = [rel if rel.startswith("media") else "media/" + rel.lstrip("/") for rel in sampled_p]
+        meta_map = _load_meta_map_by_rel(normalized_p + sampled_v)
+        burst_groups: dict[str, str] = {}
+        if collapse_b and len(normalized_p) > 2:
+            normalized_p, burst_groups = _collapse_burst_entries(normalized_p, meta_map, fav_set)
+
+        if use_thumb and normalized_p:
+            raw_preload = pcfg.get("preload_count", 12)
+            preload_n = max(0, min(30, int(12 if raw_preload is None else raw_preload)))
+            if preload_n > 0:
+                _WARM_EXECUTOR.submit(warm_thumbs_async, normalized_p[:preload_n], pcfg)
+
+        proto, host, prefix = self._base_prefix()
+        p_objs = [
+            self._build_media_item(rel, False, use_thumb, proto, host, prefix, meta_map, fav_set, captions, burst_groups)
+            for rel in normalized_p
+        ]
+        v_objs = [
+            self._build_media_item(rel, True, use_thumb, proto, host, prefix, meta_map, fav_set, captions, burst_groups)
+            for rel in sampled_v
+        ]
+
+        # Interleave item dicts using same ratio step
+        if not v_objs:
+            merged_objs = p_objs
+        elif not p_objs:
+            merged_objs = v_objs
+        else:
+            step = max(1, len(p_objs) // len(v_objs))
+            merged_objs = []
+            vi = 0
+            for idx, po in enumerate(p_objs):
+                merged_objs.append(po)
+                if (idx + 1) % step == 0 and vi < len(v_objs):
+                    merged_objs.append(v_objs[vi])
+                    vi += 1
+            while vi < len(v_objs):
+                merged_objs.append(v_objs[vi])
+                vi += 1
+
+        pin = _get_active_pin(client_id)
+        if pin and not pin.get("mediaUrl") and pin.get("mediaRel"):
+            rn = pin["mediaRel"].lstrip("/")
+            route_mid = "/thumb/" if use_thumb else "/"
+            pin["mediaUrl"] = f"{proto}://{host}{prefix}{route_mid}{quote(rn, safe='/')}"
+
+        return {
+            "ok": True,
+            "total_photos": len(filtered_items),
+            "total_videos": len(filtered_videos),
+            "deck_progress": p_progress,
+            "pinned": pin,
+            "items": merged_objs,
+        }
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -813,6 +1482,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
 
         items, videos, pcfg = CACHE.get_state()
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+        qs = parse_qs(parsed.query)
 
         thumb_rel = None
         if path.startswith("/thumb/"):
@@ -836,28 +1506,127 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
-        if path == "/meta" or path == f"{web_prefix}/meta":
-            qs = parse_qs(parsed.query)
+        if path in ("/meta", f"{web_prefix}/meta"):
             target = (qs.get("url") or qs.get("path") or [""])[0]
             meta = extract_media_metadata(target, pcfg) if target else None
-            payload = json.dumps(meta or {}, ensure_ascii=False).encode("utf-8")
-            self.send_response(200 if meta else 404)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.end_headers()
-            self.wfile.write(payload)
+            if meta is not None and target:
+                rn = _normalized_rel_from_input(target, pcfg)
+                favs, _, _, caps = _load_shared_state_maps()
+                meta = {**meta, "isFavorite": rn in favs, "caption": caps.get(rn, "")}
+            self._send_json(meta or {}, status=200 if meta else 404, cache_sec=300 if meta else 0)
             return
 
-        if path == "/cities" or path == f"{web_prefix}/cities":
+        if path in ("/cities", f"{web_prefix}/cities"):
             cities = list_cached_cities()
-            payload = json.dumps({"ok": True, "cities": cities}, ensure_ascii=False).encode("utf-8")
+            self._send_json({"ok": True, "cities": cities})
+            return
+
+        if path in ("/stories", f"{web_prefix}/stories"):
+            stories, buckets = _build_stories_and_timeline(items, pcfg)
+            proto, host, prefix = self._base_prefix()
+            for st in stories:
+                cr = st.get("coverRel") or ""
+                if cr:
+                    rn = cr if cr.startswith("media") else "media/" + cr.lstrip("/")
+                    st["coverUrl"] = f"{proto}://{host}{prefix}/thumb/{quote(rn, safe='/')}"
+                else:
+                    st["coverUrl"] = ""
+            self._send_json({"ok": True, "stories": stories, "buckets": buckets[:48]})
+            return
+
+        if path in ("/timeline", f"{web_prefix}/timeline"):
+            ym_q = qs.get("ym", [""])[0]
+            loc_q = qs.get("loc", [""])[0]
+            q_q = qs.get("q", [""])[0]
+            fav_q = qs.get("fav", ["0"])[0] == "1"
+            offset = max(0, int(qs.get("offset", ["0"])[0] or 0))
+            lim = max(1, min(120, int(qs.get("limit", ["60"])[0] or 60)))
+            fav_set, hidden_set, allow_scenic, captions = _load_shared_state_maps()
+            ns_set = _load_non_scenic_set(allow_scenic) if bool(pcfg.get("filter_non_scenic", True)) else None
+            ns_kws = (pcfg.get("non_scenic_keywords") or []) if ns_set is not None else []
+            filtered = filter_catalog_entries(
+                items,
+                q=q_q,
+                loc=loc_q,
+                ym=ym_q,
+                bad_set=_load_bad_media_set() | hidden_set,
+                non_scenic_set=ns_set,
+                non_scenic_keywords=ns_kws,
+                fav_only_set=fav_set if fav_q else None,
+            )
+            page_rels = filtered[offset:offset + lim]
+            norm_page = [rel if rel.startswith("media") else "media/" + rel.lstrip("/") for rel in page_rels]
+            meta_map = _load_meta_map_by_rel(norm_page)
+            proto, host, prefix = self._base_prefix()
+            objs = [
+                self._build_media_item(rel, False, True, proto, host, prefix, meta_map, fav_set, captions, {})
+                for rel in norm_page
+            ]
+            _, buckets = _build_stories_and_timeline(items, pcfg)
+            self._send_json({"ok": True, "total": len(filtered), "offset": offset, "buckets": buckets[:48], "items": objs})
+            return
+
+        if path in ("/state", f"{web_prefix}/state"):
+            client_id = (qs.get("client", [None])[0] or self.headers.get("X-FramePad-Client") or "default")[:48]
+            fav_set, hidden_set, allow_scenic, captions = _load_shared_state_maps()
+            flagged = []
+            with _GEO_LOCK:
+                try:
+                    with closing(_geo_db()) as conn:
+                        rows = conn.execute(
+                            "SELECT rel_path, non_scenic_reason FROM file_meta_cache WHERE non_scenic = 1 AND rel_path != '' ORDER BY updated_at DESC LIMIT 80"
+                        ).fetchall()
+                        for rp, rsn in rows:
+                            if rp not in allow_scenic:
+                                flagged.append({"rel": rp, "reason": rsn or "非摄影图"})
+                except Exception:
+                    pass
+            proto, host, prefix = self._base_prefix()
+            def _to_url(rn: str) -> str:
+                r = rn if (rn.startswith("media") or rn.startswith("video")) else "media/" + rn.lstrip("/")
+                return f"{proto}://{host}{prefix}/thumb/{quote(r, safe='/')}"
+            pin = _get_active_pin(client_id)
+            self._send_json({
+                "ok": True,
+                "favorites": sorted(fav_set),
+                "favoriteUrls": [_to_url(r) for r in sorted(fav_set)],
+                "hidden": sorted(hidden_set),
+                "hiddenUrls": [_to_url(r) for r in sorted(hidden_set)],
+                "captions": captions,
+                "flaggedNonScenic": [{**f, "thumbUrl": _to_url(f["rel"])} for f in flagged],
+                "pinned": pin,
+            })
+            return
+
+        if path in ("/bgm", f"{web_prefix}/bgm"):
+            tracks = _list_bgm_tracks(pcfg)
+            proto, host, prefix = self._base_prefix()
+            out_tracks = [{"name": t["name"], "url": f"{proto}://{host}{prefix}/bgm/{t['rel']}"} for t in tracks]
+            self._send_json({"ok": True, "tracks": out_tracks})
+            return
+
+        bgm_rel = None
+        if path.startswith("/bgm/"):
+            bgm_rel = path[len("/bgm/"):]
+        elif path.startswith(f"{web_prefix}/bgm/"):
+            bgm_rel = path[len(f"{web_prefix}/bgm/"):]
+        if bgm_rel is not None:
+            parts = bgm_rel.split("/", 1)
+            tracks = _list_bgm_tracks(pcfg)
+            matched = next((t for t in tracks if t["rel"] == bgm_rel), None)
+            if not matched or not os.path.isfile(matched["path"]):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ctype, _ = mimetypes.guess_type(matched["path"])
+            with open(matched["path"], "rb") as f:
+                data = f.read()
             self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", ctype or "audio/mpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()
-            self.wfile.write(payload)
+            self.wfile.write(data)
             return
 
         motion_rel = None
@@ -880,99 +1649,151 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(mp4_bytes)
             return
 
+        if path in ("/feed", f"{web_prefix}/feed"):
+            feed_obj = self._sample_feed(items, videos, pcfg, qs)
+            self._send_json(feed_obj)
+            return
+
         if path not in ("/", "/photos.txt"):
             self.send_response(404)
             self.end_headers()
             return
 
-        qs = parse_qs(parsed.query)
-        default_limit = int(pcfg.get("default_limit", 500) or 500)
-        try:
-            limit = int(qs.get("limit", [str(default_limit)])[0])
-        except ValueError:
-            limit = default_limit
-        limit = max(1, min(limit, 500))
-        order = qs.get("order", [str(pcfg.get("default_sort", "shuffle"))])[0].lower()
-        use_thumb = bool(pcfg.get("thumb_enabled", True)) and qs.get("raw", ["0"])[0] != "1"
-
-        video_q = qs.get("video", [None])[0]
-        video_enabled = bool(pcfg.get("video_enabled", True)) if video_q is None else (video_q == "1")
-        ratio_pct = max(0, min(100, int(pcfg.get("video_ratio_pct", 15) or 0))) if video_enabled else 0
-        if not videos:
-            ratio_pct = 0
-
-        if not items and (not videos or ratio_pct == 0):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            return
-
-        v_target = int(round(limit * ratio_pct / 100.0)) if ratio_pct > 0 else 0
-        if ratio_pct > 0 and v_target == 0 and limit >= 5:
-            v_target = 1
-        p_target = max(0, limit - v_target)
-
-        q_filter = qs.get("q", [""])[0]
-        mmdd_filter = qs.get("mmdd", [""])[0]
-        loc_filter = qs.get("loc", [""])[0]
-        client_id = (
-            qs.get("client", [None])[0]
-            or self.headers.get("X-FramePad-Client")
-            or self.headers.get("X-Forwarded-For")
-            or self.client_address[0]
-            or "default"
-        ).split(",")[0].strip()[:48] or "default"
-        bad_set = _load_bad_media_set()
-        filtered_items = filter_catalog_entries(items, q_filter, mmdd_filter, loc_filter, bad_set)
-        filtered_videos = filter_catalog_entries(videos, q_filter, mmdd_filter, loc_filter, None)
-        if not filtered_videos:
-            v_target = 0
-            p_target = limit
-
-        p_progress = ""
-        if order in ("seq", "sequential"):
-            sampled_p = filtered_items[:p_target]
-            sampled_v = filtered_videos[:v_target]
-            p_progress = f"{len(sampled_p)}/{len(filtered_items)}"
-        else:
-            filt_sig = f"{q_filter}|{mmdd_filter}|{loc_filter}"
-            sampled_p, p_cursor, p_total = deal_shuffle_deck(filtered_items, p_target, f"{client_id}|p|{filt_sig}")
-            sampled_v, _, _ = deal_shuffle_deck(filtered_videos, v_target, f"{client_id}|v|{filt_sig}")
-            if p_total > 0:
-                p_progress = f"{p_cursor}/{p_total}"
-
-        host = (
-            self.headers.get("X-Forwarded-Host")
-            or self.headers.get("Host")
-            or socket.gethostname()
-        )
-        proto = self.headers.get("X-Forwarded-Proto") or "http"
-        prefix = (self.headers.get("X-Forwarded-Prefix") or "").rstrip("/")
-
-        normalized_p = [rel if rel.startswith("media") else "media/" + rel.lstrip("/") for rel in sampled_p]
-        if use_thumb and normalized_p:
-            raw_preload = pcfg.get("preload_count", 12)
-            preload_n = max(0, min(30, int(12 if raw_preload is None else raw_preload)))
-            if preload_n > 0:
-                _WARM_EXECUTOR.submit(warm_thumbs_async, normalized_p[:preload_n], pcfg)
-
-        route_mid = "/thumb/" if use_thumb else "/"
-        p_urls = [f"{proto}://{host}{prefix}{route_mid}{rel}" for rel in normalized_p]
-        v_urls = [f"{proto}://{host}{prefix}/{rel}" for rel in sampled_v]
-        merged = interleave_media(p_urls, v_urls)
-
+        feed_obj = self._sample_feed(items, videos, pcfg, qs)
+        merged = [it["url"] for it in feed_obj.get("items", [])]
         body = "".join(u + "\n" for u in merged).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-FramePad-Total-Photos", str(len(filtered_items)))
-        self.send_header("X-FramePad-Total-Videos", str(len(filtered_videos)))
-        if p_progress:
-            self.send_header("X-FramePad-Deck-Progress", p_progress)
+        self.send_header("X-FramePad-Total-Photos", str(feed_obj.get("total_photos", 0)))
+        self.send_header("X-FramePad-Total-Videos", str(feed_obj.get("total_videos", 0)))
+        if feed_obj.get("deck_progress"):
+            self.send_header("X-FramePad-Deck-Progress", feed_obj["deck_progress"])
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        _, _, pcfg = CACHE.get_state()
+        web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+
+        if path in ("/state", f"{web_prefix}/state"):
+            try:
+                body = self._read_json()
+                action = str(body.get("action") or "").strip().lower()
+                raw_target = str(body.get("rel") or body.get("url") or "").strip()
+                rel_norm = _normalized_rel_from_input(raw_target, pcfg) if raw_target else ""
+                actor = str(body.get("client") or body.get("sender") or "tablet")[:48]
+                now = time.time()
+
+                with _GEO_LOCK:
+                    with closing(_geo_db()) as conn:
+                        if action == "restore_hidden":
+                            conn.execute("UPDATE shared_photo_state SET is_hidden = 0, updated_at = ?", (now,))
+                        elif action == "clear_pin":
+                            tgt = str(body.get("target_client") or "all")[:48]
+                            conn.execute("DELETE FROM pinned_frame WHERE target_client = ?", (tgt,))
+                        elif action == "pin":
+                            tgt = str(body.get("target_client") or "all")[:48] or "all"
+                            dur_min = max(1, min(1440, int(body.get("duration_min", 10) or 10)))
+                            cap = str(body.get("caption") or "").strip()[:120]
+                            conn.execute(
+                                "INSERT OR REPLACE INTO pinned_frame(target_client, media_rel, media_url, caption, sender, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                                (tgt, rel_norm, raw_target, cap, actor, now + dur_min * 60),
+                            )
+                        elif rel_norm:
+                            cur = conn.execute(
+                                "SELECT is_favorite, is_hidden, allow_scenic, caption FROM shared_photo_state WHERE rel_key = ?",
+                                (rel_norm,),
+                            ).fetchone()
+                            is_fav = int(cur[0]) if cur else 0
+                            is_hid = int(cur[1]) if cur else 0
+                            allow_s = int(cur[2]) if cur else 0
+                            cap = str(cur[3]) if cur else ""
+                            if "favorite" in body:
+                                is_fav = 1 if body["favorite"] else 0
+                            if "hidden" in body:
+                                is_hid = 1 if body["hidden"] else 0
+                            if "allow_scenic" in body:
+                                allow_s = 1 if body["allow_scenic"] else 0
+                            if "caption" in body:
+                                cap = str(body["caption"] or "").strip()[:160]
+                            conn.execute(
+                                "INSERT OR REPLACE INTO shared_photo_state(rel_key, is_favorite, is_hidden, allow_scenic, caption, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (rel_norm, is_fav, is_hid, allow_s, cap, actor, now),
+                            )
+                        conn.commit()
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if path in ("/upload", f"{web_prefix}/upload"):
+            try:
+                body = self._read_json()
+                b64 = str(body.get("data_base64") or "").strip()
+                if "," in b64 and b64.startswith("data:"):
+                    b64 = b64.split(",", 1)[1]
+                if not b64:
+                    self._send_json({"ok": False, "error": "empty data_base64"}, status=400)
+                    return
+                img_bytes = base64.b64decode(b64)
+                orig_name = os.path.basename(str(body.get("filename") or f"upload_{int(time.time())}.jpg"))
+                ext = os.path.splitext(orig_name)[1].lower()
+                if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    ext = ".jpg"
+                stem = re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff-]", "_", os.path.splitext(orig_name)[0])[:48] or "photo"
+                roots = [str(r).rstrip("/") for r in pcfg.get("roots", ["/media/photo"]) if str(r).strip()]
+                root0 = roots[0] if roots else "/media/photo"
+                subdir = str(pcfg.get("upload_subdir") or "家庭快传").strip("/")
+                ym_dir = datetime.datetime.now().strftime("%Y-%m")
+                dst_dir = os.path.join(root0, subdir, ym_dir)
+                os.makedirs(dst_dir, exist_ok=True)
+                fname = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{stem}{ext}"
+                dst_path = os.path.join(dst_dir, fname)
+                with open(dst_path, "wb") as f:
+                    f.write(img_bytes)
+
+                rel_posix = os.path.relpath(dst_path, root0).replace(os.sep, "/")
+                rel_entry = f"media/{quote(rel_posix, safe='/')}"
+                with open(CATALOG_PATH, "a", encoding="utf-8") as cf:
+                    cf.write(rel_entry + "\n")
+                extract_media_metadata(rel_entry, pcfg)
+                get_or_build_thumb(rel_entry, pcfg)
+
+                cap = str(body.get("caption") or "").strip()[:160]
+                sender = str(body.get("sender") or "手机快传")[:48]
+                pin_to = str(body.get("pin_to") or "all").strip()[:48]
+                dur_min = max(1, min(1440, int(body.get("duration_min", 15) or 15)))
+                now = time.time()
+                rn = unquote(rel_entry).lstrip("/")
+                with _GEO_LOCK:
+                    with closing(_geo_db()) as conn:
+                        if cap:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO shared_photo_state(rel_key, is_favorite, is_hidden, allow_scenic, caption, updated_by, updated_at) VALUES (?, 1, 0, 1, ?, ?, ?)",
+                                (rn, cap, sender, now),
+                            )
+                        if pin_to and pin_to != "none":
+                            conn.execute(
+                                "INSERT OR REPLACE INTO pinned_frame(target_client, media_rel, media_url, caption, sender, expires_at) VALUES (?, ?, '', ?, ?, ?)",
+                                (pin_to, rn, cap or f"来自 {sender} 的快传照片", sender, now + dur_min * 60),
+                            )
+                        conn.commit()
+                proto, host, prefix = self._base_prefix()
+                self._send_json({
+                    "ok": True,
+                    "rel": rn,
+                    "thumbUrl": f"{proto}://{host}{prefix}/thumb/{rel_entry}",
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        self.send_response(404)
+        self.end_headers()
 
 
 def main() -> None:
