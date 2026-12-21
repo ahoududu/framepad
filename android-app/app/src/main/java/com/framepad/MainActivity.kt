@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
           onBroadcastXiaoAi = viewModel::broadcastXiaoAiText,
           onExecuteXiaoAiDirective = viewModel::executeXiaoAiDirective,
           onAddApplianceRule = viewModel::addApplianceRule,
+          onUpdateApplianceRule = viewModel::updateApplianceRule,
           onToggleApplianceRule = viewModel::toggleApplianceRule,
           onDeleteApplianceRule = viewModel::deleteApplianceRule,
           onTurnOffHaosEntities = viewModel::turnOffHaosEntities,

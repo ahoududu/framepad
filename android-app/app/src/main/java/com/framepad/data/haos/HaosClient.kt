@@ -345,7 +345,7 @@ class HaosClient(
 
   internal fun buildAutomationConfigPayload(autoId: String, rule: ApplianceAutomationRule): String {
     val actions = mutableListOf<kotlinx.serialization.json.JsonObject>()
-    if (rule.actionEntityId.isNotBlank()) {
+    if (rule.actionEntityId.isNotBlank() && rule.actionCommand != "notify_only") {
       val dom = rule.actionEntityId.substringBefore('.', "switch")
       when (rule.actionCommand) {
         "turn_off" -> actions.add(
@@ -366,6 +366,46 @@ class HaosClient(
             put("target", buildJsonObject { put("entity_id", rule.actionEntityId) })
           }
         )
+      }
+    }
+    rule.extraActions.forEach { extra ->
+      when (extra.command) {
+        "turn_off", "turn_on", "press" -> if (extra.entityId.isNotBlank()) {
+          val dom = extra.entityId.substringBefore('.', "switch")
+          actions.add(
+            buildJsonObject {
+              put("service", "$dom.${extra.command}")
+              put("target", buildJsonObject { put("entity_id", extra.entityId) })
+            }
+          )
+        }
+        "set_temp" -> {
+          val num = extra.value.toDoubleOrNull()
+          if (extra.entityId.isNotBlank() && num != null) {
+            val dom = extra.entityId.substringBefore('.', "number")
+            val svc = if (dom == "water_heater" || dom == "climate") "$dom.set_temperature" else "number.set_value"
+            val dataKey = if (dom == "water_heater" || dom == "climate") "temperature" else "value"
+            actions.add(
+              buildJsonObject {
+                put("service", svc)
+                put("target", buildJsonObject { put("entity_id", extra.entityId) })
+                put("data", buildJsonObject { put(dataKey, num) })
+              }
+            )
+          }
+        }
+        "xiaoai_directive" -> if (extra.value.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {
+          rule.speakerEntityIds.distinct().forEach { sp ->
+            val dirEntity = sp.replace("play_text", "execute_text_directive")
+            actions.add(
+              buildJsonObject {
+                put("service", "text.set_value")
+                put("target", buildJsonObject { put("entity_id", dirEntity) })
+                put("data", buildJsonObject { put("value", extra.value) })
+              }
+            )
+          }
+        }
       }
     }
     if (rule.speakText.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {

@@ -186,6 +186,7 @@ import com.framepad.data.calendar.AgendaEvent
 import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.ApplianceAutomationRule
+import com.framepad.data.haos.ApplianceRuleAction
 import com.framepad.data.haos.FloorplanParser
 import com.framepad.data.haos.HaosEnergySummary
 import com.framepad.data.haos.HaosOverview
@@ -279,6 +280,7 @@ fun DashboardScreen(
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
   onAddApplianceRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
+  onUpdateApplianceRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onToggleApplianceRule: (String) -> Unit = {},
   onDeleteApplianceRule: (String) -> Unit = {},
   onTurnOffHaosEntities: (List<String>, String) -> Unit,
@@ -830,6 +832,7 @@ fun DashboardScreen(
         onBroadcastXiaoAi = onBroadcastXiaoAi,
         onExecuteXiaoAiDirective = onExecuteXiaoAiDirective,
         onAddRule = onAddApplianceRule,
+        onUpdateRule = onUpdateApplianceRule,
         onToggleRule = onToggleApplianceRule,
         onDeleteRule = onDeleteApplianceRule,
         onSetClimateTemp = onSetHaosClimateTemp,
@@ -5657,6 +5660,7 @@ private fun AppliancesDetailModal(
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit,
+  onUpdateRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onToggleRule: (String) -> Unit,
   onDeleteRule: (String) -> Unit,
   onSetClimateTemp: (String, Double) -> Unit = { _, _ -> },
@@ -5765,6 +5769,7 @@ private fun AppliancesDetailModal(
               "heater" -> HeaterDetailTab(
                 entities = entitiesMap["heater"].orEmpty(),
                 speakers = speakers,
+                allControllable = haosData.allControllable,
                 onToggleEntity = onToggleEntity,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetNumberDoubleValue = onSetNumberDoubleValue,
@@ -5777,6 +5782,7 @@ private fun AppliancesDetailModal(
               "washer" -> WasherDetailTab(
                 entities = entitiesMap["washer"].orEmpty(),
                 speakers = speakers,
+                allControllable = haosData.allControllable,
                 onToggleEntity = onToggleEntity,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetNumberDoubleValue = onSetNumberDoubleValue,
@@ -5788,6 +5794,7 @@ private fun AppliancesDetailModal(
               "yuba" -> YubaDetailTab(
                 entities = entitiesMap["yuba"].orEmpty(),
                 speakers = speakers,
+                allControllable = haosData.allControllable,
                 onToggleEntity = onToggleEntity,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetSelectOption = onSetSelectOption,
@@ -5797,6 +5804,7 @@ private fun AppliancesDetailModal(
               "kitchen_stove" -> KitchenStoveDetailTab(
                 entities = entitiesMap["kitchen_stove"].orEmpty(),
                 speakers = speakers,
+                allControllable = haosData.allControllable,
                 onToggleEntity = onToggleEntity,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetNumberDoubleValue = onSetNumberDoubleValue,
@@ -5829,6 +5837,7 @@ private fun AppliancesDetailModal(
                 onBroadcastXiaoAi = onBroadcastXiaoAi,
                 onExecuteXiaoAiDirective = onExecuteXiaoAiDirective,
                 onAddRule = onAddRule,
+                onUpdateRule = onUpdateRule,
                 onToggleRule = onToggleRule,
                 onDeleteRule = onDeleteRule
               )
@@ -5844,6 +5853,7 @@ private fun AppliancesDetailModal(
 private fun HeaterDetailTab(
   entities: List<HaosRichEntity>,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetNumberDoubleValue: (String, Double, String) -> Unit,
@@ -6017,6 +6027,7 @@ private fun HeaterDetailTab(
         speakText = "注意，当前热水器水温超过 50 度，请小心烫伤"
       )
     ),
+    allControllable = allControllable,
     onBroadcastXiaoAi = onBroadcastXiaoAi,
     onAddRule = onAddRule
   )
@@ -6026,6 +6037,7 @@ private fun HeaterDetailTab(
 private fun WasherDetailTab(
   entities: List<HaosRichEntity>,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetNumberDoubleValue: (String, Double, String) -> Unit,
@@ -6161,7 +6173,7 @@ private fun WasherDetailTab(
         oneShot = true,
         actionEntityId = pauseBtn?.entityId ?: "",
         actionCommand = "press",
-        speakText = "洗衣机还剩十八分钟即将进入漂洗，已为您自动暂停，请加入消毒液后点击继续"
+        speakText = "洗衣机还剩 18 分钟即将进入漂洗，已为您自动暂停，请加入消毒液后点击继续"
       ),
       ApplianceAutomationRule(
         id = "",
@@ -6197,6 +6209,7 @@ private fun WasherDetailTab(
         speakText = "定时时间已到，洗衣机已自动暂停，请去添加消毒液"
       )
     ),
+    allControllable = allControllable,
     onBroadcastXiaoAi = onBroadcastXiaoAi,
     onAddRule = onAddRule
   )
@@ -6206,6 +6219,7 @@ private fun WasherDetailTab(
 private fun YubaDetailTab(
   entities: List<HaosRichEntity>,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetSelectOption: (String, String, String) -> Unit,
@@ -6278,6 +6292,7 @@ private fun YubaDetailTab(
         speakText = "卫生间浴霸换气二十分钟已完成，已自动关闭"
       )
     ),
+    allControllable = allControllable,
     onBroadcastXiaoAi = onBroadcastXiaoAi,
     onAddRule = onAddRule
   )
@@ -6287,6 +6302,7 @@ private fun YubaDetailTab(
 private fun KitchenStoveDetailTab(
   entities: List<HaosRichEntity>,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetNumberDoubleValue: (String, Double, String) -> Unit,
@@ -6410,6 +6426,7 @@ private fun KitchenStoveDetailTab(
         speakText = "净烟机十分钟倒计时结束，已为您自动关闭"
       )
     ),
+    allControllable = allControllable,
     onBroadcastXiaoAi = onBroadcastXiaoAi,
     onAddRule = onAddRule
   )
@@ -6809,11 +6826,13 @@ private fun ApplianceRulesTab(
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
+  onUpdateRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onToggleRule: (String) -> Unit,
   onDeleteRule: (String) -> Unit
 ) {
   var customText by remember { mutableStateOf("") }
   var directiveText by remember { mutableStateOf("") }
+  var editingRule by remember { mutableStateOf<ApplianceAutomationRule?>(null) }
   val entitiesMap = haosData.applianceEntities
   val speakerIds = speakers.map { it.entityId }
 
@@ -6976,16 +6995,22 @@ private fun ApplianceRulesTab(
                   }
                   append("条件：$condLabel")
                   val actLabel = when (r.actionCommand) {
-                    "press" -> "按下 ${haosData.displayLabel(r.actionEntityId).ifBlank { "按钮" }}"
+                    "press" -> if (r.actionEntityId.isNotBlank()) "按下 ${haosData.displayLabel(r.actionEntityId)}" else "按设备按钮"
                     "turn_off" -> "关闭 ${haosData.displayLabel(r.actionEntityId).ifBlank { "设备" }}"
                     "turn_on" -> "开启 ${haosData.displayLabel(r.actionEntityId).ifBlank { "设备" }}"
                     else -> "仅播报通知"
                   }
                   append(" · 动作：$actLabel")
+                  if (r.extraActions.isNotEmpty()) {
+                    append(" + ${r.extraActions.joinToString(" / ") { it.label.ifBlank { it.value.ifBlank { it.command } } }}")
+                  }
                   if (r.oneShot) append(" (单次)")
                   if (r.speakText.isNotBlank()) append(" · 小爱「${r.speakText}」")
                 }
-                Text(desc, color = TextMuted, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(desc, color = TextMuted, fontSize = 11.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+              }
+              IconButton(onClick = { editingRule = r }) {
+                Icon(Icons.Outlined.Edit, contentDescription = "编辑规则", tint = AccentBlue)
               }
               Switch(checked = r.enabled, onCheckedChange = { onToggleRule(r.id) })
               IconButton(onClick = { onDeleteRule(r.id) }) {
@@ -6997,6 +7022,174 @@ private fun ApplianceRulesTab(
       }
     }
   }
+
+  editingRule?.let { targetRule ->
+    EditApplianceRuleDialog(
+      rule = targetRule,
+      haosData = haosData,
+      speakers = speakers,
+      onBroadcastXiaoAi = onBroadcastXiaoAi,
+      onSave = { updated, syncHaos ->
+        onUpdateRule(updated, syncHaos)
+        editingRule = null
+      },
+      onDismiss = { editingRule = null }
+    )
+  }
+}
+
+@Composable
+private fun EditApplianceRuleDialog(
+  rule: ApplianceAutomationRule,
+  haosData: HaosOverview,
+  speakers: List<com.framepad.data.haos.HaosControlEntity>,
+  onBroadcastXiaoAi: (List<String>, String) -> Unit,
+  onSave: (ApplianceAutomationRule, Boolean) -> Unit,
+  onDismiss: () -> Unit
+) {
+  var titleDraft by remember(rule.id) { mutableStateOf(rule.title) }
+  var trigDraft by remember(rule.id) { mutableStateOf(rule.triggerValue) }
+  var delayDraft by remember(rule.id) { mutableStateOf(rule.delayMinutes.coerceAtLeast(1).toString()) }
+  var execPrimaryAction by remember(rule.id) {
+    mutableStateOf(rule.actionEntityId.isNotBlank() && rule.actionCommand != "notify_only")
+  }
+  val defaultPrimaryCmd = remember(rule.id) {
+    if (rule.actionCommand != "notify_only" && rule.actionCommand.isNotBlank()) rule.actionCommand
+    else if (rule.actionEntityId.startsWith("button.")) "press" else "turn_off"
+  }
+  var speakDraft by remember(rule.id) { mutableStateOf(rule.speakText) }
+  var extraActions by remember(rule.id) { mutableStateOf(rule.extraActions) }
+  var oneShotDraft by remember(rule.id) { mutableStateOf(rule.oneShot) }
+  var syncHaos by remember { mutableStateOf(true) }
+  val pickedSpeakers = remember(rule.id, speakers) {
+    mutableStateMapOf<String, Boolean>().apply {
+      val init = rule.speakerEntityIds.toSet()
+      speakers.forEach { put(it.entityId, init.isEmpty() || it.entityId in init) }
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("编辑联动规则", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 460.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        OutlinedTextField(
+          value = titleDraft,
+          onValueChange = { titleDraft = it },
+          label = { Text("规则名称", fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        if (rule.triggerType == "timer_countdown") {
+          NumericThresholdStepperRow(
+            label = "倒计时分钟数",
+            valueText = delayDraft,
+            onValueChange = { delayDraft = it },
+            stepMin = 1,
+            stepMax = 360
+          )
+        } else if (rule.triggerType in setOf("numeric_lte", "numeric_gte")) {
+          NumericThresholdStepperRow(
+            label = if (rule.triggerType == "numeric_lte") "触发阈值 (≤)" else "触发阈值 (≥)",
+            valueText = trigDraft,
+            onValueChange = { trigDraft = it },
+            stepMin = 1,
+            stepMax = 500
+          )
+        } else if (rule.triggerType == "state_match") {
+          OutlinedTextField(
+            value = trigDraft,
+            onValueChange = { trigDraft = it },
+            label = { Text("匹配状态", fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+
+        if (rule.actionEntityId.isNotBlank()) {
+          val devName = haosData.displayLabel(rule.actionEntityId).ifBlank { rule.actionEntityId }
+          val cmdVerb = when (defaultPrimaryCmd) {
+            "press" -> "按下暂停/按钮"
+            "turn_on" -> "开启设备"
+            else -> "关闭设备"
+          }
+          Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF152036), modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("联动控制：$cmdVerb", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+                Text(devName, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              Switch(checked = execPrimaryAction, onCheckedChange = { execPrimaryAction = it })
+            }
+          }
+        }
+
+        if (speakers.isNotEmpty()) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            speakers.forEach { sp ->
+              val checked = pickedSpeakers[sp.entityId] ?: false
+              FilterChip(
+                selected = checked,
+                onClick = { pickedSpeakers[sp.entityId] = !checked },
+                label = { Text(sp.friendlyName.removeSuffix("播放文本").trim(), fontSize = 11.sp) }
+              )
+            }
+          }
+        }
+        OutlinedTextField(
+          value = speakDraft,
+          onValueChange = { speakDraft = it },
+          label = { Text("小爱语音播报内容（留空则不播报）", fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        ExtraActionsBuilderSection(
+          extraActions = extraActions,
+          allControllable = haosData.allControllable,
+          onChange = { extraActions = it }
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Checkbox(checked = oneShotDraft, onCheckedChange = { oneShotDraft = it })
+          Text("单次触发", fontSize = 11.sp)
+          Checkbox(checked = syncHaos, onCheckedChange = { syncHaos = it })
+          Text("同步 HAOS", fontSize = 11.sp)
+        }
+      }
+    },
+    confirmButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val targetSpeakers = pickedSpeakers.filterValues { it }.keys.toList()
+        if (speakDraft.isNotBlank() && targetSpeakers.isNotEmpty()) {
+          TextButton(onClick = { onBroadcastXiaoAi(targetSpeakers, speakDraft) }) { Text("试播") }
+        }
+        Button(onClick = {
+          val updated = rule.copy(
+            title = titleDraft.trim().ifBlank { rule.title },
+            triggerValue = trigDraft.trim(),
+            delayMinutes = if (rule.triggerType == "timer_countdown") (delayDraft.toIntOrNull() ?: rule.delayMinutes).coerceIn(1, 360) else 0,
+            actionCommand = if (execPrimaryAction && rule.actionEntityId.isNotBlank()) defaultPrimaryCmd else "notify_only",
+            speakText = speakDraft.trim(),
+            speakerEntityIds = targetSpeakers,
+            extraActions = extraActions,
+            oneShot = oneShotDraft,
+            enabled = true
+          )
+          onSave(updated, syncHaos)
+        }) { Text("保存规则") }
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+  )
 }
 
 @Composable
@@ -7041,8 +7234,9 @@ private fun CustomApplianceRuleBuilderCard(
   var delayMins by remember { mutableStateOf("15") }
   var actionCmd by remember { mutableStateOf(if (washerPause != null) "press" else "notify_only") }
   var actionIdx by remember(actionCandidates.size) { mutableIntStateOf(0) }
-  var titleDraft by remember { mutableStateOf("洗衣剩18分钟暂停加消毒液") }
-  var speakDraft by remember { mutableStateOf("洗衣机还剩十八分钟，已自动暂停，请加入消毒液") }
+  var titleDraft by remember { mutableStateOf("洗衣剩 18 分钟联动提醒") }
+  var speakDraft by remember { mutableStateOf("洗衣机还剩 18 分钟，请注意加消毒液") }
+  var extraActions by remember { mutableStateOf<List<ApplianceRuleAction>>(emptyList()) }
   var oneShot by remember { mutableStateOf(true) }
   var syncHaos by remember { mutableStateOf(true) }
 
@@ -7053,7 +7247,7 @@ private fun CustomApplianceRuleBuilderCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Text("🧩 自定义小爱条件联动规则生成器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+        Text("🧩 自定义多动作条件联动规则生成器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
         Text(if (expandedBuilder) "收起 ▴" else "展开定制 ▾", fontSize = 11.sp, color = AccentBlue)
       }
       if (expandedBuilder) {
@@ -7069,7 +7263,7 @@ private fun CustomApplianceRuleBuilderCard(
             }
           }
         }
-        Text("2. 触发比较规则", fontSize = 11.sp, color = TextMuted)
+        Text("2. 触发比较规则与阈值", fontSize = 11.sp, color = TextMuted)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
           listOf(
             "numeric_lte" to "≤ 小于等于",
@@ -7081,17 +7275,43 @@ private fun CustomApplianceRuleBuilderCard(
             FilterChip(selected = triggerType == k, onClick = { triggerType = k }, label = { Text(lbl, fontSize = 11.sp) })
           }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(value = titleDraft, onValueChange = { titleDraft = it }, label = { Text("规则名称", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(1.4f))
-          if (triggerType == "timer_countdown") {
-            OutlinedTextField(value = delayMins, onValueChange = { delayMins = it }, label = { Text("分钟", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(0.6f))
-          } else if (triggerType != "state_become_idle") {
-            OutlinedTextField(value = triggerVal, onValueChange = { triggerVal = it }, label = { Text("阈值/状态", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.weight(0.6f))
-          }
+        OutlinedTextField(value = titleDraft, onValueChange = { titleDraft = it }, label = { Text("规则名称", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (triggerType == "timer_countdown") {
+          NumericThresholdStepperRow(
+            label = "倒计时分钟",
+            valueText = delayMins,
+            onValueChange = { next ->
+              val old = delayMins
+              delayMins = next
+              if (old.isNotBlank()) {
+                titleDraft = titleDraft.replace(old, next)
+                speakDraft = speakDraft.replace(old, next)
+              }
+            },
+            stepMin = 1,
+            stepMax = 360
+          )
+        } else if (triggerType in setOf("numeric_lte", "numeric_gte")) {
+          NumericThresholdStepperRow(
+            label = if (triggerType == "numeric_lte") "数值低于等于 (≤)" else "数值达到等于 (≥)",
+            valueText = triggerVal,
+            onValueChange = { next ->
+              val old = triggerVal
+              triggerVal = next
+              if (old.isNotBlank()) {
+                titleDraft = titleDraft.replace(old, next)
+                speakDraft = speakDraft.replace(old, next)
+              }
+            },
+            stepMin = 1,
+            stepMax = 500
+          )
+        } else if (triggerType == "state_match") {
+          OutlinedTextField(value = triggerVal, onValueChange = { triggerVal = it }, label = { Text("匹配状态", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-        Text("3. 触发后执行动作", fontSize = 11.sp, color = TextMuted)
+        Text("3. 主动作（可选仅通知或不暂停）", fontSize = 11.sp, color = TextMuted)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-          FilterChip(selected = actionCmd == "notify_only", onClick = { actionCmd = "notify_only" }, label = { Text("🔊 仅小爱通知", fontSize = 11.sp) })
+          FilterChip(selected = actionCmd == "notify_only", onClick = { actionCmd = "notify_only" }, label = { Text("🔊 仅小爱通知(不动设备)", fontSize = 11.sp) })
           actionCandidates.forEachIndexed { idx, (_, cmd, lbl) ->
             FilterChip(
               selected = actionCmd == cmd && actionIdx == idx,
@@ -7100,7 +7320,12 @@ private fun CustomApplianceRuleBuilderCard(
             )
           }
         }
-        OutlinedTextField(value = speakDraft, onValueChange = { speakDraft = it }, label = { Text("小爱语音通知内容", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = speakDraft, onValueChange = { speakDraft = it }, label = { Text("小爱语音通知内容（留空可不播报）", fontSize = 11.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        ExtraActionsBuilderSection(
+          extraActions = extraActions,
+          allControllable = haosData.allControllable,
+          onChange = { extraActions = it }
+        )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = oneShot, onCheckedChange = { oneShot = it })
@@ -7134,7 +7359,8 @@ private fun CustomApplianceRuleBuilderCard(
                     actionEntityId = chosenAct?.first.orEmpty(),
                     actionCommand = chosenAct?.second ?: "notify_only",
                     speakText = speakDraft.trim(),
-                    speakerEntityIds = spIds
+                    speakerEntityIds = spIds,
+                    extraActions = extraActions
                   ),
                   syncHaos
                 )
@@ -7246,14 +7472,19 @@ private fun QuickApplianceRuleCreatorCard(
   category: String,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
   presets: List<ApplianceAutomationRule>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit
 ) {
   var selectedPresetIdx by remember(category) { mutableIntStateOf(0) }
   val chosen = presets.getOrElse(selectedPresetIdx) { presets.first() }
+  var titleDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.title) }
   var speakDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.speakText) }
-  var delayDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.delayMinutes.coerceAtLeast(10).toString()) }
+  var delayDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.delayMinutes.coerceAtLeast(1).toString()) }
   var triggerValDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.triggerValue) }
+  val hasDeviceAction = chosen.actionEntityId.isNotBlank() && chosen.actionCommand != "notify_only"
+  var executeDeviceAction by remember(category, selectedPresetIdx) { mutableStateOf(hasDeviceAction) }
+  var extraActions by remember(category, selectedPresetIdx) { mutableStateOf(chosen.extraActions) }
   var oneShotDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.oneShot) }
   var syncHaos by remember { mutableStateOf(true) }
   val pickedSpeakers = remember(speakers) {
@@ -7266,7 +7497,7 @@ private fun QuickApplianceRuleCreatorCard(
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(Icons.Outlined.Campaign, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-        Text("创建小爱智能语音通知 / 定时联动", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+        Text("创建小爱智能语音通知 / 多重联动", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
       }
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
         presets.forEachIndexed { idx, p ->
@@ -7277,6 +7508,83 @@ private fun QuickApplianceRuleCreatorCard(
           )
         }
       }
+
+      if (chosen.triggerType == "timer_countdown") {
+        NumericThresholdStepperRow(
+          label = "倒计时触发分钟数",
+          valueText = delayDraft,
+          onValueChange = { next ->
+            val old = delayDraft
+            delayDraft = next
+            if (old.isNotBlank()) {
+              titleDraft = titleDraft.replace(old, next)
+              speakDraft = speakDraft.replace(old, next)
+            }
+          },
+          stepMin = 1,
+          stepMax = 360,
+          quickValues = listOf("5", "10", "15", "20", "30")
+        )
+      } else if (chosen.triggerType in setOf("numeric_lte", "numeric_gte")) {
+        val quickVals = if (category == "washer") listOf("12", "15", "17", "18", "20", "25")
+        else if (category == "heater") listOf("38", "40", "42", "45")
+        else emptyList()
+        NumericThresholdStepperRow(
+          label = if (category == "washer") "洗衣机剩余时间 (≤ 分)" else if (chosen.triggerType == "numeric_lte") "数值低于等于 (≤)" else "数值达到等于 (≥)",
+          valueText = triggerValDraft,
+          onValueChange = { next ->
+            val old = triggerValDraft
+            triggerValDraft = next
+            if (old.isNotBlank()) {
+              titleDraft = titleDraft.replace(old, next)
+              speakDraft = speakDraft.replace(old, next)
+            }
+          },
+          stepMin = 1,
+          stepMax = 500,
+          quickValues = quickVals
+        )
+      } else if (chosen.triggerType == "state_match") {
+        OutlinedTextField(
+          value = triggerValDraft,
+          onValueChange = { triggerValDraft = it },
+          label = { Text("目标状态值", fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
+
+      if (hasDeviceAction) {
+        val actionLabel = when (chosen.actionCommand) {
+          "press" -> if (category == "washer") "暂停洗衣机" else "按下设备按钮"
+          "turn_on" -> "开启当前设备"
+          else -> "关闭当前设备"
+        }
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.horizontalScroll(rememberScrollState())
+        ) {
+          FilterChip(
+            selected = executeDeviceAction,
+            onClick = {
+              executeDeviceAction = true
+              titleDraft = titleDraft.replace("仅小爱提醒", "自动$actionLabel")
+            },
+            label = { Text("⏸ 同时$actionLabel", fontSize = 11.sp) }
+          )
+          FilterChip(
+            selected = !executeDeviceAction,
+            onClick = {
+              executeDeviceAction = false
+              titleDraft = titleDraft.replace("自动$actionLabel", "仅小爱提醒")
+              speakDraft = speakDraft.replace("，已为您自动暂停", "")
+            },
+            label = { Text("🔊 仅小爱提醒（不操作设备）", fontSize = 11.sp) }
+          )
+        }
+      }
+
       if (speakers.isNotEmpty()) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
           speakers.forEach { sp ->
@@ -7289,44 +7597,30 @@ private fun QuickApplianceRuleCreatorCard(
           }
         }
       }
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+          value = titleDraft,
+          onValueChange = { titleDraft = it },
+          label = { Text("规则名称", fontSize = 11.sp) },
+          singleLine = true,
+          modifier = Modifier.weight(0.95f)
+        )
         OutlinedTextField(
           value = speakDraft,
           onValueChange = { speakDraft = it },
-          label = { Text("小爱播报话术", fontSize = 11.sp) },
+          label = { Text("小爱播报话术（可留空）", fontSize = 11.sp) },
           singleLine = true,
-          modifier = Modifier.weight(1f)
+          modifier = Modifier.weight(1.35f)
         )
-        if (chosen.triggerType == "timer_countdown") {
-          OutlinedTextField(
-            value = delayDraft,
-            onValueChange = { delayDraft = it },
-            label = { Text("分钟", fontSize = 11.sp) },
-            singleLine = true,
-            modifier = Modifier.width(74.dp)
-          )
-        } else if (chosen.triggerType in setOf("numeric_lte", "numeric_gte", "state_match")) {
-          val lbl = when (chosen.triggerType) {
-            "numeric_lte" -> if (category == "washer") "剩余≤分" else "低于≤"
-            "numeric_gte" -> "达到≥"
-            else -> "目标状态"
-          }
-          OutlinedTextField(
-            value = triggerValDraft,
-            onValueChange = { triggerValDraft = it },
-            label = { Text(lbl, fontSize = 11.sp) },
-            singleLine = true,
-            modifier = Modifier.width(86.dp)
-          )
-        }
       }
-      val actionSummary = when (chosen.actionCommand) {
-        "press" -> "⏸ 触发联动动作：自动按下设备暂停/执行按钮"
-        "turn_off" -> "⏹ 触发联动动作：自动关闭设备开关"
-        "turn_on" -> "▶ 触发联动动作：自动开启设备"
-        else -> "🔊 触发联动动作：仅小爱语音提醒 + 屏幕弹窗"
-      }
-      Text(actionSummary, fontSize = 11.sp, color = AccentAmber)
+
+      ExtraActionsBuilderSection(
+        extraActions = extraActions,
+        allControllable = allControllable,
+        onChange = { extraActions = it }
+      )
+
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Checkbox(checked = oneShotDraft, onCheckedChange = { oneShotDraft = it })
@@ -7341,20 +7635,224 @@ private fun QuickApplianceRuleCreatorCard(
             onClick = { onBroadcastXiaoAi(targetSpeakers, speakDraft) }
           ) { Text("小爱试播", fontSize = 11.sp) }
           Button(
-            enabled = speakDraft.isNotBlank(),
+            enabled = speakDraft.isNotBlank() || executeDeviceAction || extraActions.isNotEmpty(),
             onClick = {
               val finalVal = triggerValDraft.trim().ifBlank { chosen.triggerValue }
               val finalRule = chosen.copy(
                 id = "${category}_${System.currentTimeMillis()}",
+                title = titleDraft.trim().ifBlank { chosen.title },
                 triggerValue = finalVal,
                 oneShot = oneShotDraft,
                 delayMinutes = if (chosen.triggerType == "timer_countdown") (delayDraft.toIntOrNull() ?: 15).coerceIn(1, 360) else 0,
+                actionEntityId = if (executeDeviceAction) chosen.actionEntityId else "",
+                actionCommand = if (executeDeviceAction && chosen.actionEntityId.isNotBlank()) chosen.actionCommand else "notify_only",
                 speakText = speakDraft.trim(),
-                speakerEntityIds = targetSpeakers
+                speakerEntityIds = targetSpeakers,
+                extraActions = extraActions
               )
               onAddRule(finalRule, syncHaos)
             }
           ) { Text("立即创建联动", fontSize = 11.sp) }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun NumericThresholdStepperRow(
+  label: String,
+  valueText: String,
+  onValueChange: (String) -> Unit,
+  stepMin: Int = 1,
+  stepMax: Int = 500,
+  quickValues: List<String> = emptyList()
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      Text(label, fontSize = 11.sp, color = AccentAmber, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+      OutlinedButton(
+        onClick = {
+          val cur = valueText.trim().toIntOrNull() ?: stepMin
+          onValueChange((cur - 1).coerceIn(stepMin, stepMax).toString())
+        },
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        modifier = Modifier.height(34.dp)
+      ) { Text("-1", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+      OutlinedTextField(
+        value = valueText,
+        onValueChange = { onValueChange(it) },
+        singleLine = true,
+        modifier = Modifier.width(76.dp)
+      )
+      OutlinedButton(
+        onClick = {
+          val cur = valueText.trim().toIntOrNull() ?: stepMin
+          onValueChange((cur + 1).coerceIn(stepMin, stepMax).toString())
+        },
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        modifier = Modifier.height(34.dp)
+      ) { Text("+1", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+    }
+    if (quickValues.isNotEmpty()) {
+      Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        quickValues.forEach { qv ->
+          FilterChip(
+            selected = valueText.trim() == qv,
+            onClick = { onValueChange(qv) },
+            label = { Text(qv, fontSize = 10.sp) }
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ExtraActionsBuilderSection(
+  extraActions: List<ApplianceRuleAction>,
+  allControllable: List<com.framepad.data.haos.HaosControlEntity>,
+  onChange: (List<ApplianceRuleAction>) -> Unit
+) {
+  var expanded by remember { mutableStateOf(false) }
+  var directiveDraft by remember { mutableStateOf("") }
+  var deviceSearch by remember { mutableStateOf("") }
+
+  Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(8.dp))
+        .clickable { expanded = !expanded }
+        .padding(vertical = 2.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text(
+        text = if (extraActions.isEmpty()) "➕ 追加其他设备动作 / 小爱静默指令（可选）" else "➕ 已追加 ${extraActions.size} 条附加指令（点击展开添加）",
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = AccentPurple
+      )
+      Text(if (expanded) "收起 ▴" else "追加指令 ▾", fontSize = 11.sp, color = AccentPurple)
+    }
+
+    if (extraActions.isNotEmpty()) {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        extraActions.forEachIndexed { idx, act ->
+          val tag = act.label.ifBlank {
+            when (act.command) {
+              "xiaoai_directive" -> "🎙 ${act.value}"
+              "turn_on" -> "▶ 开 ${act.entityId}"
+              "turn_off" -> "⏹ 关 ${act.entityId}"
+              else -> act.command
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = AccentPurple.copy(alpha = 0.16f),
+            border = BorderStroke(0.6.dp, AccentPurple.copy(alpha = 0.55f)),
+            modifier = Modifier
+              .clip(RoundedCornerShape(999.dp))
+              .clickable { onChange(extraActions.toMutableList().apply { removeAt(idx) }) }
+          ) {
+            Text("$tag  ✕", fontSize = 10.sp, color = AccentPurple, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+          }
+        }
+      }
+    }
+
+    if (expanded) {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF0E182B),
+        border = BorderStroke(0.6.dp, AccentPurple.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("方式 A：追加小爱静默执行口令（免唤醒，如“打开阳台灯”）", fontSize = 10.sp, color = TextMuted)
+          Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            listOf("打开大阳台吸顶灯", "关闭所有灯", "播放轻音乐", "十分钟后提醒我").forEach { cmd ->
+              FilterChip(
+                selected = false,
+                onClick = {
+                  onChange(extraActions + ApplianceRuleAction(command = "xiaoai_directive", value = cmd, label = "🎙 $cmd"))
+                },
+                label = { Text("+ $cmd", fontSize = 10.sp) }
+              )
+            }
+          }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+              value = directiveDraft,
+              onValueChange = { directiveDraft = it },
+              placeholder = { Text("自定义小爱静默指令...", fontSize = 11.sp) },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+              enabled = directiveDraft.isNotBlank(),
+              onClick = {
+                val clean = directiveDraft.trim()
+                onChange(extraActions + ApplianceRuleAction(command = "xiaoai_directive", value = clean, label = "🎙 $clean"))
+                directiveDraft = ""
+              }
+            ) { Text("+ 追加", fontSize = 11.sp) }
+          }
+
+          if (allControllable.isNotEmpty()) {
+            Text("方式 B：追加联动设备开启/关闭（如开阳台灯、关热水器）", fontSize = 10.sp, color = TextMuted)
+            OutlinedTextField(
+              value = deviceSearch,
+              onValueChange = { deviceSearch = it },
+              placeholder = { Text("筛选设备/房间（如：阳台 / 浴霸 / 空调）", fontSize = 11.sp) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth()
+            )
+            val q = deviceSearch.trim()
+            val matchedDevs = remember(allControllable, q) {
+              allControllable
+                .filter { it.domain in setOf("light", "switch", "climate", "fan") }
+                .filter { q.isEmpty() || q in it.friendlyName || (it.areaName != null && q in it.areaName) }
+                .take(12)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+              matchedDevs.forEach { dev ->
+                val shortName = dev.friendlyName.replace(" 开关", "").trim().take(10)
+                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF16233B), border = BorderStroke(0.5.dp, CardBorder)) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    Text(shortName, fontSize = 10.sp, color = TextPrimary)
+                    Text(
+                      text = "+开",
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = AccentGreen,
+                      modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable {
+                        onChange(extraActions + ApplianceRuleAction(entityId = dev.entityId, command = "turn_on", label = "▶ 开$shortName"))
+                      }.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                    Text(
+                      text = "+关",
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = AccentAmber,
+                      modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable {
+                        onChange(extraActions + ApplianceRuleAction(entityId = dev.entityId, command = "turn_off", label = "⏹ 关$shortName"))
+                      }.padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

@@ -146,6 +146,14 @@ data class HaosRichEntity(
 )
 
 @Serializable
+data class ApplianceRuleAction(
+  val entityId: String = "",
+  val command: String = "turn_off", // press, turn_off, turn_on, set_temp, xiaoai_directive
+  val value: String = "",
+  val label: String = ""
+)
+
+@Serializable
 data class ApplianceAutomationRule(
   val id: String,
   val category: String, // heater, washer, yuba, kitchen_stove, custom
@@ -161,6 +169,7 @@ data class ApplianceAutomationRule(
   val actionCommand: String = "", // turn_off, turn_on, press, notify_only
   val speakText: String = "",
   val speakerEntityIds: List<String> = emptyList(),
+  val extraActions: List<ApplianceRuleAction> = emptyList(),
   val enabled: Boolean = true,
   val triggerAtMs: Long = 0L,
   val createdAtMs: Long = 0L

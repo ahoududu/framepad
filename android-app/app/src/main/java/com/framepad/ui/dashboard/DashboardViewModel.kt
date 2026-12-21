@@ -1082,6 +1082,31 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun updateApplianceRule(rule: ApplianceAutomationRule, syncToHaos: Boolean) {
+    val withTs = rule.copy(
+      triggerAtMs = if (rule.triggerType == "timer_countdown" && rule.enabled && rule.delayMinutes > 0) {
+        System.currentTimeMillis() + rule.delayMinutes * 60_000L
+      } else rule.triggerAtMs
+    )
+    mutateConfig { latest ->
+      val updated = decodeApplianceRules(latest.applianceRulesJson).map { r ->
+        if (r.id == withTs.id) withTs else r
+      }
+      latest.copy(applianceRulesJson = json.encodeToString(updated))
+    }
+    prevWatchedEntityStates.keys.removeAll { it.startsWith("${withTs.id}|") }
+    lastRuleFiredMs.remove(withTs.id)
+    if (syncToHaos) {
+      viewModelScope.launch {
+        haosClient.createHaosAutomation(withTs)
+          .onSuccess { msg -> showFeedback("已更新「${withTs.title}」· $msg") }
+          .onFailure { err -> showFeedback("已更新本地规则（HAOS 同步未成功：${err.message}）") }
+      }
+    } else {
+      showFeedback("已更新联动规则：${withTs.title}")
+    }
+  }
+
   fun toggleApplianceRule(id: String) {
     var reEnabled = false
     var ruleTitle = ""
@@ -1147,7 +1172,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
   private fun fireApplianceRuleAction(rule: ApplianceAutomationRule) {
     val actionId = rule.actionEntityId.trim()
-    if (actionId.isNotEmpty()) {
+    if (actionId.isNotEmpty() && rule.actionCommand != "notify_only") {
       when (rule.actionCommand) {
         "turn_off" -> haosClient.setEntitySwitch(actionId, false)
         "turn_on" -> haosClient.setEntitySwitch(actionId, true)
@@ -1160,9 +1185,32 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     } else {
       d?.speakers?.take(1)?.map { it.entityId }.orEmpty()
     }
+    rule.extraActions.forEach { act ->
+      val eid = act.entityId.trim()
+      when (act.command) {
+        "turn_off" -> if (eid.isNotEmpty()) haosClient.setEntitySwitch(eid, false)
+        "turn_on" -> if (eid.isNotEmpty()) haosClient.setEntitySwitch(eid, true)
+        "press" -> if (eid.isNotEmpty()) haosClient.pressButton(eid)
+        "set_temp" -> {
+          val deg = act.value.toDoubleOrNull()
+          if (eid.isNotEmpty() && deg != null) {
+            when {
+              eid.startsWith("water_heater.") -> haosClient.setWaterHeaterTemp(eid, deg)
+              eid.startsWith("climate.") -> haosClient.setClimateTemperature(eid, deg)
+              else -> haosClient.setNumberDoubleValue(eid, deg)
+            }
+          }
+        }
+        "xiaoai_directive" -> {
+          if (act.value.isNotBlank() && targetSpeakers.isNotEmpty()) {
+            haosClient.executeTextDirective(targetSpeakers, act.value)
+          }
+        }
+      }
+    }
     val speech = rule.speakText.ifBlank { rule.title }
-    if (targetSpeakers.isNotEmpty() && !_uiState.value.nightClockMode) {
-      haosClient.speakText(targetSpeakers, speech)
+    if (rule.speakText.isNotBlank() && targetSpeakers.isNotEmpty() && !_uiState.value.nightClockMode) {
+      haosClient.speakText(targetSpeakers, rule.speakText)
     }
     haosClient.sendPersistentNotification("FramePad 家电联动 · ${rule.title}", speech)
     _uiState.update {
