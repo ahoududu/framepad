@@ -53,7 +53,8 @@ data class HaosWatchConfig(
   val occupancyEntityId: String,
   val chargerSwitchId: String,
   val doorbellEntityId: String = "",
-  val powerTopologyJson: String = "{}"
+  val powerTopologyJson: String = "{}",
+  val learnedSchemaJson: String = "{}"
 )
 
 class HaosClient(
@@ -65,7 +66,10 @@ class HaosClient(
   private val stateMap = ConcurrentHashMap<String, HaosStateDto>()
   private val areaNameMap = ConcurrentHashMap<String, String>()
   private val deviceAreaMap = ConcurrentHashMap<String, String>()
+  private val deviceRegistryMap = ConcurrentHashMap<String, HaosDeviceDto>()
   private val entityAreaMap = ConcurrentHashMap<String, String>()
+  private val entityRegMap = ConcurrentHashMap<String, HaosEntityRegistryDto>()
+  private val serviceDomainsMap = ConcurrentHashMap<String, List<String>>()
   private val forecastRequestMap = ConcurrentHashMap<Int, Pair<String, String>>()
   private val dailyForecastCache = ConcurrentHashMap<String, List<HaosWeatherForecastItem>>()
   private val hourlyForecastCache = ConcurrentHashMap<String, List<HaosWeatherForecastItem>>()
@@ -85,7 +89,10 @@ class HaosClient(
     stateMap.clear()
     areaNameMap.clear()
     deviceAreaMap.clear()
+    deviceRegistryMap.clear()
     entityAreaMap.clear()
+    entityRegMap.clear()
+    serviceDomainsMap.clear()
     forecastRequestMap.clear()
     dailyForecastCache.clear()
     hourlyForecastCache.clear()
@@ -156,6 +163,9 @@ class HaosClient(
     val service = when (domain) {
       "scene", "script" -> "turn_on"
       "climate" -> if (stateMap[entityId]?.state.equals("off", true)) "turn_on" else "turn_off"
+      "vacuum" -> if (stateMap[entityId]?.state.equals("cleaning", true)) "pause" else "start"
+      "cover" -> if (stateMap[entityId]?.state.equals("open", true)) "close_cover" else "open_cover"
+      "lock" -> if (stateMap[entityId]?.state.equals("locked", true)) "unlock" else "lock"
       else -> "toggle"
     }
     callService(entityId, domain, service)
@@ -505,6 +515,7 @@ class HaosClient(
           webSocket.send("""{"id":3,"type":"config/area_registry/list"}""")
           webSocket.send("""{"id":4,"type":"config/device_registry/list"}""")
           webSocket.send("""{"id":5,"type":"config/entity_registry/list"}""")
+          webSocket.send("""{"id":6,"type":"get_services"}""")
         }
         "auth_invalid" -> {
           _state.value = SourceState.Offline("HAOS Token 无效")
@@ -534,19 +545,36 @@ class HaosClient(
               4 -> {
                 val devs = json.decodeFromJsonElement<List<HaosDeviceDto>>(msg.result)
                 deviceAreaMap.clear()
-                devs.forEach { d -> d.areaId?.takeIf { it.isNotBlank() }?.let { deviceAreaMap[d.id] = it } }
+                deviceRegistryMap.clear()
+                devs.forEach { d ->
+                  if (d.id.isNotBlank()) deviceRegistryMap[d.id] = d
+                  d.areaId?.takeIf { it.isNotBlank() }?.let { deviceAreaMap[d.id] = it }
+                }
                 registrySyncDone.add(4)
                 if (stateMap.isNotEmpty()) publishSnapshot(config)
               }
               5 -> {
                 val regs = json.decodeFromJsonElement<List<HaosEntityRegistryDto>>(msg.result)
                 entityAreaMap.clear()
+                entityRegMap.clear()
                 regs.forEach { r ->
+                  if (r.entityId.isNotBlank()) entityRegMap[r.entityId] = r
                   val aid = r.areaId?.takeIf { it.isNotBlank() } ?: r.deviceId?.let { deviceAreaMap[it] }
                   if (aid != null) entityAreaMap[r.entityId] = aid
                 }
                 registrySyncDone.add(5)
                 if (stateMap.isNotEmpty()) publishSnapshot(config)
+              }
+              6 -> {
+                val obj = runCatching { msg.result.jsonObject }.getOrNull()
+                if (obj != null) {
+                  serviceDomainsMap.clear()
+                  obj.forEach { (dom, elem) ->
+                    val svcNames = runCatching { elem.jsonObject.keys.sorted() }.getOrDefault(emptyList())
+                    if (svcNames.isNotEmpty()) serviceDomainsMap[dom] = svcNames
+                  }
+                  if (stateMap.isNotEmpty()) publishSnapshot(config)
+                }
               }
               else -> {
                 val target = if (reqId != null) forecastRequestMap.remove(reqId) else null
@@ -574,10 +602,32 @@ class HaosClient(
     }
   }
 
-  internal fun buildSnapshotForTest(statesJson: String, config: HaosWatchConfig): HaosOverview {
+  internal fun buildSnapshotForTest(
+    statesJson: String,
+    config: HaosWatchConfig,
+    devicesJson: String? = null,
+    entityRegJson: String? = null
+  ): HaosOverview {
     val states = json.decodeFromString<List<HaosStateDto>>(statesJson)
     stateMap.clear()
     states.forEach { stateMap[it.entityId] = it }
+    deviceRegistryMap.clear()
+    deviceAreaMap.clear()
+    if (!devicesJson.isNullOrBlank()) {
+      json.decodeFromString<List<HaosDeviceDto>>(devicesJson).forEach { d ->
+        if (d.id.isNotBlank()) deviceRegistryMap[d.id] = d
+        d.areaId?.takeIf { it.isNotBlank() }?.let { deviceAreaMap[d.id] = it }
+      }
+    }
+    entityRegMap.clear()
+    entityAreaMap.clear()
+    if (!entityRegJson.isNullOrBlank()) {
+      json.decodeFromString<List<HaosEntityRegistryDto>>(entityRegJson).forEach { r ->
+        if (r.entityId.isNotBlank()) entityRegMap[r.entityId] = r
+        val aid = r.areaId?.takeIf { it.isNotBlank() } ?: r.deviceId?.let { deviceAreaMap[it] }
+        if (aid != null) entityAreaMap[r.entityId] = aid
+      }
+    }
     return buildOverview(config)
   }
 
@@ -740,6 +790,27 @@ class HaosClient(
     }
   }
 
+  fun updateLearnedSchema(schemaJson: String) {
+    val cur = currentConfig ?: return
+    val clean = schemaJson.ifBlank { "{}" }
+    if (cur.learnedSchemaJson == clean) return
+    val next = cur.copy(learnedSchemaJson = clean)
+    currentConfig = next
+    if (stateMap.isNotEmpty()) {
+      publishSnapshot(next)
+    }
+  }
+
+  fun forceSyncSchema(): Boolean {
+    val ws = activeSocket ?: return false
+    ws.send("""{"id":1,"type":"get_states"}""")
+    ws.send("""{"id":3,"type":"config/area_registry/list"}""")
+    ws.send("""{"id":4,"type":"config/device_registry/list"}""")
+    ws.send("""{"id":5,"type":"config/entity_registry/list"}""")
+    ws.send("""{"id":6,"type":"get_services"}""")
+    return true
+  }
+
   private fun publishSnapshot(config: HaosWatchConfig) {
     _state.value = SourceState.Online(buildOverview(config), System.currentTimeMillis())
   }
@@ -832,11 +903,26 @@ class HaosClient(
       ).joinToString(" · ").ifBlank { null }
     }
 
+    val learnedSchema = runCatching {
+      json.decodeFromString<LearnedHaosSchema>(config.learnedSchemaJson.ifBlank { "{}" })
+    }.getOrDefault(LearnedHaosSchema())
+    val discoveredDevices = buildDiscoveredDevices(learnedSchema)
+    val platformCounts = entityRegMap.values
+      .mapNotNull { it.platform?.trim()?.takeIf { p -> p.isNotEmpty() } }
+      .groupingBy { it }
+      .eachCount()
+      .entries
+      .sortedByDescending { it.value }
+      .associate { it.key to it.value }
+    val applianceEntities = buildApplianceEntitiesMap(discoveredDevices)
+    val resolvedRoles = resolveApplianceRoles(applianceEntities, learnedSchema)
+
     val speakers = stateMap.values
       .filter { dto ->
-        dto.entityId.startsWith("text.") &&
-          dto.entityId.contains("play_text") &&
-          dto.state != "unavailable"
+        dto.state != "unavailable" && (
+          (dto.entityId.startsWith("text.") && ("play_text" in dto.entityId || "speak" in dto.entityId)) ||
+            (dto.entityId.startsWith("text.") && discoveredDevices.any { dev -> dev.inferredCategory == "xiaoai_ctrl" && dev.entities.any { it.entityId == dto.entityId } })
+          )
       }
       .sortedWith(compareBy<HaosStateDto>({ if ("_cn_" in it.entityId) 0 else 1 }, { it.entityId }))
       .distinctBy { dto ->
@@ -882,8 +968,7 @@ class HaosClient(
 
     val energySummary = buildEnergySummary(config.powerTopologyJson)
     val weatherWarnings = buildWeatherWarnings()
-    val appliancesSummary = buildAppliancesSummary()
-    val applianceEntities = buildApplianceEntitiesMap()
+    val appliancesSummary = buildAppliancesSummary(applianceEntities, resolvedRoles, discoveredDevices)
     val spaceZones = buildSpaceZones(allControllable)
     val waterLeakAlerts = buildWaterLeakAlerts()
 
@@ -910,7 +995,11 @@ class HaosClient(
       cameras = cameras,
       selectableCatalog = selectableCatalog,
       entityStates = stateMap.mapValues { it.value.state },
-      totalEntityCount = stateMap.size
+      totalEntityCount = stateMap.size,
+      discoveredDevices = discoveredDevices,
+      platformCounts = platformCounts,
+      serviceDomains = serviceDomainsMap.toMap(),
+      resolvedRoles = resolvedRoles
     )
   }
 
@@ -1331,7 +1420,11 @@ class HaosClient(
       .distinct()
   }
 
-  internal fun buildAppliancesSummary(): HaosAppliancesSummary? {
+  internal fun buildAppliancesSummary(
+    applianceEntities: Map<String, List<HaosRichEntity>> = emptyMap(),
+    resolvedRoles: Map<String, String> = emptyMap(),
+    discoveredDevices: List<HaosDiscoveredDevice> = emptyList()
+  ): HaosAppliancesSummary? {
     fun validState(id: String): HaosStateDto? =
       stateMap[id]?.takeIf { it.state != "unavailable" && it.state != "unknown" && it.state.isNotBlank() }
 
@@ -1341,9 +1434,17 @@ class HaosClient(
           suffixes.any { suf -> dto.entityId.endsWith(suf) }
       }
 
+    fun validRoleOrSuffix(roleKey: String, vararg fallbackSuffixes: String): HaosStateDto? {
+      val boundId = resolvedRoles[roleKey]
+      if (!boundId.isNullOrBlank()) {
+        validState(boundId)?.let { return it }
+      }
+      return findActiveBySuffix(*fallbackSuffixes)
+    }
+
     val list = mutableListOf<HaosApplianceItem>()
 
-    val washerRun = findActiveBySuffix("_run_status") ?: findActiveBySuffix("_washer")
+    val washerRun = validRoleOrSuffix("washer.run_status", "_run_status", "_washer")
     if (washerRun != null) {
       val runVal = washerRun.state.lowercase()
       val isRunning = runVal in setOf("washing", "spinning", "rinsing", "drying", "busy", "running")
@@ -1354,20 +1455,25 @@ class HaosClient(
         "drying" -> "烘干中"
         "idle", "standby", "off" -> "待机"
         "delay" -> "预约中"
-        "paused" -> "已暂停"
+        "paused", "pause" -> "已暂停"
         else -> washerRun.state
       }
-      val leftMin = findActiveBySuffix("_left_time")?.state?.toIntOrNull()
-      val mode = stateMap.values.firstOrNull {
-        it.entityId.startsWith("select.") && "mode" in it.entityId && "mibx" in it.entityId && it.state != "unavailable"
-      }?.state
+      val leftMin = validRoleOrSuffix("washer.left_time", "_left_time", "_remaining_time")?.state?.toIntOrNull()
+      val mode = resolvedRoles["washer.mode"]?.let { validState(it)?.state }
+        ?: applianceEntities["washer"].orEmpty().firstOrNull { it.domain == "select" && "mode" in it.entityId.lowercase() }?.state
+        ?: stateMap.values.firstOrNull {
+          it.entityId.startsWith("select.") && "mode" in it.entityId && "mibx" in it.entityId && it.state != "unavailable"
+        }?.state
       val detail = listOfNotNull(
         leftMin?.takeIf { it > 0 }?.let { "剩余 ${it} 分钟" },
         mode?.takeIf { it.isNotBlank() && it != "unknown" }?.let { "模式 $it" }
       ).joinToString(" · ").ifBlank { "门锁已就绪" }
-      val pauseBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_pause") }
-      val startBtn = stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_start_wash") }
-      val switchId = stateMap.keys.firstOrNull { it.startsWith("switch.") && "mibx" in it && it.endsWith("_switch_status") }
+      val pauseBtn = resolvedRoles["washer.pause"]
+        ?: stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_pause") }
+      val startBtn = resolvedRoles["washer.start"]
+        ?: stateMap.keys.firstOrNull { it.startsWith("button.") && "mibx" in it && it.endsWith("_start_wash") }
+      val switchId = resolvedRoles["washer.power"]
+        ?: stateMap.keys.firstOrNull { it.startsWith("switch.") && "mibx" in it && it.endsWith("_switch_status") }
       list.add(
         HaosApplianceItem(
           title = "洗衣机",
@@ -1383,13 +1489,14 @@ class HaosClient(
       )
     }
 
-    val heaterOut = findActiveBySuffix("_outwatertemp")?.state
-    val heaterIn = findActiveBySuffix("_inwatertemp")?.state
-    val heaterTargetNum = findActiveBySuffix("_targettemp")
+    val heaterOut = validRoleOrSuffix("heater.out_temp", "_outwatertemp")?.state
+    val heaterIn = validRoleOrSuffix("heater.in_temp", "_inwatertemp")?.state
+    val heaterTargetNum = validRoleOrSuffix("heater.target_temp", "_targettemp")
     val heaterTarget = heaterTargetNum?.state
-    val heaterFlame = findActiveBySuffix("_flamestatus")?.state?.equals("on", true) == true
-    val heaterFlow = findActiveBySuffix("_flowstatus")?.state?.equals("on", true) == true
-    val heaterSwitch = stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_onoffstatus") }
+    val heaterFlame = validRoleOrSuffix("heater.flame", "_flamestatus")?.state?.equals("on", true) == true
+    val heaterFlow = validRoleOrSuffix("heater.flow", "_flowstatus")?.state?.equals("on", true) == true
+    val heaterSwitch = resolvedRoles["heater.power"]?.let { stateMap[it] }
+      ?: stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_onoffstatus") }
     if (heaterOut != null || heaterTarget != null || heaterSwitch != null) {
       val statusTxt = when {
         heaterSwitch?.state.equals("off", true) -> "已关机"
@@ -1398,6 +1505,7 @@ class HaosClient(
         else -> "待机保温"
       }
       val modeTxt = stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_scourstate") && it.state != "unavailable" }?.state
+        ?: applianceEntities["heater"].orEmpty().firstOrNull { it.domain == "select" && it.state != "unavailable" }?.state
       val detail = listOfNotNull(
         heaterOut?.let { "出水 ${it}°C" },
         heaterTarget?.let { "设定 ${it}°C" },
@@ -1605,16 +1713,170 @@ class HaosClient(
     )
   }
 
-  internal fun buildApplianceEntitiesMap(): Map<String, List<HaosRichEntity>> {
+  private fun inferDeviceCategory(
+    deviceName: String,
+    manufacturer: String,
+    model: String,
+    platforms: List<String>,
+    entities: List<HaosRichEntity>
+  ): String {
+    val corpus = buildString {
+      append(deviceName).append(' ')
+      append(manufacturer).append(' ')
+      append(model).append(' ')
+      platforms.forEach { append(it).append(' ') }
+      entities.forEach { append(it.entityId).append(' ').append(it.friendlyName).append(' ') }
+    }.lowercase()
+    val domains = entities.map { it.domain }.toSet()
+
+    return when {
+      "water_heater" in domains || listOf("热水器", "water_heater", "gas_water", "outwatertemp", "haier_").any { it in corpus } -> "heater"
+      listOf("洗衣机", "洗烘", "烘干机", "washer", "washing_machine", "drum_clean", "mibx").any { it in corpus } ||
+        ("_run_status" in corpus && "_left_time" in corpus) -> "washer"
+      listOf("浴霸", "yuba", "bath_heater", "zinguo").any { it in corpus } ||
+        ("heating" in corpus && ("ventilation" in corpus || "blow" in corpus)) -> "yuba"
+      listOf("净烟机", "油烟机", "抽油烟机", "燃气灶", "灶具", "cooktop", "cykj", "left_stove", "right_stove").any { it in corpus } -> "kitchen_stove"
+      listOf("打印机", "3d打印", "nozzle_temperature", "bed_temperature", "print_status", "bambu", "空气净化器", "净化器", "purifier", "加湿器", "humidifier", "zhimi_v6").any { it in corpus } -> "printer_env"
+      "climate" in domains -> "climate"
+      listOf("play_text", "execute_text_directive", "小爱音箱", "xiaoai", "lx06").any { it in corpus } -> "xiaoai_ctrl"
+      "vacuum" in domains || "cover" in domains || "lawn_mower" in domains || listOf("扫地", "拖地", "窗帘").any { it in corpus } -> "cover_vacuum"
+      "camera" in domains || "lock" in domains || listOf("门锁", "摄像头", "门窗", "水浸", "烟雾", "人在传感器", "雨感", "chuangmi", "linp_rs1").any { it in corpus } -> "security_cam"
+      "nut" in platforms || listOf("qnapups", "ups ", "battery_charge").any { it in corpus } -> "ups"
+      "switch" in domains && (entities.any { "electric_power" in it.entityId || it.unit.equals("W", true) } || listOf("插座", "排插", "plug", "cuco_v3", "zncz01").any { it in corpus }) -> "plugs"
+      else -> "other"
+    }
+  }
+
+  internal fun buildDiscoveredDevices(learned: LearnedHaosSchema = LearnedHaosSchema()): List<HaosDiscoveredDevice> {
+    val grouped = linkedMapOf<String, MutableList<HaosStateDto>>()
+    stateMap.values.forEach { dto ->
+      val dom = dto.entityId.substringBefore('.')
+      if (dom in setOf("update", "event", "sun", "zone", "person")) return@forEach
+      if (dto.state == "unavailable") return@forEach
+      val reg = entityRegMap[dto.entityId]
+      val devId = reg?.deviceId?.takeIf { it.isNotBlank() }
+        ?: ("standalone_" + dto.entityId.substringAfter('.').split('_').take(2).joinToString("_"))
+      grouped.getOrPut(devId) { mutableListOf() }.add(dto)
+    }
+
+    val result = mutableListOf<HaosDiscoveredDevice>()
+    for ((devKey, dtos) in grouped) {
+      val devDto = deviceRegistryMap[devKey]
+      val rich = dtos
+        .filter { dto ->
+          val reg = entityRegMap[dto.entityId]
+          reg?.entityCategory != "diagnostic" || dto.entityId.substringBefore('.') == "sensor"
+        }
+        .map(::toRichEntity)
+        .distinctBy { "${it.domain}|${it.friendlyName.replace("  ", " ")}" }
+        .sortedWith(compareBy<HaosRichEntity>({ it.domain }, { it.entityId }))
+      if (rich.isEmpty()) continue
+
+      val hasUsefulDomain = rich.any {
+        it.domain in setOf("switch", "light", "climate", "water_heater", "fan", "number", "select", "button", "vacuum", "cover", "lock", "text", "camera")
+      } || devDto != null
+      if (!hasUsefulDomain) continue
+
+      val platforms = dtos.mapNotNull { entityRegMap[it.entityId]?.platform?.takeIf { p -> p.isNotBlank() } }.distinct()
+      val areaName = dtos.firstNotNullOfOrNull { resolveAreaName(it.entityId) }
+        ?: devDto?.areaId?.let { areaNameMap[it]?.removePrefix("四季经典 ")?.trim() }
+      val devName = devDto?.nameByUser?.takeIf { it.isNotBlank() }
+        ?: devDto?.name?.takeIf { it.isNotBlank() }
+        ?: rich.first().friendlyName.substringBefore(' ').ifBlank { devKey }
+      val mfg = devDto?.manufacturer.orEmpty()
+      val model = devDto?.model.orEmpty()
+
+      val autoCat = inferDeviceCategory(devName, mfg, model, platforms, rich)
+      val taughtCat = learned.deviceCategoryOverrides[devKey]?.takeIf { it.isNotBlank() }
+      if (taughtCat == "ignored") continue
+
+      result.add(
+        HaosDiscoveredDevice(
+          deviceKey = devKey,
+          name = devName,
+          manufacturer = mfg,
+          model = model,
+          areaName = areaName,
+          platforms = platforms,
+          inferredCategory = taughtCat ?: autoCat,
+          autoCategory = autoCat,
+          isUserTaught = taughtCat != null && taughtCat != autoCat,
+          entities = rich
+        )
+      )
+    }
+
+    return result.sortedWith(
+      compareBy<HaosDiscoveredDevice>(
+        { if (it.isUserTaught) 0 else 1 },
+        { if (it.inferredCategory == "other") 1 else 0 },
+        { it.inferredCategory },
+        { it.name }
+      )
+    )
+  }
+
+  internal fun resolveApplianceRoles(
+    applianceEntities: Map<String, List<HaosRichEntity>>,
+    learned: LearnedHaosSchema = LearnedHaosSchema()
+  ): Map<String, String> {
+    val roles = linkedMapOf<String, String>()
+    fun pick(roleKey: String, cat: String, domainFilter: Set<String>?, vararg keywords: String) {
+      val bound = learned.roleBindings[roleKey]?.takeIf { stateMap.containsKey(it) }
+      if (bound != null) {
+        roles[roleKey] = bound
+        return
+      }
+      val pool = applianceEntities[cat].orEmpty()
+      val matched = pool.firstOrNull { ent ->
+        (domainFilter == null || ent.domain in domainFilter) &&
+          keywords.any { kw -> kw in ent.entityId.lowercase() || kw in ent.friendlyName.lowercase() }
+      }
+      if (matched != null) roles[roleKey] = matched.entityId
+    }
+    pick("washer.run_status", "washer", setOf("sensor", "binary_sensor"), "_run_status", "washer_state", "运行状态", "_washer")
+    pick("washer.left_time", "washer", setOf("sensor", "number"), "_left_time", "remaining_time", "剩余时间", "剩余时长")
+    pick("washer.pause", "washer", setOf("button"), "_pause", "pause", "暂停")
+    pick("washer.start", "washer", setOf("button"), "_start_wash", "start", "开始")
+    pick("washer.power", "washer", setOf("switch"), "_switch_status", "_on", "电源", "开关")
+    pick("washer.mode", "washer", setOf("select"), "mode", "模式")
+
+    pick("heater.target_temp", "heater", setOf("number", "water_heater"), "_targettemp", "target_temp", "目标水温", "设定温度")
+    pick("heater.out_temp", "heater", setOf("sensor"), "_outwatertemp", "出水温度")
+    pick("heater.in_temp", "heater", setOf("sensor"), "_inwatertemp", "进水温度")
+    pick("heater.flame", "heater", setOf("binary_sensor"), "_flamestatus", "燃烧")
+    pick("heater.flow", "heater", setOf("binary_sensor"), "_flowstatus", "水流")
+    pick("heater.power", "heater", setOf("switch"), "_onoffstatus", "switch_status", "电源", "开关")
+    return roles
+  }
+
+  internal fun buildApplianceEntitiesMap(discoveredDevices: List<HaosDiscoveredDevice> = emptyList()): Map<String, List<HaosRichEntity>> {
     val hiddenHeaterSuffixes = setOf("_datedd", "_datemm", "_dateyy", "_timehh", "_timemm", "_week", "_prtlversion", "_curvemanualsetsuccess", "_altitudeadaptationstatus", "_targetratedpower", "_ratedpower")
-    fun pickByCategory(cat: String): List<HaosRichEntity> = stateMap.values
+    val byCatFromDevices = mutableMapOf<String, MutableList<HaosRichEntity>>()
+    discoveredDevices.forEach { dev ->
+      val bucketKey = if (dev.inferredCategory == "climate") "climate_features" else dev.inferredCategory
+      val bucket = byCatFromDevices.getOrPut(bucketKey) { mutableListOf() }
+      dev.entities.forEach { ent ->
+        val id = ent.entityId.lowercase()
+        val dom = ent.domain
+        if ("_indicator_light" in id || "_fault" in id) return@forEach
+        if (dev.inferredCategory == "heater" && hiddenHeaterSuffixes.any { id.endsWith(it) }) return@forEach
+        if (dev.inferredCategory == "climate" && (dom != "switch" || "_switch_status" in id)) return@forEach
+        if (dev.inferredCategory == "washer" && id.endsWith("_2")) return@forEach
+        if (dev.inferredCategory == "plugs" && (dom !in setOf("switch", "sensor") || "_switch_status_2" in id)) return@forEach
+        if (dev.inferredCategory == "xiaoai_ctrl" && dom !in setOf("switch", "button", "sensor", "text", "media_player")) return@forEach
+        bucket.add(ent)
+      }
+    }
+
+    fun pickLegacyFallback(cat: String): List<HaosRichEntity> = stateMap.values
       .filter { dto ->
         val id = dto.entityId.lowercase()
         val dom = id.substringBefore('.')
         if (dom == "update" || dom == "event" || "_info" in id || dto.state == "unavailable") return@filter false
         when (cat) {
-          "heater" -> "haier_" in id && hiddenHeaterSuffixes.none { id.endsWith(it) }
-          "washer" -> "mibx" in id && !id.endsWith("_2") && !id.endsWith("_fault") && "fault" !in id.substringAfter('.')
+          "heater" -> ("haier_" in id || dom == "water_heater" || "outwatertemp" in id) && hiddenHeaterSuffixes.none { id.endsWith(it) }
+          "washer" -> ("mibx" in id || "washer" in id) && !id.endsWith("_2") && !id.endsWith("_fault") && "fault" !in id.substringAfter('.')
           "yuba" -> "zinguo_" in id && ("_cn_" !in id || "heating" in id || "blow" in id || "ventilation" in id || "_on_" in id || "_s_4_light" in id || "temperature" in id)
           "kitchen_stove" -> "cykj_" in id && !id.endsWith("_fault_p_2_2") && !id.endsWith("jyj22_27bc_switch_status")
           "printer_env" -> ("a1_03919d" in id || "lemesh_wy0d02_43e1" in id || "zhimi_v6_a481" in id || "zhimi_cn_75293555" in id) && "_indicator_light" !in id
@@ -1626,19 +1888,24 @@ class HaosClient(
         }
       }
       .map(::toRichEntity)
-      .distinctBy { "${it.domain}|${it.friendlyName.replace("  ", " ")}" }
-      .sortedWith(compareBy<HaosRichEntity>({ it.domain }, { it.entityId }))
+
+    fun mergeCategory(cat: String): List<HaosRichEntity> {
+      val combined = byCatFromDevices[cat].orEmpty() + pickLegacyFallback(cat)
+      return combined
+        .distinctBy { "${it.domain}|${it.friendlyName.replace("  ", " ")}" }
+        .sortedWith(compareBy<HaosRichEntity>({ it.domain }, { it.entityId }))
+    }
 
     return mapOf(
-      "heater" to pickByCategory("heater"),
-      "washer" to pickByCategory("washer"),
-      "yuba" to pickByCategory("yuba"),
-      "kitchen_stove" to pickByCategory("kitchen_stove"),
-      "printer_env" to pickByCategory("printer_env"),
-      "climate_features" to pickByCategory("climate_features"),
-      "security_cam" to pickByCategory("security_cam"),
-      "plugs" to pickByCategory("plugs"),
-      "xiaoai_ctrl" to pickByCategory("xiaoai_ctrl")
+      "heater" to mergeCategory("heater"),
+      "washer" to mergeCategory("washer"),
+      "yuba" to mergeCategory("yuba"),
+      "kitchen_stove" to mergeCategory("kitchen_stove"),
+      "printer_env" to mergeCategory("printer_env"),
+      "climate_features" to mergeCategory("climate_features"),
+      "security_cam" to mergeCategory("security_cam"),
+      "plugs" to mergeCategory("plugs"),
+      "xiaoai_ctrl" to mergeCategory("xiaoai_ctrl")
     ).filterValues { it.isNotEmpty() }
   }
 

@@ -220,10 +220,12 @@
           <div class="svc-meta" style="margin:4px 0 0">相册地址、PVE/NAS/WinPC、HAOS 地址与 Token、天气与 3D 户型图等公共参数在此统一维护。</div>
         </div>
         <div class="actions">
+          <button onclick="introspectHaosSchema()">探测 HAOS 插件与服务</button>
           <button onclick="fillCommonFromDevice()">从在线设备快速填充</button>
           <button class="primary" onclick="saveCommonTemplate()">保存公共模板并下发全屋</button>
         </div>
       </div>
+      <div id="haosIntrospectBox" class="mono hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:#0f172a;font-size:12px"></div>
       <div class="row">
         <div><label>设备同步校验密钥 sync_token（留空表示不校验）</label><input type="text" id="dev_sync_token" placeholder="可选"></div>
         <div><label>相册索引地址 (photoSourceUrl)</label><input type="text" id="com_photo_url"></div>
@@ -675,7 +677,25 @@ async function saveAllConfig() {
   if (res.ok) {
     const warn = (res.warnings || []).join("；");
     toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
-    loadOverview();
+    async function introspectHaosSchema() {
+  const box = document.getElementById("haosIntrospectBox");
+  box.classList.remove("hidden");
+  box.textContent = "正在连接 HAOS 探测已安装插件实体与服务 Schema...";
+  try {
+    const res = await fetchJson("/api/haos/introspect");
+    if (!res.ok) {
+      box.textContent = "探测失败：" + (res.error || "未知错误");
+      return;
+    }
+    const domStr = Object.entries(res.domain_counts || {}).slice(0, 14).map(([k, v]) => `${k}(${v})`).join(", ");
+    box.textContent = `HAOS 在线：共 ${res.entity_count} 个实体、${res.service_domain_count} 个服务域 | 主要域：${domStr}`;
+    toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
+  } catch (e) {
+    box.textContent = "请求异常：" + e.message;
+  }
+}
+
+loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -688,7 +708,25 @@ async function ctlSvc(unit, action) {
     body: JSON.stringify({ unit, action })
   });
   toast(res.ok ? `${unit} 已执行 ${action}` : `操作失败: ${res.error}`, !res.ok);
-  loadOverview();
+  async function introspectHaosSchema() {
+  const box = document.getElementById("haosIntrospectBox");
+  box.classList.remove("hidden");
+  box.textContent = "正在连接 HAOS 探测已安装插件实体与服务 Schema...";
+  try {
+    const res = await fetchJson("/api/haos/introspect");
+    if (!res.ok) {
+      box.textContent = "探测失败：" + (res.error || "未知错误");
+      return;
+    }
+    const domStr = Object.entries(res.domain_counts || {}).slice(0, 14).map(([k, v]) => `${k}(${v})`).join(", ");
+    box.textContent = `HAOS 在线：共 ${res.entity_count} 个实体、${res.service_domain_count} 个服务域 | 主要域：${domStr}`;
+    toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
+  } catch (e) {
+    box.textContent = "请求异常：" + e.message;
+  }
+}
+
+loadOverview();
 }
 
 async function triggerPhotoScan() {
@@ -1186,6 +1224,24 @@ async function saveCommonTemplate() {
     loadDevices();
   } else {
     toast("保存公共模板失败: " + (res.error || "未知错误"), true);
+  }
+}
+
+async function introspectHaosSchema() {
+  const box = document.getElementById("haosIntrospectBox");
+  box.classList.remove("hidden");
+  box.textContent = "正在连接 HAOS 探测已安装插件实体与服务 Schema...";
+  try {
+    const res = await fetchJson("/api/haos/introspect");
+    if (!res.ok) {
+      box.textContent = "探测失败：" + (res.error || "未知错误");
+      return;
+    }
+    const domStr = Object.entries(res.domain_counts || {}).slice(0, 14).map(([k, v]) => `${k}(${v})`).join(", ");
+    box.textContent = `HAOS 在线：共 ${res.entity_count} 个实体、${res.service_domain_count} 个服务域 | 主要域：${domStr}`;
+    toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
+  } catch (e) {
+    box.textContent = "请求异常：" + e.message;
   }
 }
 

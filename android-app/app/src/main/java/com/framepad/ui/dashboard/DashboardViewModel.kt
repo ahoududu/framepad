@@ -13,6 +13,7 @@ import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWatchConfig
+import com.framepad.data.haos.LearnedHaosSchema
 import com.framepad.data.haos.PowerTopologyConfig
 import com.framepad.data.network.DiagnosticsRunner
 import com.framepad.data.network.ProbeDiagnosticResult
@@ -171,6 +172,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastPcKey: String? = null
   private var lastHaosKey: String? = null
   private var lastPowerTopologyJson: String? = null
+  private var lastLearnedSchemaJson: String? = null
   private var lastPollKey: String? = null
   private var lastPhotoKey: String? = null
   private var lastPhotoSourceKey: String? = null
@@ -298,13 +300,21 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               occupancyEntityId = cfg.haosOccupancyEntityId,
               chargerSwitchId = cfg.haosChargerSwitchId,
               doorbellEntityId = cfg.haosDoorbellEntityId,
-              powerTopologyJson = cfg.powerTopologyJson
+              powerTopologyJson = cfg.powerTopologyJson,
+              learnedSchemaJson = cfg.haosLearnedSchemaJson
             )
           )
           lastPowerTopologyJson = cfg.powerTopologyJson
-        } else if (cfg.powerTopologyJson != lastPowerTopologyJson) {
-          lastPowerTopologyJson = cfg.powerTopologyJson
-          haosClient.updatePowerTopology(cfg.powerTopologyJson)
+          lastLearnedSchemaJson = cfg.haosLearnedSchemaJson
+        } else {
+          if (cfg.powerTopologyJson != lastPowerTopologyJson) {
+            lastPowerTopologyJson = cfg.powerTopologyJson
+            haosClient.updatePowerTopology(cfg.powerTopologyJson)
+          }
+          if (cfg.haosLearnedSchemaJson != lastLearnedSchemaJson) {
+            lastLearnedSchemaJson = cfg.haosLearnedSchemaJson
+            haosClient.updateLearnedSchema(cfg.haosLearnedSchemaJson)
+          }
         }
 
         val pollKey = "${cfg.omvBaseUrl}|${cfg.omvWorkbenchUrl}|${cfg.pveBaseUrl}|${cfg.pveNode}|${cfg.pveToken}|${cfg.pveTrustSelfSigned}|${cfg.pollIntervalSec}"
@@ -1052,6 +1062,53 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     showFeedback("已切换热水器运行模式：$mode")
   }
 
+  fun callHaosDomainService(entityId: String, domain: String, service: String, label: String = "") {
+    haosClient.callService(entityId, domain, service)
+    showFeedback(if (label.isNotBlank()) "已执行：$label" else "已调用 $domain.$service")
+  }
+
+  fun syncHaosSchemaNow() {
+    val ok = haosClient.forceSyncSchema()
+    showFeedback(if (ok) "正在从 HAOS 同步所有插件字段、设备与服务 Schema..." else "HAOS 未连接，无法同步")
+  }
+
+  fun teachHaosDeviceCategory(deviceKey: String, category: String?, deviceName: String) {
+    val cur = runCatching {
+      json.decodeFromString<LearnedHaosSchema>(_uiState.value.config.haosLearnedSchemaJson.ifBlank { "{}" })
+    }.getOrDefault(LearnedHaosSchema())
+    val nextOverrides = cur.deviceCategoryOverrides.toMutableMap()
+    if (category.isNullOrBlank()) {
+      nextOverrides.remove(deviceKey)
+    } else {
+      nextOverrides[deviceKey] = category
+    }
+    val encoded = json.encodeToString(cur.copy(deviceCategoryOverrides = nextOverrides))
+    lastLearnedSchemaJson = encoded
+    haosClient.updateLearnedSchema(encoded)
+    mutateConfig { it.copy(haosLearnedSchemaJson = encoded) }
+    showFeedback(
+      if (category.isNullOrBlank()) "已恢复「$deviceName」为自动识别"
+      else "🧠 已记住「$deviceName」归类 → $category（自动同步全屋平板）"
+    )
+  }
+
+  fun teachHaosRoleBinding(roleKey: String, entityId: String?, label: String) {
+    val cur = runCatching {
+      json.decodeFromString<LearnedHaosSchema>(_uiState.value.config.haosLearnedSchemaJson.ifBlank { "{}" })
+    }.getOrDefault(LearnedHaosSchema())
+    val nextRoles = cur.roleBindings.toMutableMap()
+    if (entityId.isNullOrBlank()) {
+      nextRoles.remove(roleKey)
+    } else {
+      nextRoles[roleKey] = entityId
+    }
+    val encoded = json.encodeToString(cur.copy(roleBindings = nextRoles))
+    lastLearnedSchemaJson = encoded
+    haosClient.updateLearnedSchema(encoded)
+    mutateConfig { it.copy(haosLearnedSchemaJson = encoded) }
+    showFeedback("🧠 已学习关键字段绑定：$label ($roleKey)")
+  }
+
   private fun decodeApplianceRules(rawJson: String): List<ApplianceAutomationRule> =
     runCatching { json.decodeFromString<List<ApplianceAutomationRule>>(rawJson) }.getOrDefault(emptyList())
 
@@ -1682,6 +1739,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           customEventsJson = latest.customEventsJson,
           applianceRulesJson = updated.applianceRulesJson.ifBlank { latest.applianceRulesJson },
           powerTopologyJson = updated.powerTopologyJson.ifBlank { latest.powerTopologyJson },
+          haosLearnedSchemaJson = updated.haosLearnedSchemaJson.ifBlank { latest.haosLearnedSchemaJson },
           configRevision = maxOf(latest.configRevision, updated.configRevision)
         )
       }

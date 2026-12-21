@@ -61,6 +61,7 @@ class SettingsRepository(private val context: Context) {
     val haosChargerSwitchId = stringPreferencesKey("haos_charger_switch_id")
     val haosFloorplanYaml = stringPreferencesKey("haos_floorplan_yaml")
     val powerTopologyJson = stringPreferencesKey("power_topology_json")
+    val haosLearnedSchemaJson = stringPreferencesKey("haos_learned_schema_json")
     val autoBrightnessSchedule = booleanPreferencesKey("auto_brightness_schedule")
     val dayStartHour = intPreferencesKey("day_start_hour")
     val dayBrightnessPct = intPreferencesKey("day_brightness_pct")
@@ -159,6 +160,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.haosChargerSwitchId] = next.haosChargerSwitchId.trim()
       prefs[Keys.haosFloorplanYaml] = next.haosFloorplanYaml.trim()
       prefs[Keys.powerTopologyJson] = next.powerTopologyJson.ifBlank { "{}" }
+      prefs[Keys.haosLearnedSchemaJson] = next.haosLearnedSchemaJson.ifBlank { "{}" }
       prefs[Keys.autoBrightnessSchedule] = next.autoBrightnessSchedule
       prefs[Keys.dayStartHour] = next.dayStartHour.coerceIn(5, 11)
       prefs[Keys.dayBrightnessPct] = next.dayBrightnessPct.coerceIn(10, 100)
@@ -268,6 +270,7 @@ class SettingsRepository(private val context: Context) {
       haosChargerSwitchId = prefs[Keys.haosChargerSwitchId] ?: defaults.haosChargerSwitchId,
       haosFloorplanYaml = prefs[Keys.haosFloorplanYaml] ?: defaults.haosFloorplanYaml,
       powerTopologyJson = prefs[Keys.powerTopologyJson] ?: defaults.powerTopologyJson,
+      haosLearnedSchemaJson = prefs[Keys.haosLearnedSchemaJson] ?: defaults.haosLearnedSchemaJson,
       autoBrightnessSchedule = prefs[Keys.autoBrightnessSchedule] ?: defaults.autoBrightnessSchedule,
       dayStartHour = prefs[Keys.dayStartHour] ?: defaults.dayStartHour,
       dayBrightnessPct = prefs[Keys.dayBrightnessPct] ?: defaults.dayBrightnessPct,

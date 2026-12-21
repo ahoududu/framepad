@@ -649,6 +649,39 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send_json(_device_mod.export_bundle())
             return
 
+        if path == "/api/haos/introspect":
+            try:
+                com = _device_mod.list_all_devices().get("common_config", {})
+                haos_base = str(com.get("haosBaseUrl") or "").strip().rstrip("/")
+                haos_tok = str(com.get("haosToken") or "").strip()
+                if not haos_base or not haos_tok:
+                    self._send_json({"ok": False, "error": "公共模板尚未配置 haosBaseUrl / haosToken"}, 400)
+                    return
+                if not haos_base.startswith(("http://", "https://")):
+                    haos_base = "http://" + haos_base
+                hdrs = {"Authorization": f"Bearer {haos_tok}"}
+                req_st = urllib.request.Request(f"{haos_base}/api/states", headers=hdrs)
+                req_sv = urllib.request.Request(f"{haos_base}/api/services", headers=hdrs)
+                with urllib.request.urlopen(req_st, timeout=10) as r1:
+                    states = json.loads(r1.read().decode("utf-8"))
+                with urllib.request.urlopen(req_sv, timeout=10) as r2:
+                    svcs = json.loads(r2.read().decode("utf-8"))
+                domains_cnt = {}
+                for st in states:
+                    dom = str(st.get("entity_id", "")).split(".", 1)[0]
+                    domains_cnt[dom] = domains_cnt.get(dom, 0) + 1
+                svc_summary = {s.get("domain", ""): sorted(list((s.get("services") or {}).keys())) for s in svcs if s.get("domain")}
+                self._send_json({
+                    "ok": True,
+                    "entity_count": len(states),
+                    "domain_counts": dict(sorted(domains_cnt.items(), key=lambda x: -x[1])),
+                    "service_domain_count": len(svc_summary),
+                    "services": svc_summary,
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":

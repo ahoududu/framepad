@@ -276,6 +276,10 @@ fun DashboardScreen(
   onSetHaosEntitySwitch: (String, Boolean, String) -> Unit = { _, _, _ -> },
   onSetHaosWaterHeaterTemp: (String, Double) -> Unit = { _, _ -> },
   onSetHaosWaterHeaterMode: (String, String) -> Unit = { _, _ -> },
+  onCallHaosDomainService: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+  onSyncHaosSchemaNow: () -> Unit = {},
+  onTeachHaosDeviceCategory: (String, String?, String) -> Unit = { _, _, _ -> },
+  onTeachHaosRoleBinding: (String, String?, String) -> Unit = { _, _, _ -> },
   onPressHaosButton: (String, String) -> Unit,
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
@@ -828,6 +832,10 @@ fun DashboardScreen(
         onSetFanPercentage = onSetHaosFanPercentage,
         onSetWaterHeaterTemp = onSetHaosWaterHeaterTemp,
         onSetWaterHeaterMode = onSetHaosWaterHeaterMode,
+        onCallDomainService = onCallHaosDomainService,
+        onSyncHaosSchema = onSyncHaosSchemaNow,
+        onTeachDeviceCategory = onTeachHaosDeviceCategory,
+        onTeachRoleBinding = onTeachHaosRoleBinding,
         onPressButton = onPressHaosButton,
         onBroadcastXiaoAi = onBroadcastXiaoAi,
         onExecuteXiaoAiDirective = onExecuteXiaoAiDirective,
@@ -5656,6 +5664,10 @@ private fun AppliancesDetailModal(
   onSetFanPercentage: (String, Int) -> Unit,
   onSetWaterHeaterTemp: (String, Double) -> Unit,
   onSetWaterHeaterMode: (String, String) -> Unit,
+  onCallDomainService: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+  onSyncHaosSchema: () -> Unit = {},
+  onTeachDeviceCategory: (String, String?, String) -> Unit = { _, _, _ -> },
+  onTeachRoleBinding: (String, String?, String) -> Unit = { _, _, _ -> },
   onPressButton: (String, String) -> Unit,
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
@@ -5673,7 +5685,7 @@ private fun AppliancesDetailModal(
   var selectedTab by remember(initialCategory) {
     val normalized = if (initialCategory == "security") "spaces" else initialCategory
     mutableStateOf(
-      if (normalized in listOf("spaces", "climate", "heater", "washer", "yuba", "kitchen_stove", "printer_env", "rules")) normalized else "spaces"
+      if (normalized in listOf("spaces", "climate", "heater", "washer", "yuba", "kitchen_stove", "printer_env", "discover", "rules")) normalized else "spaces"
     )
   }
   val haptic = LocalHapticFeedback.current
@@ -5725,6 +5737,7 @@ private fun AppliancesDetailModal(
             "yuba" to "♨ 卫生间浴霸",
             "kitchen_stove" to "🍳 净烟机 · 灶具",
             "printer_env" to "📷 摄像 · 打印 · 插座",
+            "discover" to "🧠 插件 · 自学习 (${haosData?.discoveredDevices?.size ?: 0})",
             "rules" to "🎙 小爱 · 情景 (${rules.count { it.enabled }})"
           )
           tabs.forEach { (key, label) ->
@@ -5781,6 +5794,7 @@ private fun AppliancesDetailModal(
               )
               "washer" -> WasherDetailTab(
                 entities = entitiesMap["washer"].orEmpty(),
+                resolvedRoles = haosData.resolvedRoles,
                 speakers = speakers,
                 allControllable = haosData.allControllable,
                 onToggleEntity = onToggleEntity,
@@ -5824,6 +5838,18 @@ private fun AppliancesDetailModal(
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetFanPercentage = onSetFanPercentage,
                 onTurnOffEntities = onTurnOffEntities
+              )
+              "discover" -> DiscoverAndLearnTab(
+                haosData = haosData,
+                onSyncSchema = onSyncHaosSchema,
+                onTeachCategory = onTeachDeviceCategory,
+                onTeachRole = onTeachRoleBinding,
+                onToggleEntity = onToggleEntity,
+                onSetEntitySwitch = onSetEntitySwitch,
+                onSetNumberDoubleValue = onSetNumberDoubleValue,
+                onSetSelectOption = onSetSelectOption,
+                onPressButton = onPressButton,
+                onCallDomainService = onCallDomainService
               )
               else -> ApplianceRulesTab(
                 haosData = haosData,
@@ -6036,6 +6062,7 @@ private fun HeaterDetailTab(
 @Composable
 private fun WasherDetailTab(
   entities: List<HaosRichEntity>,
+  resolvedRoles: Map<String, String> = emptyMap(),
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
   allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
   onToggleEntity: (String) -> Unit,
@@ -6047,14 +6074,19 @@ private fun WasherDetailTab(
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit
 ) {
   fun findEnd(suffix: String): HaosRichEntity? = entities.firstOrNull { it.entityId.endsWith(suffix, ignoreCase = true) }
-  val runStatus = findEnd("_run_status") ?: findEnd("_washer")
-  val leftTime = findEnd("_left_time")
+  fun findRole(roleKey: String, vararg suffixes: String): HaosRichEntity? {
+    val bound = resolvedRoles[roleKey]
+    if (!bound.isNullOrBlank()) entities.firstOrNull { it.entityId == bound }?.let { return it }
+    return suffixes.firstNotNullOfOrNull { s -> findEnd(s) }
+  }
+  val runStatus = findRole("washer.run_status", "_run_status", "_washer")
+  val leftTime = findRole("washer.left_time", "_left_time", "_remaining_time")
   val doorState = findEnd("_door_state")
-  val powerSw = findEnd("_switch_status")
-  val startBtn = findEnd("_start_wash")
-  val pauseBtn = findEnd("_pause")
+  val powerSw = findRole("washer.power", "_switch_status", "_on")
+  val startBtn = findRole("washer.start", "_start_wash")
+  val pauseBtn = findRole("washer.pause", "_pause")
   val stopBtn = findEnd("_stop_washing")
-  val modeSel = findEnd("_mode")
+  val modeSel = findRole("washer.mode", "_mode")
 
   Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -7200,23 +7232,35 @@ private fun CustomApplianceRuleBuilderCard(
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit
 ) {
   val entMap = haosData.applianceEntities
-  val washerLeft = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_left_time") }
-  val washerStatus = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_run_status") }
-  val washerPause = entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_pause") }
-  val heaterOut = entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_outwatertemp") }
-  val heaterPower = entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_onoffstatus") }
+  val roles = haosData.resolvedRoles
+  val washerLeft = roles["washer.left_time"]?.let { eid -> entMap["washer"].orEmpty().firstOrNull { it.entityId == eid } }
+    ?: entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_left_time") }
+  val washerStatus = roles["washer.run_status"]?.let { eid -> entMap["washer"].orEmpty().firstOrNull { it.entityId == eid } }
+    ?: entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_run_status") }
+  val washerPause = roles["washer.pause"]?.let { eid -> entMap["washer"].orEmpty().firstOrNull { it.entityId == eid } }
+    ?: entMap["washer"].orEmpty().firstOrNull { it.entityId.endsWith("_pause") }
+  val heaterOut = roles["heater.out_temp"]?.let { eid -> entMap["heater"].orEmpty().firstOrNull { it.entityId == eid } }
+    ?: entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_outwatertemp") }
+  val heaterPower = roles["heater.power"]?.let { eid -> entMap["heater"].orEmpty().firstOrNull { it.entityId == eid } }
+    ?: entMap["heater"].orEmpty().firstOrNull { it.entityId.endsWith("_onoffstatus") }
   val yubaHeat = entMap["yuba"].orEmpty().firstOrNull { "heating" in it.entityId && "2" !in it.entityId }
   val kitchenPm = entMap["kitchen_stove"].orEmpty().firstOrNull { "pm2" in it.entityId.lowercase() }
-  val hoodSw = entMap["kitchen_stove"].orEmpty().firstOrNull { it.domain == "switch" && "_on_" in it.entityId }
+  val hoodSw = entMap["kitchen_stove"].orEmpty().firstOrNull { it.domain == "switch" && ("_on_" in it.entityId || "switch" in it.entityId) }
 
-  val watchCandidates = remember(haosData.applianceEntities) {
-    listOfNotNull(
+  val watchCandidates = remember(haosData.applianceEntities, haosData.resolvedRoles, haosData.selectableCatalog) {
+    val core = listOfNotNull(
       washerLeft?.let { it.entityId to "🧺 洗衣机剩余时间 (分)" },
       washerStatus?.let { it.entityId to "🧺 洗衣机运行状态" },
       heaterOut?.let { it.entityId to "🔥 热水器出水温度 (°C)" },
       kitchenPm?.let { it.entityId to "🍳 厨房 PM2.5" },
       entMap["yuba"].orEmpty().firstOrNull { "temperature" in it.entityId }?.let { it.entityId to "♨ 浴室温度 (°C)" }
     )
+    val dynamicExtra = haosData.discoveredDevices
+      .flatMap { it.entities }
+      .filter { it.domain in setOf("sensor", "binary_sensor", "number") && it.entityId !in core.map { c -> c.first } }
+      .take(15)
+      .map { it.entityId to "🔌 ${it.friendlyName.take(14)}" }
+    core + dynamicExtra
   }
   val actionCandidates = remember(haosData.applianceEntities) {
     listOfNotNull(
@@ -7366,6 +7410,233 @@ private fun CustomApplianceRuleBuilderCard(
                 )
               }
             ) { Text("创建联动", fontSize = 11.sp) }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DiscoverAndLearnTab(
+  haosData: HaosOverview,
+  onSyncSchema: () -> Unit,
+  onTeachCategory: (String, String?, String) -> Unit,
+  onTeachRole: (String, String?, String) -> Unit,
+  onToggleEntity: (String) -> Unit,
+  onSetEntitySwitch: (String, Boolean, String) -> Unit,
+  onSetNumberDoubleValue: (String, Double, String) -> Unit,
+  onSetSelectOption: (String, String, String) -> Unit,
+  onPressButton: (String, String) -> Unit,
+  onCallDomainService: (String, String, String, String) -> Unit
+) {
+  var searchQuery by remember { mutableStateOf("") }
+  var selectedCat by remember { mutableStateOf("ALL") }
+  var selectedPlatform by remember { mutableStateOf<String?>(null) }
+  var expandedDeviceKey by remember { mutableStateOf<String?>(null) }
+
+  val categoryOptions = listOf(
+    "heater" to "🔥 热水器",
+    "washer" to "🧺 洗衣机",
+    "yuba" to "♨ 浴霸",
+    "kitchen_stove" to "🍳 净烟/灶具",
+    "printer_env" to "🖨 打印/空净",
+    "climate" to "🌡 空调",
+    "cover_vacuum" to "🤖 扫地/窗帘",
+    "plugs" to "🔌 插座",
+    "xiaoai_ctrl" to "🎙 小爱",
+    "security_cam" to "📷 安防",
+    "ups" to "🔋 UPS",
+    "other" to "🧩 其他新设备"
+  )
+  val catLabelMap = remember { categoryOptions.toMap() }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = Color(0xFF102036),
+    border = BorderStroke(0.9.dp, AccentBlue.copy(alpha = 0.45f)),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("🧠 HAOS 插件自发现与跨平台自学习引擎", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+          Text(
+            "已自动同步 ${haosData.discoveredDevices.size} 台设备 · ${haosData.platformCounts.size} 个 HAOS 插件 · ${haosData.serviceDomains.size} 个服务域",
+            fontSize = 11.sp,
+            color = TextMuted
+          )
+        }
+        Button(onClick = onSyncSchema) {
+          Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("同步字段", fontSize = 11.sp)
+        }
+      }
+
+      if (haosData.platformCounts.isNotEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          FilterChip(
+            selected = selectedPlatform == null,
+            onClick = { selectedPlatform = null },
+            label = { Text("全部插件", fontSize = 10.sp) }
+          )
+          haosData.platformCounts.entries.take(14).forEach { (plat, cnt) ->
+            FilterChip(
+              selected = selectedPlatform == plat,
+              onClick = { selectedPlatform = if (selectedPlatform == plat) null else plat },
+              label = { Text("$plat ($cnt)", fontSize = 10.sp) }
+            )
+          }
+        }
+      }
+
+      OutlinedTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        placeholder = { Text("搜索设备名、厂商、型号、插件或实体（换插件后点任意设备即可教它归类）", fontSize = 11.sp) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+      )
+
+      Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        FilterChip(selected = selectedCat == "ALL", onClick = { selectedCat = "ALL" }, label = { Text("全部", fontSize = 11.sp) })
+        categoryOptions.forEach { (k, lbl) ->
+          val cnt = haosData.discoveredDevices.count { it.inferredCategory == k }
+          if (cnt > 0) {
+            FilterChip(selected = selectedCat == k, onClick = { selectedCat = k }, label = { Text("$lbl ($cnt)", fontSize = 11.sp) })
+          }
+        }
+      }
+    }
+  }
+
+  val q = searchQuery.trim().lowercase()
+  val filtered = remember(haosData.discoveredDevices, selectedCat, selectedPlatform, q) {
+    haosData.discoveredDevices.filter { dev ->
+      val catOk = selectedCat == "ALL" || dev.inferredCategory == selectedCat
+      val platOk = selectedPlatform == null || selectedPlatform in dev.platforms
+      val textOk = q.isEmpty() ||
+        q in dev.name.lowercase() ||
+        q in dev.manufacturer.lowercase() ||
+        q in dev.model.lowercase() ||
+        (dev.areaName != null && q in dev.areaName.lowercase()) ||
+        dev.platforms.any { q in it.lowercase() } ||
+        dev.entities.any { q in it.entityId.lowercase() || q in it.friendlyName.lowercase() }
+      catOk && platOk && textOk
+    }
+  }
+
+  filtered.take(40).forEach { dev ->
+    val isExpanded = expandedDeviceKey == dev.deviceKey
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = Color(0xFF121C30),
+      border = BorderStroke(if (isExpanded) 1.dp else 0.7.dp, if (dev.isUserTaught) AccentGreen.copy(alpha = 0.7f) else if (isExpanded) AccentBlue else CardBorder),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .clickable { expandedDeviceKey = if (isExpanded) null else dev.deviceKey }
+    ) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
+            Text("$areaTag${dev.name}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            val meta = listOfNotNull(
+              dev.platforms.joinToString("/").takeIf { it.isNotBlank() },
+              dev.manufacturer.takeIf { it.isNotBlank() },
+              dev.model.takeIf { it.isNotBlank() },
+              "${dev.entities.size} 实体"
+            ).joinToString(" · ")
+            Text(meta, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (dev.isUserTaught) AccentGreen.copy(alpha = 0.18f) else AccentBlue.copy(alpha = 0.14f),
+            border = BorderStroke(0.6.dp, if (dev.isUserTaught) AccentGreen else AccentBlue.copy(alpha = 0.5f))
+          ) {
+            val tagTxt = (if (dev.isUserTaught) "✅ " else "") + (catLabelMap[dev.inferredCategory] ?: dev.inferredCategory)
+            Text(tagTxt, fontSize = 10.sp, color = if (dev.isUserTaught) AccentGreen else AccentBlue, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+          }
+        }
+
+        if (isExpanded) {
+          Text("🏷 教它归类到专属面板（免发版本立即生效且同步全屋平板）：", fontSize = 11.sp, color = AccentAmber, fontWeight = FontWeight.SemiBold)
+          Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            categoryOptions.filter { it.first != "other" }.forEach { (catKey, catLbl) ->
+              FilterChip(
+                selected = dev.inferredCategory == catKey,
+                onClick = { onTeachCategory(dev.deviceKey, catKey, dev.name) },
+                label = { Text(catLbl, fontSize = 10.sp) }
+              )
+            }
+            if (dev.isUserTaught) {
+              FilterChip(
+                selected = false,
+                onClick = { onTeachCategory(dev.deviceKey, null, dev.name) },
+                label = { Text("↩ 恢复自动 (${dev.autoCategory})", fontSize = 10.sp) }
+              )
+            }
+            FilterChip(
+              selected = false,
+              onClick = { onTeachCategory(dev.deviceKey, "ignored", dev.name) },
+              label = { Text("🚫 忽略隐藏", fontSize = 10.sp) }
+            )
+          }
+
+          dev.entities.take(30).forEach { ent ->
+            when (ent.domain) {
+              "switch", "light" -> RichSwitchRow(ent, dev.name, onSetEntitySwitch)
+              "number" -> RichNumberSliderRow(ent, dev.name, onSetNumberDoubleValue)
+              "select" -> RichSelectRowCard(entity = ent, onSelect = { opt -> onSetSelectOption(ent.entityId, opt, ent.friendlyName) })
+              "button" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ent.friendlyName, fontSize = 12.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  if (dev.inferredCategory == "washer") {
+                    OutlinedButton(onClick = { onTeachRole("washer.pause", ent.entityId, "洗衣机暂停键") }) { Text("📌 设暂停键", fontSize = 10.sp) }
+                    OutlinedButton(onClick = { onTeachRole("washer.start", ent.entityId, "洗衣机开始键") }) { Text("📌 设开始键", fontSize = 10.sp) }
+                  }
+                  OutlinedButton(onClick = { onPressButton(ent.entityId, ent.friendlyName) }) { Text("执行", fontSize = 11.sp) }
+                }
+              }
+              "vacuum" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("🤖 ${ent.friendlyName} (${ent.state})", fontSize = 12.sp, color = AccentGreen, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "vacuum", "start", "开始清扫") }) { Text("▶ 清扫", fontSize = 10.sp) }
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "vacuum", "pause", "暂停清扫") }) { Text("⏸", fontSize = 10.sp) }
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "vacuum", "return_to_base", "回充") }) { Text("🏠 回充", fontSize = 10.sp) }
+                }
+              }
+              "cover" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("🪟 ${ent.friendlyName} (${ent.state})", fontSize = 12.sp, color = AccentBlue, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "cover", "open_cover", "打开 ${ent.friendlyName}") }) { Text("开", fontSize = 10.sp) }
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "cover", "stop_cover", "暂停 ${ent.friendlyName}") }) { Text("停", fontSize = 10.sp) }
+                  OutlinedButton(onClick = { onCallDomainService(ent.entityId, "cover", "close_cover", "关闭 ${ent.friendlyName}") }) { Text("关", fontSize = 10.sp) }
+                }
+              }
+              "lock" -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("🔐 ${ent.friendlyName} (${ent.state})", fontSize = 12.sp, color = AccentAmber, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { onToggleEntity(ent.entityId) }) { Text(if (ent.state.equals("locked", true)) "解锁" else "上锁", fontSize = 10.sp) }
+              }
+              else -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("${ent.friendlyName} (${ent.domain})", fontSize = 11.sp, color = TextMuted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text("${ent.state}${ent.unit}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                  if (dev.inferredCategory == "washer" && ent.domain == "sensor") {
+                    OutlinedButton(onClick = { onTeachRole("washer.left_time", ent.entityId, "洗衣剩余时间") }) { Text("📌 剩时", fontSize = 9.sp) }
+                    OutlinedButton(onClick = { onTeachRole("washer.run_status", ent.entityId, "洗衣状态") }) { Text("📌 状态", fontSize = 9.sp) }
+                  } else if (dev.inferredCategory == "heater" && ent.domain == "sensor") {
+                    OutlinedButton(onClick = { onTeachRole("heater.out_temp", ent.entityId, "热水出水温度") }) { Text("📌 出水温", fontSize = 9.sp) }
+                  }
+                }
+              }
+            }
           }
         }
       }

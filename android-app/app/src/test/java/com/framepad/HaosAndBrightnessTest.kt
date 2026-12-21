@@ -350,4 +350,56 @@ class HaosAndBrightnessTest {
     assertTrue(url72.contains("end_time="))
     assertTrue(url72.contains("minimal_response"))
   }
+
+  @Test
+  fun `auto-discovers brand-new haos plugins semantically and applies user-taught schema`() {
+    val statesJson = """
+      [
+        {"entity_id":"sensor.midea_washer_remain_min","state":"17","attributes":{"friendly_name":"美的洗衣机 剩余时间","unit_of_measurement":"min"}},
+        {"entity_id":"sensor.midea_washer_state","state":"washing","attributes":{"friendly_name":"美的洗衣机 状态"}},
+        {"entity_id":"button.midea_washer_hold","state":"unknown","attributes":{"friendly_name":"美的洗衣机 暂停"}},
+        {"entity_id":"vacuum.roborock_s8_robot","state":"docked","attributes":{"friendly_name":"石头扫拖机器人"}},
+        {"entity_id":"switch.tuya_mystery_device_sw","state":"on","attributes":{"friendly_name":"卧室神秘新设备"}}
+      ]
+    """.trimIndent()
+    val devicesJson = """
+      [
+        {"id":"dev_midea_1","name":"美的滚筒洗衣机","manufacturer":"Midea","model":"MG100"},
+        {"id":"dev_roborock_1","name":"石头 S8","manufacturer":"Roborock","model":"S8"},
+        {"id":"dev_tuya_1","name":"卧室神秘新设备","manufacturer":"Tuya","model":"TY-01"}
+      ]
+    """.trimIndent()
+    val entityRegJson = """
+      [
+        {"entity_id":"sensor.midea_washer_remain_min","device_id":"dev_midea_1","platform":"midea_ac_lan"},
+        {"entity_id":"sensor.midea_washer_state","device_id":"dev_midea_1","platform":"midea_ac_lan"},
+        {"entity_id":"button.midea_washer_hold","device_id":"dev_midea_1","platform":"midea_ac_lan"},
+        {"entity_id":"vacuum.roborock_s8_robot","device_id":"dev_roborock_1","platform":"roborock"},
+        {"entity_id":"switch.tuya_mystery_device_sw","device_id":"dev_tuya_1","platform":"tuya"}
+      ]
+    """.trimIndent()
+    val learnedJson = """
+      {
+        "deviceCategoryOverrides": { "dev_tuya_1": "yuba" },
+        "roleBindings": { "washer.left_time": "sensor.midea_washer_remain_min", "washer.run_status": "sensor.midea_washer_state", "washer.pause": "button.midea_washer_hold" }
+      }
+    """.trimIndent()
+
+    val client = HaosClient()
+    val ov = client.buildSnapshotForTest(
+      statesJson = statesJson,
+      config = HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "", "", "{}", learnedJson),
+      devicesJson = devicesJson,
+      entityRegJson = entityRegJson
+    )
+    assertTrue(ov.platformCounts.containsKey("midea_ac_lan"))
+    assertTrue(ov.platformCounts.containsKey("roborock"))
+    val washer = ov.appliances?.items?.firstOrNull { it.category == "washer" }
+    assertTrue(washer != null && washer.isActive && "17 分钟" in washer.detailText)
+    assertEquals("button.midea_washer_hold", washer?.pauseButtonEntityId)
+    val tuyaDev = ov.discoveredDevices.first { it.deviceKey == "dev_tuya_1" }
+    assertTrue(tuyaDev.isUserTaught)
+    assertEquals("yuba", tuyaDev.inferredCategory)
+    assertTrue(ov.applianceEntities["yuba"]?.any { it.entityId == "switch.tuya_mystery_device_sw" } == true)
+  }
 }

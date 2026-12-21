@@ -241,6 +241,7 @@ class ServerSyncClient(
       customEventsJson = remote.customEventsJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.customEventsJson,
       applianceRulesJson = remote.applianceRulesJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.applianceRulesJson,
       powerTopologyJson = remote.powerTopologyJson.takeIf { it.isNotBlank() && it != "{}" } ?: local.powerTopologyJson,
+      haosLearnedSchemaJson = remote.haosLearnedSchemaJson.takeIf { it.isNotBlank() && it != "{}" } ?: local.haosLearnedSchemaJson,
       serverSyncEnabled = local.serverSyncEnabled || remote.serverSyncEnabled,
       serverSyncUrl = local.serverSyncUrl.ifBlank { remote.serverSyncUrl },
       serverDeviceId = local.serverDeviceId.ifBlank { remote.serverDeviceId },

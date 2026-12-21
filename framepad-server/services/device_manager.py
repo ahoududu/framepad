@@ -74,7 +74,7 @@ STR_KEYS = {
     "photoSourceUrl", "photoUsername", "photoPassword", "photoHiddenUrlsJson", "photoFavoritesJson",
     "photoFilterText", "icsUrl", "customEventsJson", "applianceRulesJson", "haosBaseUrl", "haosToken", "haosEntityIds",
     "haosTempEntityId", "haosHumidityEntityId", "haosOutdoorTempEntityId", "haosWeatherEntityId",
-    "haosOccupancyEntityId", "haosDoorbellEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "powerTopologyJson", "stackedWidgetOrderCsv",
+    "haosOccupancyEntityId", "haosDoorbellEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "powerTopologyJson", "haosLearnedSchemaJson", "stackedWidgetOrderCsv",
     "floatingTopLeftCsv", "floatingTopRightCsv", "floatingBottomLeftCsv", "floatingBottomRightCsv",
     "serverSyncUrl", "serverDeviceId", "serverSyncToken",
 }

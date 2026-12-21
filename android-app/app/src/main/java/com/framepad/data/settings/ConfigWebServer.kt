@@ -191,6 +191,7 @@ class ConfigWebServer(
           haosChargerSwitchId = params["haosChargerSwitchId"] ?: cur.haosChargerSwitchId,
           haosFloorplanYaml = params["haosFloorplanYaml"] ?: cur.haosFloorplanYaml,
           powerTopologyJson = params["powerTopologyJson"]?.takeIf { it.isNotBlank() } ?: cur.powerTopologyJson,
+          haosLearnedSchemaJson = params["haosLearnedSchemaJson"]?.takeIf { it.isNotBlank() } ?: cur.haosLearnedSchemaJson,
           autoBrightnessSchedule = params["autoBrightnessSchedule"] == "on",
           autoNightUnoccupiedMinutes = params["autoNightUnoccupiedMinutes"]?.toIntOrNull() ?: cur.autoNightUnoccupiedMinutes,
           batteryProtectionEnabled = params["batteryProtectionEnabled"] == "on",
@@ -520,6 +521,7 @@ class ConfigWebServer(
           <label><input type='checkbox' name='haosProactiveAlerts' $alertsChecked> 启用家居主动播报告警横幅</label>
           <label>全屋灯光户型图 YAML（HA picture-elements）</label><textarea name='haosFloorplanYaml' rows='4' style='width:100%;padding:8px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;box-sizing:border-box;margin-top:4px'>${esc(cfg.haosFloorplanYaml)}</textarea>
           <label>全屋功率拓扑防重复规则 JSON</label><input type='text' name='powerTopologyJson' value='${esc(cfg.powerTopologyJson)}'>
+          <label>HAOS 插件自学习标注字典 JSON</label><input type='text' name='haosLearnedSchemaJson' value='${esc(cfg.haosLearnedSchemaJson)}'>
           <div class='row'><div><label>CPU 告警 %</label><input type='number' name='cpuAlertThresholdPct' value='${cfg.cpuAlertThresholdPct}'></div>
           <div><label>温度告警 °C</label><input type='number' name='tempAlertThresholdC' value='${cfg.tempAlertThresholdC}'></div>
           <div><label>磁盘告警 %</label><input type='number' name='diskAlertThresholdPct' value='${cfg.diskAlertThresholdPct}'></div></div>

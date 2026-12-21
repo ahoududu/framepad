@@ -210,6 +210,25 @@ data class HaosSpaceZone(
   val activeDeviceCount: Int = 0
 )
 
+@Serializable
+data class LearnedHaosSchema(
+  val deviceCategoryOverrides: Map<String, String> = emptyMap(),
+  val roleBindings: Map<String, String> = emptyMap()
+)
+
+data class HaosDiscoveredDevice(
+  val deviceKey: String,
+  val name: String,
+  val manufacturer: String = "",
+  val model: String = "",
+  val areaName: String? = null,
+  val platforms: List<String> = emptyList(),
+  val inferredCategory: String,
+  val autoCategory: String,
+  val isUserTaught: Boolean = false,
+  val entities: List<HaosRichEntity> = emptyList()
+)
+
 data class HaosOverview(
   val indoorTempC: String? = null,
   val indoorHumidityPct: String? = null,
@@ -233,7 +252,11 @@ data class HaosOverview(
   val cameras: List<HaosControlEntity> = emptyList(),
   val selectableCatalog: List<HaosSelectableEntity> = emptyList(),
   val entityStates: Map<String, String> = emptyMap(),
-  val totalEntityCount: Int = 0
+  val totalEntityCount: Int = 0,
+  val discoveredDevices: List<HaosDiscoveredDevice> = emptyList(),
+  val platformCounts: Map<String, Int> = emptyMap(),
+  val serviceDomains: Map<String, List<String>> = emptyMap(),
+  val resolvedRoles: Map<String, String> = emptyMap()
 ) {
   fun candidatesFor(category: HaosPickerCategory): List<HaosSelectableEntity> = when (category) {
     HaosPickerCategory.TEMPERATURE -> selectableCatalog.filter {
@@ -370,14 +393,21 @@ internal data class HaosAreaDto(
 @Serializable
 internal data class HaosDeviceDto(
   val id: String = "",
-  @SerialName("area_id") val areaId: String? = null
+  @SerialName("area_id") val areaId: String? = null,
+  val name: String? = null,
+  @SerialName("name_by_user") val nameByUser: String? = null,
+  val manufacturer: String? = null,
+  val model: String? = null
 )
 
 @Serializable
 internal data class HaosEntityRegistryDto(
   @SerialName("entity_id") val entityId: String = "",
   @SerialName("device_id") val deviceId: String? = null,
-  @SerialName("area_id") val areaId: String? = null
+  @SerialName("area_id") val areaId: String? = null,
+  val platform: String? = null,
+  @SerialName("entity_category") val entityCategory: String? = null,
+  @SerialName("translation_key") val translationKey: String? = null
 )
 
 data class TempPoint(
