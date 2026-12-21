@@ -4846,6 +4846,7 @@ private fun TempHistoryModal(
     val hi = allTempVals.maxOrNull() ?: 30f
     kotlin.math.ceil((hi + 1.5f).toDouble()).toFloat().coerceAtLeast(minT + 4f)
   }
+  val activeHours = history?.hours ?: hours
   val nowMs = remember(history, inPts, outPts) {
     maxOf(
       inPts.lastOrNull()?.timestampMs ?: 0L,
@@ -4853,7 +4854,7 @@ private fun TempHistoryModal(
       System.currentTimeMillis()
     )
   }
-  val startMs = remember(nowMs, hours) { nowMs - hours * 3_600_000L }
+  val startMs = remember(nowMs, activeHours) { nowMs - activeHours * 3_600_000L }
 
   Dialog(
     onDismissRequest = onDismiss,
@@ -4874,7 +4875,7 @@ private fun TempHistoryModal(
           .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        // Header row
+        // Header row (split cleanly into title + scrollable range bar so 48h/72h/close never overflow)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -4882,28 +4883,34 @@ private fun TempHistoryModal(
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.Thermostat, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
-            Text("室内外温湿度变化曲线", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("室内外温湿度变化曲线 (${activeHours}h)", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             if (isLoading) {
               CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentBlue)
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf(6, 24, 48, 72).forEach { h ->
-              FilterChip(
-                selected = hours == h,
-                onClick = { hours = h },
-                label = { Text("${h}h", fontSize = 11.sp) }
-              )
-            }
-            if (humPts.isNotEmpty()) {
-              FilterChip(
-                selected = showHumidityOverlay,
-                onClick = { showHumidityOverlay = !showHumidityOverlay },
-                label = { Text("湿度%", fontSize = 11.sp) }
-              )
-            }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { onLoadRange(hours) }) { Text("刷新") }
             TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        }
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+          listOf(6, 24, 48, 72).forEach { h ->
+            FilterChip(
+              selected = hours == h,
+              onClick = { hours = h },
+              label = { Text("${h}h", fontSize = 11.sp) }
+            )
+          }
+          if (humPts.isNotEmpty()) {
+            FilterChip(
+              selected = showHumidityOverlay,
+              onClick = { showHumidityOverlay = !showHumidityOverlay },
+              label = { Text("湿度%", fontSize = 11.sp) }
+            )
           }
         }
 
@@ -4980,8 +4987,8 @@ private fun TempHistoryModal(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Legend & Scrub readout
             val timeFmt = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA) }
-            val tickFmt = remember(hours) {
-              DateTimeFormatter.ofPattern(if (hours <= 24) "HH:mm" else "MM-dd HH", Locale.CHINA)
+            val tickFmt = remember(activeHours) {
+              DateTimeFormatter.ofPattern(if (activeHours <= 24) "HH:mm" else "MM/dd HH:mm", Locale.CHINA)
             }
             val scrubTs = scrubFrac?.let { f -> startMs + ((nowMs - startMs) * f).toLong() }
             val scrubIn = scrubTs?.let { nearestTempAt(inPts, it) }

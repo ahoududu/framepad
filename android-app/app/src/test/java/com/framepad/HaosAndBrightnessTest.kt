@@ -338,5 +338,9 @@ class HaosAndBrightnessTest {
     val pve = energy.powerDevices.first { "958201458" in it.entityId }
     assertEquals("小阳台供电", pve.parentName)
     assertFalse(pve.countsTowardTotal)
+
+    val url72 = client.buildHistoryUrl("http://10.1.1.21:8123", listOf("sensor.in_t", "sensor.out_t"), 72)
+    assertTrue(url72.contains("end_time="))
+    assertTrue(url72.contains("minimal_response"))
   }
 }

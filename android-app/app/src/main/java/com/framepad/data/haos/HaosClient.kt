@@ -38,6 +38,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -562,13 +563,12 @@ class HaosClient(
     }
 
     val clampedHours = hours.coerceIn(1, 72)
-    val startIso = OffsetDateTime.now(ZoneOffset.UTC)
-      .minusHours(clampedHours.toLong())
-      .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-    val filterParam = URLEncoder.encode(entityIds.joinToString(","), "UTF-8")
-    val url = "$cleanBase/api/history/period/$startIso?filter_entity_id=$filterParam&minimal_response&no_attributes"
+    val nowUtc = OffsetDateTime.now(ZoneOffset.UTC)
+    val url = buildHistoryUrl(cleanBase, entityIds, clampedHours, nowUtc)
 
-    val client = HttpClientFactory.createClient(trustSelfSigned = true)
+    val client = HttpClientFactory.createClient(trustSelfSigned = true).newBuilder()
+      .readTimeout(25, TimeUnit.SECONDS)
+      .build()
     runCatching {
       val req = Request.Builder()
         .url(url)
@@ -585,16 +585,30 @@ class HaosClient(
         HaosTempHistoryData(
           hours = clampedHours,
           indoorLabel = inLabel,
-          indoorPoints = downsamplePoints(inPts, 180),
+          indoorPoints = downsamplePoints(inPts, 240),
           outdoorLabel = outLabel,
-          outdoorPoints = downsamplePoints(outPts, 180),
+          outdoorPoints = downsamplePoints(outPts, 240),
           humidityLabel = humLabel,
-          humidityPoints = downsamplePoints(humPts, 180)
+          humidityPoints = downsamplePoints(humPts, 240)
         )
       }
     }.getOrElse { err ->
       HaosTempHistoryData(hours = clampedHours, errorMessage = err.message ?: "读取 HAOS 历史数据失败")
     }
+  }
+
+  internal fun buildHistoryUrl(
+    cleanBase: String,
+    entityIds: List<String>,
+    hours: Int,
+    nowUtc: OffsetDateTime = OffsetDateTime.now(ZoneOffset.UTC)
+  ): String {
+    val startIso = nowUtc.minusHours(hours.toLong()).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    val endIso = nowUtc.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    val startEnc = URLEncoder.encode(startIso, "UTF-8")
+    val endEnc = URLEncoder.encode(endIso, "UTF-8")
+    val filterParam = URLEncoder.encode(entityIds.joinToString(","), "UTF-8")
+    return "$cleanBase/api/history/period/$startEnc?end_time=$endEnc&filter_entity_id=$filterParam&minimal_response&no_attributes"
   }
 
   private fun resolveHistoryEntityId(configuredId: String, deviceClass: String, preferOutdoor: Boolean): String? {
