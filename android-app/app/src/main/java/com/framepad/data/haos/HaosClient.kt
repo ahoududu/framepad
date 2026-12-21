@@ -1655,17 +1655,30 @@ class HaosClient(
       )
     }
 
-    // Home Network & Rain/Window cross-check
+    // Home Network (prefer active WAN router like iKuai or taught monitor when pfSense acts as bypass LAN gateway)
+    val roleNet = resolvedRoles["network.wan_monitor"]?.let { validState(it) }
+    val ikuaiWanIp = findActiveBySuffix("ikuai_wan_ip")
+    val ikuaiWanUp = ikuaiWanIp?.state?.let { '.' in it && it != "0.0.0.0" } == true
     val wanStatus = findActiveBySuffix("_wan_status_2") ?: findActiveBySuffix("_wan_status")
     val lanGw = findActiveBySuffix("_langw_status_2") ?: findActiveBySuffix("_langw2_status_2")
-    val netOk = (wanStatus == null || wanStatus.state.equals("up", true) || wanStatus.state.equals("online", true)) &&
-      (lanGw == null || lanGw.state.equals("online", true) || lanGw.state.equals("up", true))
-    val netTxt = if (wanStatus != null || lanGw != null) {
-      listOfNotNull(
+    val lanGwOk = lanGw == null || lanGw.state.equals("online", true) || lanGw.state.equals("up", true)
+    val netOk = when {
+      roleNet != null -> ('.' in roleNet.state && roleNet.state != "0.0.0.0") || roleNet.state.equals("up", true) || roleNet.state.equals("online", true) || roleNet.state.equals("on", true)
+      ikuaiWanIp != null -> ikuaiWanUp && lanGwOk
+      else -> (wanStatus == null || wanStatus.state.equals("up", true) || wanStatus.state.equals("online", true)) && lanGwOk
+    }
+    val netTxt = when {
+      roleNet != null -> "${roleNet.attributes.str("friendly_name") ?: "WAN"} ${roleNet.state}"
+      ikuaiWanIp != null -> listOfNotNull(
+        "iKuai ${ikuaiWanIp.state}",
+        lanGw?.let { "网关 ${it.state}" }
+      ).joinToString(" · ")
+      wanStatus != null || lanGw != null -> listOfNotNull(
         wanStatus?.let { "WAN ${it.state}" },
         lanGw?.let { "网关 ${it.state}" }
       ).joinToString(" · ")
-    } else null
+      else -> null
+    }
 
     val rainHit = stateMap.values.any { dto ->
       val fn = dto.attributes.str("friendly_name").orEmpty()

@@ -6519,6 +6519,15 @@ private fun SpaceAndSecurityTab(
       modifier = Modifier.weight(1f)
     )
   }
+  ap?.networkStatusText?.takeIf { it.isNotBlank() }?.let { netDetail ->
+    Text(
+      text = "🌐 路由实况：$netDetail",
+      fontSize = 11.sp,
+      color = if (ap.networkHealthy) AccentGreen else AccentAmber,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
+  }
 
   Text("全屋空间人在雷达与房间速览 (${haosData.spaceZones.size} 个空间)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
   if (haosData.spaceZones.isEmpty()) {

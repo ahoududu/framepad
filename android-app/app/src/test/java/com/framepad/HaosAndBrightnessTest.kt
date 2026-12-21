@@ -401,5 +401,19 @@ class HaosAndBrightnessTest {
     assertTrue(tuyaDev.isUserTaught)
     assertEquals("yuba", tuyaDev.inferredCategory)
     assertTrue(ov.applianceEntities["yuba"]?.any { it.entityId == "switch.tuya_mystery_device_sw" } == true)
+
+    val bypassRouterStates = """
+      [
+        {"entity_id":"sensor.ikuai_wan_ip","state":"153.101.189.193","attributes":{"friendly_name":"iKuai Wan_ip"}},
+        {"entity_id":"sensor.pfsense_interface_wan_status_2","state":"no carrier","attributes":{}},
+        {"entity_id":"sensor.pfsense_gateway_langw_status_2","state":"online","attributes":{}}
+      ]
+    """.trimIndent()
+    val netOv = client.buildSnapshotForTest(
+      bypassRouterStates,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "")
+    )
+    assertTrue(netOv.appliances?.networkHealthy == true)
+    assertTrue(netOv.appliances?.networkStatusText?.contains("153.101.189.193") == true)
   }
 }
