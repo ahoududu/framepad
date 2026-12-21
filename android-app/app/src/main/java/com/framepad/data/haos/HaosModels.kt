@@ -229,6 +229,35 @@ data class HaosDiscoveredDevice(
   val entities: List<HaosRichEntity> = emptyList()
 )
 
+data class HaosMediaPlayer(
+  val entityId: String,
+  val name: String,
+  val state: String,
+  val volumeLevel: Float? = null,
+  val isMuted: Boolean? = null,
+  val mediaTitle: String? = null,
+  val source: String? = null,
+  val sourceList: List<String> = emptyList(),
+  val areaName: String? = null
+)
+
+data class HaosRouterStats(
+  val routerName: String,
+  val wanIp: String? = null,
+  val wanUptime: String? = null,
+  val uploadRate: String? = null,
+  val downloadRate: String? = null,
+  val reconnectButtonId: String? = null,
+  val gateways: List<Triple<String, String, String>> = emptyList()
+)
+
+data class HaosLogEntry(
+  val whenIso: String,
+  val name: String,
+  val message: String,
+  val entityId: String = ""
+)
+
 data class HaosOverview(
   val indoorTempC: String? = null,
   val indoorHumidityPct: String? = null,
@@ -256,7 +285,12 @@ data class HaosOverview(
   val discoveredDevices: List<HaosDiscoveredDevice> = emptyList(),
   val platformCounts: Map<String, Int> = emptyMap(),
   val serviceDomains: Map<String, List<String>> = emptyMap(),
-  val resolvedRoles: Map<String, String> = emptyMap()
+  val resolvedRoles: Map<String, String> = emptyMap(),
+  val mediaPlayers: List<HaosMediaPlayer> = emptyList(),
+  val haosScenesAndAutomations: List<HaosRichEntity> = emptyList(),
+  val notifyTargets: List<HaosControlEntity> = emptyList(),
+  val routerStats: HaosRouterStats? = null,
+  val hasAssist: Boolean = false
 ) {
   fun candidatesFor(category: HaosPickerCategory): List<HaosSelectableEntity> = when (category) {
     HaosPickerCategory.TEMPERATURE -> selectableCatalog.filter {

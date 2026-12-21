@@ -189,6 +189,8 @@ import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.ApplianceRuleAction
 import com.framepad.data.haos.FloorplanParser
 import com.framepad.data.haos.HaosEnergySummary
+import com.framepad.data.haos.HaosLogEntry
+import com.framepad.data.haos.HaosMediaPlayer
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosRichEntity
 import com.framepad.data.haos.HaosSpaceZone
@@ -277,6 +279,12 @@ fun DashboardScreen(
   onSetHaosWaterHeaterTemp: (String, Double) -> Unit = { _, _ -> },
   onSetHaosWaterHeaterMode: (String, String) -> Unit = { _, _ -> },
   onCallHaosDomainService: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+  onSetHaosMediaVolume: (String, Float) -> Unit = { _, _ -> },
+  onSendHaosMediaCommand: (String, String, String?) -> Unit = { _, _, _ -> },
+  onSendHaosNotify: (String, String) -> Unit = { _, _ -> },
+  onTriggerHaosSceneOrAutomation: (String, String) -> Unit = { _, _ -> },
+  onAskHaosAssist: (String) -> Unit = {},
+  onLoadHaosLogbook: () -> Unit = {},
   onSyncHaosSchemaNow: () -> Unit = {},
   onTeachHaosDeviceCategory: (String, String?, String) -> Unit = { _, _, _ -> },
   onTeachHaosRoleBinding: (String, String?, String) -> Unit = { _, _, _ -> },
@@ -825,6 +833,10 @@ fun DashboardScreen(
         initialCategory = selectedApplianceCategory,
         haosData = (state.haosState as? SourceState.Online)?.data,
         rules = state.applianceRules,
+        haosAssistReply = state.haosAssistReply,
+        isLoadingAssist = state.isLoadingAssist,
+        haosLogbook = state.haosLogbook,
+        isLoadingLogbook = state.isLoadingLogbook,
         onToggleEntity = onToggleHaosEntity,
         onSetEntitySwitch = onSetHaosEntitySwitch,
         onSetNumberDoubleValue = onSetHaosNumberDoubleValue,
@@ -833,6 +845,12 @@ fun DashboardScreen(
         onSetWaterHeaterTemp = onSetHaosWaterHeaterTemp,
         onSetWaterHeaterMode = onSetHaosWaterHeaterMode,
         onCallDomainService = onCallHaosDomainService,
+        onSetMediaVolume = onSetHaosMediaVolume,
+        onSendMediaCommand = onSendHaosMediaCommand,
+        onSendNotify = onSendHaosNotify,
+        onTriggerSceneOrAutomation = onTriggerHaosSceneOrAutomation,
+        onAskAssist = onAskHaosAssist,
+        onLoadLogbook = onLoadHaosLogbook,
         onSyncHaosSchema = onSyncHaosSchemaNow,
         onTeachDeviceCategory = onTeachHaosDeviceCategory,
         onTeachRoleBinding = onTeachHaosRoleBinding,
@@ -5657,6 +5675,10 @@ private fun AppliancesDetailModal(
   initialCategory: String,
   haosData: HaosOverview?,
   rules: List<ApplianceAutomationRule>,
+  haosAssistReply: String? = null,
+  isLoadingAssist: Boolean = false,
+  haosLogbook: List<HaosLogEntry> = emptyList(),
+  isLoadingLogbook: Boolean = false,
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetNumberDoubleValue: (String, Double, String) -> Unit,
@@ -5665,6 +5687,12 @@ private fun AppliancesDetailModal(
   onSetWaterHeaterTemp: (String, Double) -> Unit,
   onSetWaterHeaterMode: (String, String) -> Unit,
   onCallDomainService: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+  onSetMediaVolume: (String, Float) -> Unit = { _, _ -> },
+  onSendMediaCommand: (String, String, String?) -> Unit = { _, _, _ -> },
+  onSendNotify: (String, String) -> Unit = { _, _ -> },
+  onTriggerSceneOrAutomation: (String, String) -> Unit = { _, _ -> },
+  onAskAssist: (String) -> Unit = {},
+  onLoadLogbook: () -> Unit = {},
   onSyncHaosSchema: () -> Unit = {},
   onTeachDeviceCategory: (String, String?, String) -> Unit = { _, _, _ -> },
   onTeachRoleBinding: (String, String?, String) -> Unit = { _, _, _ -> },
@@ -5685,7 +5713,7 @@ private fun AppliancesDetailModal(
   var selectedTab by remember(initialCategory) {
     val normalized = if (initialCategory == "security") "spaces" else initialCategory
     mutableStateOf(
-      if (normalized in listOf("spaces", "climate", "heater", "washer", "yuba", "kitchen_stove", "printer_env", "discover", "rules")) normalized else "spaces"
+      if (normalized in listOf("spaces", "climate", "heater", "washer", "yuba", "kitchen_stove", "media_tv", "printer_env", "discover", "rules")) normalized else "spaces"
     )
   }
   val haptic = LocalHapticFeedback.current
@@ -5736,6 +5764,7 @@ private fun AppliancesDetailModal(
             "washer" to "🧺 洗衣机",
             "yuba" to "♨ 卫生间浴霸",
             "kitchen_stove" to "🍳 净烟机 · 灶具",
+            "media_tv" to "📺 电视 · 音箱 (${haosData?.mediaPlayers?.size ?: 0})",
             "printer_env" to "📷 摄像 · 打印 · 插座",
             "discover" to "🧠 插件 · 自学习 (${haosData?.discoveredDevices?.size ?: 0})",
             "rules" to "🎙 小爱 · 情景 (${rules.count { it.enabled }})"
@@ -5766,9 +5795,13 @@ private fun AppliancesDetailModal(
               "spaces", "security" -> SpaceAndSecurityTab(
                 haosData = haosData,
                 securityEntities = entitiesMap["security_cam"].orEmpty(),
+                haosLogbook = haosLogbook,
+                isLoadingLogbook = isLoadingLogbook,
                 onSetEntitySwitch = onSetEntitySwitch,
+                onPressButton = onPressButton,
                 onTurnOffEntities = onTurnOffEntities,
-                onBroadcastXiaoAi = onBroadcastXiaoAi
+                onBroadcastXiaoAi = onBroadcastXiaoAi,
+                onLoadLogbook = onLoadLogbook
               )
               "climate" -> ClimateGridTab(
                 haosData = haosData,
@@ -5828,6 +5861,13 @@ private fun AppliancesDetailModal(
                 onBroadcastXiaoAi = onBroadcastXiaoAi,
                 onAddRule = onAddRule
               )
+              "media_tv" -> MediaAndTvTab(
+                haosData = haosData,
+                onSetMediaVolume = onSetMediaVolume,
+                onSendMediaCommand = onSendMediaCommand,
+                onSendNotify = onSendNotify,
+                onPressButton = onPressButton
+              )
               "printer_env" -> PrinterEnvDetailTab(
                 haosData = haosData,
                 entities = entitiesMap["printer_env"].orEmpty(),
@@ -5856,12 +5896,16 @@ private fun AppliancesDetailModal(
                 rules = rules,
                 speakers = speakers,
                 xiaoaiCtrlEntities = entitiesMap["xiaoai_ctrl"].orEmpty(),
+                haosAssistReply = haosAssistReply,
+                isLoadingAssist = isLoadingAssist,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetWaterHeaterTemp = onSetWaterHeaterTemp,
                 onPressButton = onPressButton,
                 onTurnOffEntities = onTurnOffEntities,
                 onBroadcastXiaoAi = onBroadcastXiaoAi,
                 onExecuteXiaoAiDirective = onExecuteXiaoAiDirective,
+                onTriggerSceneOrAutomation = onTriggerSceneOrAutomation,
+                onAskAssist = onAskAssist,
                 onAddRule = onAddRule,
                 onUpdateRule = onUpdateRule,
                 onToggleRule = onToggleRule,
@@ -6468,9 +6512,13 @@ private fun KitchenStoveDetailTab(
 private fun SpaceAndSecurityTab(
   haosData: HaosOverview,
   securityEntities: List<HaosRichEntity>,
+  haosLogbook: List<HaosLogEntry> = emptyList(),
+  isLoadingLogbook: Boolean = false,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
+  onPressButton: (String, String) -> Unit = { _, _ -> },
   onTurnOffEntities: (List<String>, String) -> Unit,
-  onBroadcastXiaoAi: (List<String>, String) -> Unit
+  onBroadcastXiaoAi: (List<String>, String) -> Unit,
+  onLoadLogbook: () -> Unit = {}
 ) {
   val speakers = haosData.speakers.map { it.entityId }
   if (haosData.waterLeakAlerts.isNotEmpty()) {
@@ -6527,6 +6575,61 @@ private fun SpaceAndSecurityTab(
       maxLines = 1,
       overflow = TextOverflow.Ellipsis
     )
+  }
+
+  haosData.routerStats?.let { rs ->
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = Color(0xFF101D33),
+      border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.45f)),
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Outlined.Wifi, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+            Text(rs.routerName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          }
+          rs.reconnectButtonId?.let { btnId ->
+            OutlinedButton(onClick = { onPressButton(btnId, "重连爱快 WAN") }) {
+              Text("重连 WAN", fontSize = 11.sp, color = AccentAmber)
+            }
+          }
+        }
+        val wanMeta = listOfNotNull(
+          rs.wanIp?.let { "公网 $it" },
+          rs.wanUptime?.let { "在线 $it" },
+          rs.downloadRate?.let { "⬇ $it" },
+          rs.uploadRate?.let { "⬆ $it" }
+        ).joinToString(" · ")
+        if (wanMeta.isNotBlank()) {
+          Text(wanMeta, fontSize = 11.sp, color = TextMuted)
+        }
+        if (rs.gateways.isNotEmpty()) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            rs.gateways.forEach { (gwName, gwState, gwMetric) ->
+              val ok = gwState.equals("online", true) || gwState.equals("none", true)
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (ok) Color(0xFF0E2922) else Color(0xFF2B181A),
+                border = BorderStroke(0.6.dp, if (ok) AccentGreen.copy(alpha = 0.5f) else AccentRed.copy(alpha = 0.5f))
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                  Text("$gwName · ${if (ok) "在线" else gwState}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (ok) AccentGreen else AccentRed)
+                  if (gwMetric.isNotBlank()) {
+                    Text(gwMetric, fontSize = 10.sp, color = TextMuted)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   Text("全屋空间人在雷达与房间速览 (${haosData.spaceZones.size} 个空间)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
@@ -6622,6 +6725,56 @@ private fun SpaceAndSecurityTab(
               Text(s.friendlyName, fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
               Text(stText, fontSize = 11.sp, color = if (stText.startsWith("⚠")) AccentAmber else TextMuted)
             }
+          }
+        }
+      }
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = Color(0xFF121C30),
+    border = BorderStroke(0.7.dp, CardBorder),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("📜 全屋家居动态流水 (${haosLogbook.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+        OutlinedButton(enabled = !isLoadingLogbook, onClick = onLoadLogbook) {
+          if (isLoadingLogbook) {
+            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
+          } else {
+            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("拉取近 12h 记录", fontSize = 11.sp)
+          }
+        }
+      }
+      if (haosLogbook.isEmpty()) {
+        Text("点击右上角按钮即可从 HAOS Logbook 读取门锁、开关、传感器最近 12 小时触发历史。", fontSize = 11.sp, color = TextMuted)
+      } else {
+        haosLogbook.take(18).forEach { entry ->
+          val timeText = remember(entry.whenIso) {
+            try {
+              OffsetDateTime.parse(entry.whenIso)
+                .atZoneSameInstant(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("HH:mm:ss"))
+            } catch (_: Throwable) {
+              entry.whenIso.substringAfter('T', entry.whenIso).take(8)
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(timeText, fontSize = 10.sp, color = AccentBlue)
+            Text(entry.name, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(entry.message, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }
@@ -6855,17 +7008,212 @@ private fun PrinterEnvDetailTab(
 }
 
 @Composable
+private fun MediaAndTvTab(
+  haosData: HaosOverview,
+  onSetMediaVolume: (String, Float) -> Unit,
+  onSendMediaCommand: (String, String, String?) -> Unit,
+  onSendNotify: (String, String) -> Unit,
+  onPressButton: (String, String) -> Unit
+) {
+  val mediaPlayers = haosData.mediaPlayers
+  val notifyTargets = haosData.notifyTargets
+  val remotes = haosData.allControllable.filter { it.domain == "remote" && it.state != "unavailable" }
+  var selectedNotifyId by remember(notifyTargets) {
+    mutableStateOf(notifyTargets.firstOrNull()?.entityId.orEmpty())
+  }
+  var notifyText by remember { mutableStateOf("") }
+
+  Text("📺 红外电视 · 机顶盒 · 小爱音箱总控 (${mediaPlayers.size})", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+  if (mediaPlayers.isEmpty()) {
+    Text("暂未发现媒体播放器或红外电视实体。", fontSize = 12.sp, color = TextMuted)
+  } else {
+    mediaPlayers.forEach { mp ->
+      val isPlaying = mp.state.equals("playing", true) || mp.state.equals("on", true)
+      val isIrTv = mp.sourceList.isNotEmpty() || "miir" in mp.entityId || "电视" in mp.name
+      var draftVol by remember(mp.entityId, mp.volumeLevel) {
+        mutableFloatStateOf((mp.volumeLevel ?: 0.3f).coerceIn(0f, 1f))
+      }
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isPlaying) Color(0xFF10223A) else Color(0xFF121C30),
+        border = BorderStroke(0.8.dp, if (isPlaying) AccentBlue.copy(alpha = 0.6f) else CardBorder),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("${mp.areaName?.let { "[$it] " }.orEmpty()}${mp.name}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+              val sub = listOfNotNull(
+                mp.state,
+                mp.mediaTitle?.takeIf { it.isNotBlank() },
+                mp.source?.takeIf { it.isNotBlank() }?.let { "信源 $it" }
+              ).joinToString(" · ")
+              Text(sub, fontSize = 11.sp, color = if (isPlaying) AccentGreen else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              if (isIrTv) {
+                OutlinedButton(onClick = { onSendMediaCommand(mp.entityId, "turn_on", null) }) {
+                  Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                  Spacer(Modifier.width(3.dp))
+                  Text("电源", fontSize = 11.sp)
+                }
+              } else {
+                IconButton(onClick = { onSendMediaCommand(mp.entityId, "media_previous_track", null) }) {
+                  Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一首", tint = TextPrimary)
+                }
+                IconButton(onClick = { onSendMediaCommand(mp.entityId, "media_play_pause", null) }) {
+                  Icon(
+                    if (mp.state.equals("playing", true)) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = "播放暂停",
+                    tint = AccentBlue
+                  )
+                }
+                IconButton(onClick = { onSendMediaCommand(mp.entityId, "media_next_track", null) }) {
+                  Icon(Icons.Outlined.SkipNext, contentDescription = "下一首", tint = TextPrimary)
+                }
+              }
+            }
+          }
+
+          if (mp.volumeLevel != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              IconButton(onClick = {
+                val targetMuted = !(mp.isMuted ?: false)
+                onSendMediaCommand(mp.entityId, "volume_mute", targetMuted.toString())
+              }) {
+                Icon(
+                  if (mp.isMuted == true) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                  contentDescription = "静音切换",
+                  tint = if (mp.isMuted == true) AccentAmber else AccentBlue
+                )
+              }
+              Slider(
+                value = draftVol,
+                onValueChange = { draftVol = it },
+                onValueChangeFinished = { onSetMediaVolume(mp.entityId, draftVol) },
+                valueRange = 0f..1f,
+                modifier = Modifier.weight(1f)
+              )
+              Text("${(draftVol * 100).roundToInt()}%", fontSize = 11.sp, color = TextPrimary, modifier = Modifier.width(36.dp))
+            }
+          } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+              OutlinedButton(onClick = { onSendMediaCommand(mp.entityId, "volume_down", null) }) { Text("🔉 音量-", fontSize = 11.sp) }
+              OutlinedButton(onClick = { onSendMediaCommand(mp.entityId, "volume_up", null) }) { Text("🔊 音量+", fontSize = 11.sp) }
+              OutlinedButton(onClick = { onSendMediaCommand(mp.entityId, "volume_mute", "true") }) { Text("🔇 静音", fontSize = 11.sp) }
+              if (isIrTv) {
+                OutlinedButton(onClick = { onSendMediaCommand(mp.entityId, "turn_off", null) }) { Text("关机", fontSize = 11.sp, color = AccentAmber) }
+              }
+            }
+          }
+
+          if (mp.sourceList.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+              mp.sourceList.forEach { src ->
+                FilterChip(
+                  selected = mp.source == src,
+                  onClick = { onSendMediaCommand(mp.entityId, "select_source", src) },
+                  label = { Text(src, fontSize = 11.sp) }
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (remotes.isNotEmpty()) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = Color(0xFF121C30),
+      border = BorderStroke(0.7.dp, CardBorder),
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("📡 红外/蓝牙遥控器 (${remotes.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentPurple)
+        remotes.forEach { r ->
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("${r.areaName?.let { "[$it] " }.orEmpty()}${r.friendlyName}", fontSize = 12.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+            Text(r.state, fontSize = 11.sp, color = if (r.state.equals("on", true)) AccentGreen else TextMuted)
+          }
+        }
+      }
+    }
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = Color(0xFF102036),
+    border = BorderStroke(0.8.dp, AccentGreen.copy(alpha = 0.45f)),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text("📱 家庭手机通知推送 (${notifyTargets.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentGreen)
+      if (notifyTargets.isEmpty()) {
+        Text("暂未发现可推送的手机 notify 实体（如 Home Assistant Companion App）。", fontSize = 11.sp, color = TextMuted)
+      } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          notifyTargets.forEach { tgt ->
+            FilterChip(
+              selected = selectedNotifyId == tgt.entityId,
+              onClick = { selectedNotifyId = tgt.entityId },
+              label = { Text(tgt.friendlyName, fontSize = 11.sp) }
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          listOf("回家啦请开一下门", "快递外卖已放门口", "洗衣机已洗完记得晒衣", "晚餐准备好快来吃").forEach { preset ->
+            FilterChip(
+              selected = false,
+              onClick = {
+                if (selectedNotifyId.isNotBlank()) onSendNotify(selectedNotifyId, preset)
+              },
+              label = { Text(preset, fontSize = 11.sp) }
+            )
+          }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = notifyText,
+            onValueChange = { notifyText = it },
+            placeholder = { Text("输入要推送到家庭成员手机的消息...", fontSize = 12.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+          Button(
+            enabled = selectedNotifyId.isNotBlank() && notifyText.isNotBlank(),
+            onClick = {
+              onSendNotify(selectedNotifyId, notifyText)
+              notifyText = ""
+            }
+          ) { Text("发送推送") }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun ApplianceRulesTab(
   haosData: HaosOverview,
   rules: List<ApplianceAutomationRule>,
   speakers: List<com.framepad.data.haos.HaosControlEntity>,
   xiaoaiCtrlEntities: List<HaosRichEntity> = emptyList(),
+  haosAssistReply: String? = null,
+  isLoadingAssist: Boolean = false,
   onSetEntitySwitch: (String, Boolean, String) -> Unit,
   onSetWaterHeaterTemp: (String, Double) -> Unit,
   onPressButton: (String, String) -> Unit = { _, _ -> },
   onTurnOffEntities: (List<String>, String) -> Unit,
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onExecuteXiaoAiDirective: (List<String>, String) -> Unit = { _, _ -> },
+  onTriggerSceneOrAutomation: (String, String) -> Unit = { _, _ -> },
+  onAskAssist: (String) -> Unit = {},
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onUpdateRule: (ApplianceAutomationRule, Boolean) -> Unit = { _, _ -> },
   onToggleRule: (String) -> Unit,
@@ -6873,6 +7221,7 @@ private fun ApplianceRulesTab(
 ) {
   var customText by remember { mutableStateOf("") }
   var directiveText by remember { mutableStateOf("") }
+  var assistText by remember { mutableStateOf("") }
   var editingRule by remember { mutableStateOf<ApplianceAutomationRule?>(null) }
   val entitiesMap = haosData.applianceEntities
   val speakerIds = speakers.map { it.entityId }
@@ -6923,6 +7272,89 @@ private fun ApplianceRulesTab(
           },
           modifier = Modifier.weight(1f)
         ) { Text("🎬 客厅影院", fontSize = 12.sp) }
+      }
+    }
+  }
+
+  if (haosData.hasAssist) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = Color(0xFF102036),
+      border = BorderStroke(0.8.dp, AccentPurple.copy(alpha = 0.5f)),
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("🤖 HAOS Assist 自然语言控制台", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentPurple)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          listOf("打开客厅灯带", "关闭所有灯光", "打开餐厅灯", "主卧温度是多少").forEach { q ->
+            FilterChip(selected = false, onClick = { onAskAssist(q) }, label = { Text(q, fontSize = 11.sp) })
+          }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = assistText,
+            onValueChange = { assistText = it },
+            placeholder = { Text("输入自然语言指令直接交给 HAOS Assist 执行...", fontSize = 12.sp) },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+          Button(
+            enabled = assistText.isNotBlank() && !isLoadingAssist,
+            onClick = {
+              onAskAssist(assistText)
+              assistText = ""
+            }
+          ) {
+            if (isLoadingAssist) {
+              CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+            } else {
+              Text("发送执行")
+            }
+          }
+        }
+        haosAssistReply?.takeIf { it.isNotBlank() }?.let { reply ->
+          Text("💬 Assist 回复：$reply", fontSize = 12.sp, color = AccentGreen)
+        }
+      }
+    }
+  }
+
+  if (haosData.haosScenesAndAutomations.isNotEmpty()) {
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = Color(0xFF121C30),
+      border = BorderStroke(0.7.dp, CardBorder),
+      modifier = Modifier.fillMaxWidth()
+    ) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("⚡ HAOS 原生场景 · 脚本 · 自动化 (${haosData.haosScenesAndAutomations.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+        haosData.haosScenesAndAutomations.forEach { item ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(item.friendlyName, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(item.entityId, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (item.domain == "automation") {
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { onTriggerSceneOrAutomation(item.entityId, "trigger") }) {
+                  Text("立即触发", fontSize = 10.sp)
+                }
+                Switch(
+                  checked = item.state.equals("on", true),
+                  onCheckedChange = { onTriggerSceneOrAutomation(item.entityId, "toggle") }
+                )
+              }
+            } else {
+              OutlinedButton(onClick = { onTriggerSceneOrAutomation(item.entityId, "turn_on") }) {
+                Text("运行${if (item.domain == "scene") "场景" else "脚本"}", fontSize = 11.sp, color = AccentAmber)
+              }
+            }
+          }
+        }
       }
     }
   }

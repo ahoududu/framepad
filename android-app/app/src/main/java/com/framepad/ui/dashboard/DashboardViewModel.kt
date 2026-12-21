@@ -10,6 +10,7 @@ import com.framepad.data.calendar.CustomEventRecord
 import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.HaosClient
+import com.framepad.data.haos.HaosLogEntry
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWatchConfig
@@ -118,6 +119,10 @@ data class DashboardUiState(
   val activeHomeAlert: HomeEventAlert? = null,
   val doorbellCameraName: String? = null,
   val applianceRules: List<ApplianceAutomationRule> = emptyList(),
+  val haosAssistReply: String? = null,
+  val isLoadingAssist: Boolean = false,
+  val haosLogbook: List<HaosLogEntry> = emptyList(),
+  val isLoadingLogbook: Boolean = false,
   val feedbackMessage: String? = null
 ) {
   val currentPhoto: PhotoItem?
@@ -1065,6 +1070,66 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun callHaosDomainService(entityId: String, domain: String, service: String, label: String = "") {
     haosClient.callService(entityId, domain, service)
     showFeedback(if (label.isNotBlank()) "已执行：$label" else "已调用 $domain.$service")
+  }
+
+  fun setHaosMediaVolume(entityId: String, volume01: Float) {
+    haosClient.setMediaVolume(entityId, volume01)
+  }
+
+  fun sendHaosMediaCommand(entityId: String, command: String, value: String? = null) {
+    haosClient.mediaPlayerCommand(entityId, command, value)
+    val lbl = when (command) {
+      "select_source" -> "切换信号源：${value.orEmpty()}"
+      "volume_mute" -> if (value == "true") "静音" else "取消静音"
+      else -> command
+    }
+    showFeedback("媒体控制：$lbl")
+  }
+
+  fun sendHaosNotify(notifyEntityId: String, message: String) {
+    haosClient.sendNotifyMessage(notifyEntityId, "FramePad 客厅消息", message)
+    showFeedback("已推送手机通知：$message")
+  }
+
+  fun triggerHaosSceneOrAutomation(entityId: String, actionType: String) {
+    val dom = entityId.substringBefore('.', "")
+    if (dom.isEmpty()) return
+    when (actionType) {
+      "trigger" -> haosClient.callService(entityId, dom, "trigger")
+      "toggle" -> haosClient.callService(entityId, dom, "toggle")
+      else -> haosClient.callService(entityId, dom, "turn_on")
+    }
+    showFeedback("已执行：$entityId")
+  }
+
+  fun askHaosAssist(text: String) {
+    val q = text.trim()
+    if (q.isEmpty()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingAssist = true) }
+      haosClient.processConversation(q)
+        .onSuccess { reply ->
+          _uiState.update { it.copy(isLoadingAssist = false, haosAssistReply = reply) }
+          showFeedback("🤖 Assist：$reply")
+        }
+        .onFailure { err ->
+          _uiState.update { it.copy(isLoadingAssist = false, haosAssistReply = "调用失败：${err.message}") }
+        }
+    }
+  }
+
+  fun loadHaosLogbook() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingLogbook = true) }
+      haosClient.fetchLogbookEntries(12)
+        .onSuccess { entries ->
+          _uiState.update { it.copy(isLoadingLogbook = false, haosLogbook = entries) }
+        }
+        .onFailure { err ->
+          _uiState.update { it.copy(isLoadingLogbook = false) }
+          showFeedback("读取家居日志失败：${err.message}")
+        }
+    }
   }
 
   fun syncHaosSchemaNow() {

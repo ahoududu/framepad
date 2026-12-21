@@ -415,5 +415,40 @@ class HaosAndBrightnessTest {
     )
     assertTrue(netOv.appliances?.networkHealthy == true)
     assertTrue(netOv.appliances?.networkStatusText?.contains("153.101.189.193") == true)
+
+    val mediaRouterSceneStates = """
+      [
+        {"entity_id":"media_player.miir_ir01_tv","state":"on","attributes":{"friendly_name":"客厅小米红外电视","source":"频道+","source_list":["频道+","频道-","HDMI1"]}},
+        {"entity_id":"media_player.xiaomi_cn_lx06_speaker","state":"playing","attributes":{"friendly_name":"客厅小爱音箱","volume_level":0.45,"is_volume_muted":false,"media_title":"晴天"}},
+        {"entity_id":"sensor.ikuai_wan_ip","state":"153.101.189.193","attributes":{"friendly_name":"iKuai Wan_ip"}},
+        {"entity_id":"sensor.ikuai_upload","state":"12.4","attributes":{"unit_of_measurement":"MB/s"}},
+        {"entity_id":"sensor.ikuai_download","state":"58.2","attributes":{"unit_of_measurement":"MB/s"}},
+        {"entity_id":"button.ikuai_reconnect_wan","state":"unknown","attributes":{"friendly_name":"重连WAN"}},
+        {"entity_id":"sensor.pfsense_gateway_langw_status_2","state":"online","attributes":{"friendly_name":"pfsense Gateway LANGW status"}},
+        {"entity_id":"sensor.pfsense_gateway_langw_delay_2","state":"8.5","attributes":{}},
+        {"entity_id":"sensor.pfsense_gateway_langw_loss_2","state":"0.0","attributes":{}},
+        {"entity_id":"scene.good_night","state":"scening","attributes":{"friendly_name":"晚安场景"}},
+        {"entity_id":"automation.auto_curtain","state":"on","attributes":{"friendly_name":"日落关窗帘"}},
+        {"entity_id":"notify.xiao_mi_10s","state":"unknown","attributes":{"friendly_name":"小米10S"}},
+        {"entity_id":"conversation.home_assistant","state":"unknown","attributes":{"friendly_name":"Home Assistant"}}
+      ]
+    """.trimIndent()
+    val fullOv = client.buildSnapshotForTest(
+      mediaRouterSceneStates,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "")
+    )
+    assertEquals(2, fullOv.mediaPlayers.size)
+    val irTv = fullOv.mediaPlayers.first { it.entityId == "media_player.miir_ir01_tv" }
+    assertEquals(listOf("频道+", "频道-", "HDMI1"), irTv.sourceList)
+    val xiaoai = fullOv.mediaPlayers.first { it.entityId == "media_player.xiaomi_cn_lx06_speaker" }
+    assertEquals(0.45f, xiaoai.volumeLevel ?: 0f, 0.001f)
+    assertEquals("153.101.189.193", fullOv.routerStats?.wanIp)
+    assertEquals("58.2MB/s", fullOv.routerStats?.downloadRate)
+    assertEquals("button.ikuai_reconnect_wan", fullOv.routerStats?.reconnectButtonId)
+    assertEquals(1, fullOv.routerStats?.gateways?.size)
+    assertEquals("8.5ms · 丢包 0.0%", fullOv.routerStats?.gateways?.first()?.third)
+    assertEquals(2, fullOv.haosScenesAndAutomations.size)
+    assertEquals(1, fullOv.notifyTargets.size)
+    assertTrue(fullOv.hasAssist)
   }
 }

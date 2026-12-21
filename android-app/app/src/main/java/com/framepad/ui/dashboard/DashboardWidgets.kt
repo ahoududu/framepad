@@ -1677,6 +1677,7 @@ private fun HaosWidget(
               "washer" to "🧺 洗衣",
               "yuba" to "♨ 浴霸",
               "kitchen_stove" to "🍳 灶烟",
+              "media_tv" to "📺 电视·音箱",
               "printer_env" to "📷 监控·插座",
               "rules" to "🎙 小爱·情景"
             ).forEach { (cat, lbl) ->

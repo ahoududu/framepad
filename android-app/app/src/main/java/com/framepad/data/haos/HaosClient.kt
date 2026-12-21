@@ -323,6 +323,124 @@ class HaosClient(
     callServiceWithData("", "persistent_notification", "create", """{"title":$t,"message":$m}""")
   }
 
+  fun setMediaVolume(entityId: String, volume01: Float) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty()) return
+    val clamped = volume01.coerceIn(0f, 1f)
+    val str = String.format(Locale.US, "%.2f", clamped)
+    callServiceWithData(cleanId, "media_player", "volume_set", """{"volume_level":$str}""")
+  }
+
+  fun mediaPlayerCommand(entityId: String, service: String, value: String? = null) {
+    val cleanId = entityId.trim()
+    if (cleanId.isEmpty() || service.isBlank()) return
+    when (service) {
+      "select_source" -> {
+        val src = value?.trim().orEmpty()
+        if (src.isNotEmpty()) {
+          val escaped = json.encodeToString(src)
+          callServiceWithData(cleanId, "media_player", "select_source", """{"source":$escaped}""")
+        }
+      }
+      "volume_mute" -> {
+        val muted = value.equals("true", ignoreCase = true)
+        callServiceWithData(cleanId, "media_player", "volume_mute", """{"is_volume_muted":$muted}""")
+      }
+      else -> callService(cleanId, "media_player", service)
+    }
+  }
+
+  fun sendNotifyMessage(notifyEntityId: String, title: String, message: String) {
+    val cleanMsg = message.trim()
+    if (cleanMsg.isEmpty()) return
+    val serviceName = notifyEntityId.substringAfter("notify.", "").trim()
+    if (serviceName.isEmpty()) return
+    val t = json.encodeToString(title.ifBlank { "FramePad 家庭通知" })
+    val m = json.encodeToString(cleanMsg)
+    callServiceWithData("", "notify", serviceName, """{"title":$t,"message":$m}""")
+  }
+
+  suspend fun processConversation(text: String): Result<String> = withContext(Dispatchers.IO) {
+    val cleanText = text.trim()
+    if (cleanText.isEmpty()) return@withContext Result.failure(IllegalArgumentException("指令内容为空"))
+    val cfg = currentConfig ?: return@withContext Result.failure(IllegalStateException("HAOS 未连接"))
+    val cleanBase = normalizeHttpBase(cfg.baseUrl)
+    if (cleanBase.isEmpty() || cfg.token.isBlank()) {
+      return@withContext Result.failure(IllegalStateException("HAOS 未配置"))
+    }
+    runCatching {
+      val payload = buildJsonObject {
+        put("text", cleanText)
+        put("language", "zh-CN")
+      }.toString()
+      val client = HttpClientFactory.createClient(trustSelfSigned = true).newBuilder()
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+      val req = Request.Builder()
+        .url("$cleanBase/api/conversation/process")
+        .header("Authorization", "Bearer ${cfg.token.trim()}")
+        .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+      client.newCall(req).execute().use { resp ->
+        val body = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) error("HAOS Assist HTTP ${resp.code}")
+        val root = json.parseToJsonElement(body).jsonObject
+        val speech = root["response"]?.jsonObject
+          ?.get("speech")?.jsonObject
+          ?.get("plain")?.jsonObject
+          ?.get("speech")?.jsonPrimitive?.contentOrNull
+        speech?.takeIf { it.isNotBlank() } ?: "已发送至 Home Assistant 执行"
+      }
+    }
+  }
+
+  suspend fun fetchLogbookEntries(hours: Int = 12): Result<List<HaosLogEntry>> = withContext(Dispatchers.IO) {
+    val cfg = currentConfig ?: return@withContext Result.failure(IllegalStateException("HAOS 未连接"))
+    val cleanBase = normalizeHttpBase(cfg.baseUrl)
+    if (cleanBase.isEmpty() || cfg.token.isBlank()) {
+      return@withContext Result.failure(IllegalStateException("HAOS 未配置"))
+    }
+    val nowUtc = OffsetDateTime.now(ZoneOffset.UTC)
+    val startIso = URLEncoder.encode(nowUtc.minusHours(hours.coerceIn(1, 48).toLong()).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME), "UTF-8")
+    val endIso = URLEncoder.encode(nowUtc.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME), "UTF-8")
+    runCatching {
+      val client = HttpClientFactory.createClient(trustSelfSigned = true).newBuilder()
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+      val req = Request.Builder()
+        .url("$cleanBase/api/logbook/$startIso?end_time=$endIso")
+        .header("Authorization", "Bearer ${cfg.token.trim()}")
+        .get()
+        .build()
+      client.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("HAOS Logbook HTTP ${resp.code}")
+        val body = resp.body?.string().orEmpty()
+        val arr = json.parseToJsonElement(body).jsonArray
+        arr.mapNotNull { elem ->
+          val obj = elem as? JsonObject ?: return@mapNotNull null
+          val name = obj.str("name").orEmpty()
+          val msg = obj.str("message") ?: obj.str("state").orEmpty()
+          val whenIso = obj.str("when").orEmpty()
+          val eid = obj.str("entity_id").orEmpty()
+          if (name.isBlank() || msg.isBlank()) return@mapNotNull null
+          if ("logbook" in eid || "updater" in eid || "time" in eid) return@mapNotNull null
+          HaosLogEntry(whenIso = whenIso, name = name, message = msg, entityId = eid)
+        }.reversed().take(40)
+      }
+    }
+  }
+
+  private fun normalizeHttpBase(rawBase: String): String {
+    val t = rawBase.trim().trimEnd('/')
+    return when {
+      t.isEmpty() -> ""
+      t.startsWith("http://", true) || t.startsWith("https://", true) -> t
+      t.startsWith("ws://", true) -> "http://${t.drop(5)}"
+      t.startsWith("wss://", true) -> "https://${t.drop(6)}"
+      else -> "http://$t"
+    }
+  }
+
   suspend fun createHaosAutomation(rule: ApplianceAutomationRule): Result<String> = withContext(Dispatchers.IO) {
     val cfg = currentConfig ?: return@withContext Result.failure(IllegalStateException("HAOS 未连接"))
     val rawBase = cfg.baseUrl.trim().trimEnd('/')
@@ -971,6 +1089,11 @@ class HaosClient(
     val appliancesSummary = buildAppliancesSummary(applianceEntities, resolvedRoles, discoveredDevices)
     val spaceZones = buildSpaceZones(allControllable)
     val waterLeakAlerts = buildWaterLeakAlerts()
+    val mediaPlayers = buildMediaPlayers()
+    val haosScenesAndAutomations = buildScenesAndAutomations()
+    val notifyTargets = buildNotifyTargets()
+    val routerStats = buildRouterStats()
+    val hasAssist = serviceDomainsMap.containsKey("conversation") || stateMap.keys.any { it.startsWith("conversation.") }
 
     return HaosOverview(
       indoorTempC = temp,
@@ -999,7 +1122,12 @@ class HaosClient(
       discoveredDevices = discoveredDevices,
       platformCounts = platformCounts,
       serviceDomains = serviceDomainsMap.toMap(),
-      resolvedRoles = resolvedRoles
+      resolvedRoles = resolvedRoles,
+      mediaPlayers = mediaPlayers,
+      haosScenesAndAutomations = haosScenesAndAutomations,
+      notifyTargets = notifyTargets,
+      routerStats = routerStats,
+      hasAssist = hasAssist
     )
   }
 
@@ -1697,6 +1825,100 @@ class HaosClient(
       networkHealthy = netOk,
       rainDetected = rainHit,
       openWindowsCount = openWinCnt
+    )
+  }
+
+  internal fun buildMediaPlayers(): List<HaosMediaPlayer> = stateMap.values
+    .filter { it.entityId.startsWith("media_player.") && it.state != "unavailable" }
+    .map { dto ->
+      val attrs = dto.attributes
+      val srcList = (attrs?.get("source_list") as? JsonArray)
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        .orEmpty()
+      HaosMediaPlayer(
+        entityId = dto.entityId,
+        name = attrs.str("friendly_name")?.trim().orEmpty().ifBlank { dto.entityId.substringAfter('.') },
+        state = dto.state,
+        volumeLevel = attrs.str("volume_level")?.toFloatOrNull(),
+        isMuted = attrs?.get("is_volume_muted")?.jsonPrimitive?.contentOrNull?.equals("true", true),
+        mediaTitle = attrs.str("media_title"),
+        source = attrs.str("source"),
+        sourceList = srcList,
+        areaName = resolveAreaName(dto.entityId)
+      )
+    }
+    .sortedWith(
+      compareBy<HaosMediaPlayer>(
+        { if (it.sourceList.isNotEmpty()) 0 else 1 },
+        { if ("_cn_" in it.entityId) 0 else 1 },
+        { it.name }
+      )
+    )
+
+  private fun buildScenesAndAutomations(): List<HaosRichEntity> = stateMap.values
+    .filter { dto ->
+      val dom = dto.entityId.substringBefore('.')
+      dom in setOf("scene", "script", "automation") && dto.state != "unavailable"
+    }
+    .map(::toRichEntity)
+    .sortedWith(
+      compareBy<HaosRichEntity>(
+        { when (it.domain) { "scene" -> 0; "script" -> 1; else -> 2 } },
+        { it.friendlyName }
+      )
+    )
+
+  private fun buildNotifyTargets(): List<HaosControlEntity> = stateMap.values
+    .filter { dto ->
+      val id = dto.entityId.lowercase()
+      dto.entityId.startsWith("notify.") &&
+        dto.state != "unavailable" &&
+        listOf("_set_ac_", "_start_check", "_sync_manual", "_play_text", "_execute_text", "_emit_virtual").none { it in id }
+    }
+    .sortedBy { it.entityId }
+    .map { toControlEntity(it) }
+
+  internal fun buildRouterStats(): HaosRouterStats? {
+    fun validVal(idSuffix: String): String? = stateMap.values
+      .firstOrNull { it.entityId.endsWith(idSuffix, true) && it.state != "unavailable" && it.state != "unknown" && it.state.isNotBlank() }
+      ?.state
+
+    val wanIp = validVal("ikuai_wan_ip")
+    val wanUptime = validVal("ikuai_wan_uptime")
+    val up = stateMap["sensor.ikuai_upload"]?.let { s ->
+      if (s.state != "unavailable" && s.state != "unknown") "${s.state}${s.attributes.str("unit_of_measurement").orEmpty()}" else null
+    }
+    val down = stateMap["sensor.ikuai_download"]?.let { s ->
+      if (s.state != "unavailable" && s.state != "unknown") "${s.state}${s.attributes.str("unit_of_measurement").orEmpty()}" else null
+    }
+    val reButton = stateMap.keys.firstOrNull { it == "button.ikuai_reconnect_wan" }
+
+    val gateways = stateMap.values
+      .filter { dto ->
+        dto.entityId.startsWith("sensor.") &&
+          "_gateway_" in dto.entityId &&
+          dto.entityId.endsWith("_status_2") &&
+          dto.state != "unavailable"
+      }
+      .map { dto ->
+        val gwToken = dto.entityId.removePrefix("sensor.").removeSuffix("_status_2")
+        val delay = stateMap["sensor.${gwToken}_delay_2"]?.state?.takeIf { it != "unavailable" && it != "unknown" }
+        val loss = stateMap["sensor.${gwToken}_loss_2"]?.state?.takeIf { it != "unavailable" && it != "unknown" }
+        val gwName = dto.attributes.str("friendly_name")?.replace("pfsense Gateway ", "")?.replace(" status", "")?.trim()
+          ?: gwToken.substringAfter("gateway_").uppercase()
+        val metric = listOfNotNull(delay?.let { "${it}ms" }, loss?.let { "丢包 ${it}%" }).joinToString(" · ")
+        Triple(gwName, dto.state, metric)
+      }
+
+    if (wanIp == null && gateways.isEmpty()) return null
+    return HaosRouterStats(
+      routerName = if (wanIp != null) "iKuai + pfSense 路由集群" else "pfSense 网关路由",
+      wanIp = wanIp,
+      wanUptime = wanUptime,
+      uploadRate = up,
+      downloadRate = down,
+      reconnectButtonId = reButton,
+      gateways = gateways
     )
   }
 
