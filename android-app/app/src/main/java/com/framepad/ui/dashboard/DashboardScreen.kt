@@ -194,6 +194,7 @@ import com.framepad.data.haos.HaosSpaceZone
 import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWeatherDetail
 import com.framepad.data.haos.HaosWeatherForecastItem
+import com.framepad.data.haos.PowerTopologyConfig
 import com.framepad.data.haos.TempPoint
 import com.framepad.data.omv.OmvOverview
 import com.framepad.data.pc.PcMetrics
@@ -299,6 +300,7 @@ fun DashboardScreen(
   onToggleGuestLock: (Boolean) -> Unit,
   onUpdateUiScale: (Float) -> Unit = {},
   onApplyLayoutPreset: (LayoutPreset) -> Unit = {},
+  onUpdatePowerTopology: (PowerTopologyConfig) -> Unit = {},
   onAddCustomEvent: (String, String, String, EventRepeatRule) -> Unit,
   onEditCustomEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteCustomEvent: (String) -> Unit,
@@ -796,16 +798,22 @@ fun DashboardScreen(
         },
         onDismiss = { detailTarget = null }
       )
-      DashboardDetailTarget.ENERGY -> EnergyDetailModal(
-        energy = (state.haosState as? SourceState.Online)?.data?.energySummary,
-        allControllable = (state.haosState as? SourceState.Online)?.data?.allControllable.orEmpty(),
-        onToggleEntity = onToggleHaosEntity,
-        onEditConfig = {
-          detailTarget = null
-          if (!state.config.guestLockEnabled) showSettingsTab = 3
-        },
-        onDismiss = { detailTarget = null }
-      )
+      DashboardDetailTarget.ENERGY -> {
+        val energyHaos = (state.haosState as? SourceState.Online)?.data
+          ?: (state.haosState as? SourceState.Offline)?.lastData
+        EnergyDetailModal(
+          energy = energyHaos?.energySummary,
+          allControllable = energyHaos?.allControllable.orEmpty(),
+          powerTopologyJson = state.config.powerTopologyJson,
+          onUpdatePowerTopology = onUpdatePowerTopology,
+          onToggleEntity = onToggleHaosEntity,
+          onEditConfig = {
+            detailTarget = null
+            if (!state.config.guestLockEnabled) showSettingsTab = 3
+          },
+          onDismiss = { detailTarget = null }
+        )
+      }
       DashboardDetailTarget.APPLIANCES -> AppliancesDetailModal(
         initialCategory = selectedApplianceCategory,
         haosData = (state.haosState as? SourceState.Online)?.data,
@@ -4199,10 +4207,18 @@ private fun FloorplanGlassLabel(name: String, isOn: Boolean) {
 private fun EnergyDetailModal(
   energy: HaosEnergySummary?,
   allControllable: List<com.framepad.data.haos.HaosControlEntity> = emptyList(),
+  powerTopologyJson: String = "{}",
+  onUpdatePowerTopology: (PowerTopologyConfig) -> Unit = {},
   onToggleEntity: (String) -> Unit = {},
   onEditConfig: () -> Unit,
   onDismiss: () -> Unit
 ) {
+  val topoJsonParser = remember { kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true } }
+  val topology = remember(powerTopologyJson) {
+    runCatching { topoJsonParser.decodeFromString<PowerTopologyConfig>(powerTopologyJson.ifBlank { "{}" }) }
+      .getOrDefault(PowerTopologyConfig())
+  }
+  var editingTopologyEntityId by remember { mutableStateOf<String?>(null) }
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -4248,10 +4264,16 @@ private fun EnergyDetailModal(
 
           // Top Hero Cards: Live Power | Last Day | Month | Year
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val activeCnt = energy.powerDevices.count { it.powerWatts > 0.0 && !it.isExcluded }
+            val subPower = if (energy.deduplicatedWatts > 0.0) {
+              "已去重 ${energy.deduplicatedWatts.toInt()}W · 原合计 ${energy.rawSumPowerWatts.toInt()}W"
+            } else {
+              "$activeCnt 路带载运行"
+            }
             EnergyStatTile(
-              label = "全屋实时总功率",
+              label = "全屋净实时功率",
               value = "${energy.totalPowerWatts} W",
-              sub = "${energy.powerDevices.count { it.powerWatts > 0.0 }} 路带载运行",
+              sub = subPower,
               accent = AccentGreen,
               modifier = Modifier.weight(1f)
             )
@@ -4310,22 +4332,32 @@ private fun EnergyDetailModal(
               if (activeOnly) energy.powerDevices.filter { it.powerWatts > 0.0 } else energy.powerDevices
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Text("各设备实时功率与分项电量排行（${shownDevices.size}/${energy.powerDevices.size} 路）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-              FilterChip(
-                selected = activeOnly,
-                onClick = { activeOnly = !activeOnly },
-                label = { Text(if (activeOnly) "仅带载" else "显示全部", fontSize = 11.sp) }
-              )
+              Text("各设备实时功率与防重复拓扑（${shownDevices.size}/${energy.powerDevices.size} 路）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (topology.parents.isNotEmpty() || topology.excluded.isNotEmpty()) {
+                  TextButton(onClick = {
+                    editingTopologyEntityId = null
+                    onUpdatePowerTopology(PowerTopologyConfig())
+                  }) { Text("清空拓扑", fontSize = 11.sp, color = AccentAmber) }
+                }
+                FilterChip(
+                  selected = activeOnly,
+                  onClick = { activeOnly = !activeOnly },
+                  label = { Text(if (activeOnly) "仅带载" else "显示全部", fontSize = 11.sp) }
+                )
+              }
             }
             val maxW = shownDevices.maxOfOrNull { it.powerWatts }?.coerceAtLeast(10.0) ?: 100.0
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
               shownDevices.forEach { dev ->
                 val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
                 val barColor = when {
+                  dev.isExcluded -> TextMuted
                   dev.powerWatts >= 100.0 -> AccentAmber
                   dev.powerWatts > 0.0 -> AccentGreen
                   else -> Color(0xFF334155)
                 }
+                val isEditingTopo = editingTopologyEntityId == dev.entityId
                 val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
                   val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
                   allControllable.firstOrNull { ctrl ->
@@ -4335,11 +4367,39 @@ private fun EnergyDetailModal(
                       )
                   }
                 }
-                Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF111A2E), border = BorderStroke(0.5.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isEditingTopo) Color(0xFF15233E) else Color(0xFF111A2E),
+                  border = BorderStroke(if (isEditingTopo) 1.dp else 0.5.dp, if (isEditingTopo) AccentBlue else CardBorder),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { editingTopologyEntityId = if (isEditingTopo) null else dev.entityId }
+                ) {
                   Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                      val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
-                      Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, modifier = Modifier.weight(1f))
+                      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
+                        Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                        val topoTag = when {
+                          dev.isExcluded -> "🚫 仅展示数值 · 不计入全屋总功率"
+                          dev.parentName != null -> "↳ 归属「${dev.parentName}」（已去重，不重复累加）"
+                          dev.childrenCount > 0 -> "🧩 总控回路 · 下挂 ${dev.childrenCount} 路 (${dev.childrenWatts}W) · 其余未分项 ${dev.unaccountedWatts ?: 0.0}W"
+                          else -> "点击设置上级供电插座 / 排除规则 ›"
+                        }
+                        Text(
+                          text = topoTag,
+                          fontSize = 10.sp,
+                          color = when {
+                            dev.isExcluded -> TextMuted
+                            dev.parentName != null -> AccentBlue
+                            dev.childrenCount > 0 -> AccentAmber
+                            else -> TextMuted.copy(alpha = 0.72f)
+                          },
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
                       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val kwhTxt = listOfNotNull(
                           dev.todayKwh?.let { "今 ${it}kWh" },
@@ -4368,6 +4428,70 @@ private fun EnergyDetailModal(
                       trackColor = Color(0xFF1E293B),
                       modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                     )
+                    if (isEditingTopo) {
+                      Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        Text("设置「${dev.name}」的供电统计归属：", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                          FilterChip(
+                            selected = !dev.isExcluded && dev.parentEntityId == null,
+                            onClick = {
+                              onUpdatePowerTopology(
+                                topology.copy(
+                                  parents = topology.parents - dev.entityId,
+                                  excluded = topology.excluded - dev.entityId
+                                )
+                              )
+                              editingTopologyEntityId = null
+                            },
+                            label = { Text("🏠 独立计入总功率", fontSize = 11.sp) }
+                          )
+                          FilterChip(
+                            selected = dev.isExcluded,
+                            onClick = {
+                              onUpdatePowerTopology(
+                                topology.copy(
+                                  parents = topology.parents - dev.entityId,
+                                  excluded = topology.excluded + dev.entityId
+                                )
+                              )
+                              editingTopologyEntityId = null
+                            },
+                            label = { Text("🚫 仅展示(不计总)", fontSize = 11.sp) }
+                          )
+                        }
+                        val parentCandidates = remember(energy.powerDevices, dev.entityId) {
+                          energy.powerDevices
+                            .filter { cand -> cand.entityId != dev.entityId && cand.parentEntityId != dev.entityId }
+                            .sortedWith(
+                              compareBy<com.framepad.data.haos.HaosPowerDevice>(
+                                { if ("供电" in it.name || "总" in it.name || it.childrenCount > 0) 0 else 1 },
+                                { if (dev.areaName != null && it.areaName == dev.areaName) 0 else 1 },
+                                { -it.powerWatts }
+                              )
+                            )
+                        }
+                        if (parentCandidates.isNotEmpty()) {
+                          Text("或归属于以下上级总供电插座（选中后将自动从总功耗中去重）：", fontSize = 10.sp, color = TextMuted)
+                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            parentCandidates.forEach { cand ->
+                              FilterChip(
+                                selected = dev.parentEntityId == cand.entityId,
+                                onClick = {
+                                  onUpdatePowerTopology(
+                                    topology.copy(
+                                      parents = topology.parents + (dev.entityId to cand.entityId),
+                                      excluded = topology.excluded - dev.entityId
+                                    )
+                                  )
+                                  editingTopologyEntityId = null
+                                },
+                                label = { Text("🔗 ${cand.name} (${cand.powerWatts.toInt()}W)", fontSize = 11.sp) }
+                              )
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }

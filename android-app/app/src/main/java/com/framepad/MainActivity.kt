@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
           onToggleGuestLock = viewModel::toggleGuestLock,
           onUpdateUiScale = viewModel::updateUiScale,
           onApplyLayoutPreset = viewModel::applyLayoutPreset,
+          onUpdatePowerTopology = viewModel::updatePowerTopology,
           onAddCustomEvent = viewModel::addCustomEvent,
           onEditCustomEvent = viewModel::editCustomEvent,
           onDeleteCustomEvent = viewModel::deleteCustomEvent,

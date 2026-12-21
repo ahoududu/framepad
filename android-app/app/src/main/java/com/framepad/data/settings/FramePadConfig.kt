@@ -47,6 +47,7 @@ data class FramePadConfig(
   val haosProactiveAlerts: Boolean = true,
   val haosChargerSwitchId: String = "",
   val haosFloorplanYaml: String = "",
+  val powerTopologyJson: String = "{}",
   val autoBrightnessSchedule: Boolean = true,
   val dayStartHour: Int = 8,
   val dayBrightnessPct: Int = 70,

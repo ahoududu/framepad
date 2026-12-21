@@ -51,7 +51,8 @@ data class HaosWatchConfig(
   val weatherEntityId: String = "",
   val occupancyEntityId: String,
   val chargerSwitchId: String,
-  val doorbellEntityId: String = ""
+  val doorbellEntityId: String = "",
+  val powerTopologyJson: String = "{}"
 )
 
 class HaosClient(
@@ -72,11 +73,14 @@ class HaosClient(
   @Volatile
   private var activeSocket: WebSocket? = null
   private var loopJob: Job? = null
+  private var eventPublishJob: Job? = null
+  private var wsScope: CoroutineScope? = null
   @Volatile
   private var currentConfig: HaosWatchConfig? = null
 
   fun start(scope: CoroutineScope, config: HaosWatchConfig) {
     stop()
+    wsScope = scope
     stateMap.clear()
     areaNameMap.clear()
     deviceAreaMap.clear()
@@ -97,14 +101,18 @@ class HaosClient(
       var backoffMs = 1500L
       var lastAuthFailed = false
       while (isActive) {
-        _state.value = SourceState.Connecting
+        val existingData = (_state.value as? SourceState.Online)?.data
+          ?: (_state.value as? SourceState.Offline)?.lastData
+        if (existingData == null) {
+          _state.value = SourceState.Connecting
+        }
         val closed = CompletableDeferred<String>()
         val req = runCatching { Request.Builder().url(wsUrl).build() }.getOrElse { ex ->
-          _state.value = SourceState.Offline("HAOS 地址无效: ${ex.message}")
+          _state.value = SourceState.Offline("HAOS 地址无效: ${ex.message}", existingData, (_state.value as? SourceState.Offline)?.lastUpdatedAtMs)
           delay(10_000L)
           continue
         }
-        val client = HttpClientFactory.createClient(trustSelfSigned = true)
+        val client = HttpClientFactory.createWebSocketClient(trustSelfSigned = true)
 
         val ws = client.newWebSocket(
           req,
@@ -518,7 +526,7 @@ class HaosClient(
           val changed = msg.event?.data
           if (changed != null && changed.newState != null) {
             stateMap[changed.entityId] = changed.newState
-            publishSnapshot(config)
+            scheduleEventPublish(config)
           }
         }
       }
@@ -652,6 +660,30 @@ class HaosClient(
       out.add(points[idx])
     }
     return out
+  }
+
+  private fun scheduleEventPublish(config: HaosWatchConfig) {
+    val scope = wsScope
+    if (scope == null) {
+      publishSnapshot(currentConfig ?: config)
+      return
+    }
+    eventPublishJob?.cancel()
+    eventPublishJob = scope.launch(Dispatchers.IO) {
+      delay(200L)
+      publishSnapshot(currentConfig ?: config)
+    }
+  }
+
+  fun updatePowerTopology(topologyJson: String) {
+    val cur = currentConfig ?: return
+    val clean = topologyJson.ifBlank { "{}" }
+    if (cur.powerTopologyJson == clean) return
+    val next = cur.copy(powerTopologyJson = clean)
+    currentConfig = next
+    if (stateMap.isNotEmpty()) {
+      publishSnapshot(next)
+    }
   }
 
   private fun publishSnapshot(config: HaosWatchConfig) {
@@ -794,7 +826,7 @@ class HaosClient(
       .distinct()
       .sorted()
 
-    val energySummary = buildEnergySummary()
+    val energySummary = buildEnergySummary(config.powerTopologyJson)
     val weatherWarnings = buildWeatherWarnings()
     val appliancesSummary = buildAppliancesSummary()
     val applianceEntities = buildApplianceEntitiesMap()
@@ -1068,7 +1100,7 @@ class HaosClient(
     return s.trim()
   }
 
-  internal fun buildEnergySummary(): HaosEnergySummary? {
+  internal fun buildEnergySummary(topologyJson: String = "{}"): HaosEnergySummary? {
     fun sensorDouble(containsToken: String): Double? = stateMap.values
       .firstOrNull { it.entityId.startsWith("sensor.") && containsToken in it.entityId && it.state != "unavailable" && it.state != "unknown" }
       ?.state?.toDoubleOrNull()
@@ -1139,16 +1171,66 @@ class HaosClient(
       }
     }
 
-    val powerDevices = chosenPowerByDevice.entries
-      .map { (name, pair) ->
-        val (dto, watts) = pair
+    val topology = runCatching {
+      json.decodeFromString<PowerTopologyConfig>(topologyJson.ifBlank { "{}" })
+    }.getOrDefault(PowerTopologyConfig())
+
+    val baseItems = chosenPowerByDevice.entries.map { (name, pair) ->
+      val (dto, watts) = pair
+      Triple(name, dto.entityId, kotlin.math.round(watts * 10.0) / 10.0)
+    }
+    val validIds = baseItems.map { it.second }.toSet()
+    val idToName = baseItems.associate { it.second to it.first }
+
+    fun resolveDirectParent(childId: String): String? {
+      val rawParent = topology.parents[childId]?.trim()?.takeIf { it.isNotEmpty() && it != childId && it in validIds }
+        ?: return null
+      // Guard against cycles in user-configured hierarchy
+      val visited = hashSetOf(childId)
+      var cur: String? = rawParent
+      var hops = 0
+      while (cur != null && hops < 12) {
+        if (!visited.add(cur)) return null
+        cur = topology.parents[cur]?.trim()?.takeIf { it in validIds }
+        hops++
+      }
+      return rawParent
+    }
+
+    val excludedSet = topology.excluded.filter { it in validIds }.toSet()
+    val directParentMap = baseItems.associate { (_, eid, _) -> eid to resolveDirectParent(eid) }
+    val childrenByParent = mutableMapOf<String, MutableList<Pair<String, Double>>>()
+    baseItems.forEach { (_, eid, watts) ->
+      if (eid !in excludedSet) {
+        val pid = directParentMap[eid]
+        if (pid != null) {
+          childrenByParent.getOrPut(pid) { mutableListOf() }.add(eid to watts)
+        }
+      }
+    }
+
+    val powerDevices = baseItems
+      .map { (name, eid, watts) ->
+        val parentId = directParentMap[eid]
+        val isExcl = eid in excludedSet
+        val childList = childrenByParent[eid].orEmpty()
+        val childSum = kotlin.math.round(childList.sumOf { it.second } * 10.0) / 10.0
+        val unaccounted = if (childList.isNotEmpty()) {
+          kotlin.math.round((watts - childSum).coerceAtLeast(0.0) * 10.0) / 10.0
+        } else null
         HaosPowerDevice(
           name = name,
-          entityId = dto.entityId,
-          powerWatts = kotlin.math.round(watts * 10.0) / 10.0,
+          entityId = eid,
+          powerWatts = watts,
           todayKwh = todayKwhMap[name],
           monthKwh = monthKwhMap[name],
-          areaName = resolveAreaName(dto.entityId)
+          areaName = resolveAreaName(eid),
+          parentEntityId = parentId,
+          parentName = parentId?.let { idToName[it] },
+          isExcluded = isExcl,
+          childrenCount = childList.size,
+          childrenWatts = childSum,
+          unaccountedWatts = unaccounted
         )
       }
       .sortedWith(compareByDescending<HaosPowerDevice> { it.powerWatts }.thenByDescending { it.monthKwh ?: 0.0 }.thenBy { it.name })
@@ -1156,9 +1238,13 @@ class HaosClient(
     val hasGrid = lastDay != null || monthKwh != null || monthCharge != null || yearKwh != null
     if (!hasGrid && powerDevices.isEmpty()) return null
 
-    val totalW = kotlin.math.round(powerDevices.sumOf { it.powerWatts } * 10.0) / 10.0
+    val rawSumW = kotlin.math.round(powerDevices.sumOf { it.powerWatts } * 10.0) / 10.0
+    val totalW = kotlin.math.round(powerDevices.filter { it.countsTowardTotal }.sumOf { it.powerWatts } * 10.0) / 10.0
+    val dedupW = kotlin.math.round((rawSumW - totalW).coerceAtLeast(0.0) * 10.0) / 10.0
     return HaosEnergySummary(
       totalPowerWatts = totalW,
+      rawSumPowerWatts = rawSumW,
+      deduplicatedWatts = dedupW,
       lastDayKwh = lastDay,
       monthKwh = monthKwh,
       monthChargeCny = monthCharge,
@@ -1624,6 +1710,9 @@ class HaosClient(
   }
 
   fun stop() {
+    eventPublishJob?.cancel()
+    eventPublishJob = null
+    wsScope = null
     loopJob?.cancel()
     loopJob = null
     activeSocket?.cancel()

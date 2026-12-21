@@ -74,7 +74,7 @@ class PcMetricsClient(
           delay(5000)
           continue
         }
-        val ws = HttpClientFactory.shared.newWebSocket(
+        val ws = HttpClientFactory.createWebSocketClient(trustSelfSigned = false).newWebSocket(
           req,
           object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {

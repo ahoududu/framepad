@@ -87,17 +87,34 @@ data class HaosWeatherDetail(
   val hourlyForecasts: List<HaosWeatherForecastItem> = emptyList()
 )
 
+@Serializable
+data class PowerTopologyConfig(
+  val parents: Map<String, String> = emptyMap(),
+  val excluded: Set<String> = emptySet()
+)
+
 data class HaosPowerDevice(
   val name: String,
   val entityId: String,
   val powerWatts: Double,
   val todayKwh: Double? = null,
   val monthKwh: Double? = null,
-  val areaName: String? = null
-)
+  val areaName: String? = null,
+  val parentEntityId: String? = null,
+  val parentName: String? = null,
+  val isExcluded: Boolean = false,
+  val childrenCount: Int = 0,
+  val childrenWatts: Double = 0.0,
+  val unaccountedWatts: Double? = null
+) {
+  val countsTowardTotal: Boolean
+    get() = !isExcluded && parentEntityId == null
+}
 
 data class HaosEnergySummary(
   val totalPowerWatts: Double = 0.0,
+  val rawSumPowerWatts: Double = 0.0,
+  val deduplicatedWatts: Double = 0.0,
   val lastDayKwh: Double? = null,
   val monthKwh: Double? = null,
   val monthChargeCny: Double? = null,

@@ -303,4 +303,40 @@ class HaosAndBrightnessTest {
     assertTrue(autoPayload.contains("automation.turn_off"))
     assertTrue(autoPayload.contains("sensor.mibx2_t24_aeba_run_status"))
   }
+
+  @Test
+  fun `deduplicates parent-child power topology and handles cycles safely`() {
+    val statesJson = """
+      [
+        {"entity_id":"sensor.zimi_cn_1186139359_zncz01_electric_power_p_3_1","state":"140","attributes":{"friendly_name":"小阳台供电 功耗参数 电功率","unit_of_measurement":"W","device_class":"power"}},
+        {"entity_id":"sensor.cuco_cn_958201458_v3_electric_power_p_11_2","state":"53","attributes":{"friendly_name":"pve12 功耗参数 电功率","unit_of_measurement":"W","device_class":"power"}},
+        {"entity_id":"sensor.router_power","state":"12","attributes":{"friendly_name":"主卧路由器 功耗参数 电功率","unit_of_measurement":"W","device_class":"power"}},
+        {"entity_id":"sensor.excl_power","state":"30","attributes":{"friendly_name":"测试插座 功耗参数 电功率","unit_of_measurement":"W","device_class":"power"}}
+      ]
+    """.trimIndent()
+    val topoJson = """
+      {
+        "parents": {
+          "sensor.cuco_cn_958201458_v3_electric_power_p_11_2": "sensor.zimi_cn_1186139359_zncz01_electric_power_p_3_1"
+        },
+        "excluded": ["sensor.excl_power"]
+      }
+    """.trimIndent()
+    val client = HaosClient()
+    val ov = client.buildSnapshotForTest(
+      statesJson,
+      HaosWatchConfig("http://10.1.1.21:8123", "tok", emptyList(), "", "", "", "", "", "", "", topoJson)
+    )
+    val energy = ov.energySummary!!
+    assertEquals(152.0, energy.totalPowerWatts, 0.1)
+    assertEquals(235.0, energy.rawSumPowerWatts, 0.1)
+    assertEquals(83.0, energy.deduplicatedWatts, 0.1)
+    val balcony = energy.powerDevices.first { "1186139359" in it.entityId }
+    assertEquals(1, balcony.childrenCount)
+    assertEquals(53.0, balcony.childrenWatts, 0.1)
+    assertEquals(87.0, balcony.unaccountedWatts!!, 0.1)
+    val pve = energy.powerDevices.first { "958201458" in it.entityId }
+    assertEquals("小阳台供电", pve.parentName)
+    assertFalse(pve.countsTowardTotal)
+  }
 }

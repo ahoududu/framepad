@@ -522,6 +522,7 @@ private fun ClockAndEnvironmentWidget(
   onClick: () -> Unit
 ) {
   val haosData = (state.haosState as? SourceState.Online)?.data
+    ?: (state.haosState as? SourceState.Offline)?.lastData
   val brightText = state.manualBrightnessOverride?.let { "手动 ${(it * 100).toInt()}%" }
     ?: state.brightnessDecision.periodLabel
   val haptic = LocalHapticFeedback.current
@@ -1531,10 +1532,16 @@ private fun HaosWidget(
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
-    is SourceState.Online -> {
-      val d = state.data
+    is SourceState.Online, is SourceState.Offline -> {
+      val d = (state as? SourceState.Online)?.data ?: (state as? SourceState.Offline)?.lastData
+      if (d == null) {
+        val reason = (state as? SourceState.Offline)?.reason ?: "连接中"
+        CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameAccentRed, "离线", reason, false, floatingStyle, onClick)
+        return
+      }
+      val isReconnecting = state is SourceState.Offline
       val haptic = LocalHapticFeedback.current
-      WidgetShell(accentColor = FrameAccentBlue, floatingStyle = floatingStyle, onClick = onClick) {
+      WidgetShell(accentColor = if (isReconnecting) FrameAccentAmber else FrameAccentBlue, floatingStyle = floatingStyle, onClick = onClick) {
         Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1682,7 +1689,6 @@ private fun HaosWidget(
       }
     }
     is SourceState.Connecting -> CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameAccentAmber, "连接中", "正在读取 HAOS 实体...", true, floatingStyle, onClick)
-    is SourceState.Offline -> CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameAccentRed, "离线", state.reason, false, floatingStyle, onClick)
     is SourceState.Unconfigured -> CompactStatusCardWidget("米家 / HAOS", Icons.Outlined.Home, FrameTextMuted, "去配置", "点击接入 Home Assistant 温湿度与插座", false, floatingStyle, onClick)
   }
 }
@@ -1694,6 +1700,7 @@ private fun EnergyPowerWidget(
   onClick: () -> Unit
 ) {
   val energy = (uiState.haosState as? SourceState.Online)?.data?.energySummary
+    ?: (uiState.haosState as? SourceState.Offline)?.lastData?.energySummary
   if (energy == null) {
     CompactStatusCardWidget(
       title = "全屋用电与功率",
@@ -1712,8 +1719,12 @@ private fun EnergyPowerWidget(
     energy.lastDayKwh?.let { append("  ·  昨日 ${it} kWh") }
     energy.monthChargeCny?.let { append("  ·  本月 ¥${it.toInt()}") }
   }
-  val sub = energy.powerDevices.filter { it.powerWatts > 0.0 }.take(3)
+  val sub = energy.powerDevices.filter { it.powerWatts > 0.0 && !it.isExcluded }.take(3)
     .joinToString(" · ") { "${it.name} ${it.powerWatts.toInt()}W" }
+    .let { s ->
+      val dedupTag = if (energy.deduplicatedWatts > 0.0) "已去重 ${energy.deduplicatedWatts.toInt()}W" else ""
+      listOfNotNull(s.ifBlank { null }, dedupTag.ifBlank { null }).joinToString(" | ")
+    }
     .ifBlank { "点击查看全屋分项电量与国网阶梯详情" }
   MetricCardWidget(
     title = "全屋用电 (${energy.currentTier ?: "国网"})",
@@ -1854,8 +1865,22 @@ private fun HomeAppliancesWidget(
   onClick: () -> Unit
 ) {
   when (val state = uiState.haosState) {
-    is SourceState.Online -> {
-      val apSummary = state.data.appliances
+    is SourceState.Online, is SourceState.Offline -> {
+      val haosOnline = (state as? SourceState.Online)?.data ?: (state as? SourceState.Offline)?.lastData
+      if (haosOnline == null) {
+        CompactStatusCardWidget(
+          title = "家电 · 网络 · UPS",
+          icon = Icons.Outlined.Home,
+          accent = FrameAccentBlue,
+          badge = if (state is SourceState.Offline) "离线" else "未配置",
+          subtitle = "接入 HAOS 后自动汇总热水器、洗衣机、浴霸、净烟机与 UPS",
+          pulse = false,
+          floatingStyle = floatingStyle,
+          onClick = onClick
+        )
+        return
+      }
+      val apSummary = haosOnline.appliances
       val items = apSummary?.items.orEmpty()
       val activeCount = items.count { it.isActive }
       val accent = if (apSummary?.networkHealthy == false) FrameAccentRed else if (activeCount > 0) FrameAccentAmber else FrameAccentBlue

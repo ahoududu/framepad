@@ -29,6 +29,13 @@ object HttpClientFactory {
       .build()
   }
 
+  fun createWebSocketClient(trustSelfSigned: Boolean = false): OkHttpClient {
+    return createClient(trustSelfSigned).newBuilder()
+      .readTimeout(0, TimeUnit.SECONDS)
+      .pingInterval(25, TimeUnit.SECONDS)
+      .build()
+  }
+
   fun createClient(trustSelfSigned: Boolean): OkHttpClient {
     if (!trustSelfSigned) return shared
     val trustAll = arrayOf<TrustManager>(

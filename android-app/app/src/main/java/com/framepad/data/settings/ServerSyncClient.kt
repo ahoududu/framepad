@@ -240,6 +240,7 @@ class ServerSyncClient(
       photoFavoritesJson = remote.photoFavoritesJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.photoFavoritesJson,
       customEventsJson = remote.customEventsJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.customEventsJson,
       applianceRulesJson = remote.applianceRulesJson.takeIf { it.isNotBlank() && it != "[]" } ?: local.applianceRulesJson,
+      powerTopologyJson = remote.powerTopologyJson.takeIf { it.isNotBlank() && it != "{}" } ?: local.powerTopologyJson,
       serverSyncEnabled = local.serverSyncEnabled || remote.serverSyncEnabled,
       serverSyncUrl = local.serverSyncUrl.ifBlank { remote.serverSyncUrl },
       serverDeviceId = local.serverDeviceId.ifBlank { remote.serverDeviceId },

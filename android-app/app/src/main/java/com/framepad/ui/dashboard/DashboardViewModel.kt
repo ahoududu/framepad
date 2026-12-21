@@ -13,6 +13,7 @@ import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosTempHistoryData
 import com.framepad.data.haos.HaosWatchConfig
+import com.framepad.data.haos.PowerTopologyConfig
 import com.framepad.data.network.DiagnosticsRunner
 import com.framepad.data.network.ProbeDiagnosticResult
 import com.framepad.data.network.WolSender
@@ -168,6 +169,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var autoNightByUnoccupied: Boolean = false
   private var lastPcKey: String? = null
   private var lastHaosKey: String? = null
+  private var lastPowerTopologyJson: String? = null
   private var lastPollKey: String? = null
   private var lastPhotoKey: String? = null
   private var lastPhotoSourceKey: String? = null
@@ -290,9 +292,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               weatherEntityId = cfg.haosWeatherEntityId,
               occupancyEntityId = cfg.haosOccupancyEntityId,
               chargerSwitchId = cfg.haosChargerSwitchId,
-              doorbellEntityId = cfg.haosDoorbellEntityId
+              doorbellEntityId = cfg.haosDoorbellEntityId,
+              powerTopologyJson = cfg.powerTopologyJson
             )
           )
+          lastPowerTopologyJson = cfg.powerTopologyJson
+        } else if (cfg.powerTopologyJson != lastPowerTopologyJson) {
+          lastPowerTopologyJson = cfg.powerTopologyJson
+          haosClient.updatePowerTopology(cfg.powerTopologyJson)
         }
 
         val pollKey = "${cfg.omvBaseUrl}|${cfg.omvWorkbenchUrl}|${cfg.pveBaseUrl}|${cfg.pveNode}|${cfg.pveToken}|${cfg.pveTrustSelfSigned}|${cfg.pollIntervalSec}"
@@ -1494,6 +1501,18 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     }
   }
 
+  fun updatePowerTopology(topology: PowerTopologyConfig) {
+    val cleanParents = topology.parents.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() && k != v }
+    val cleanExcluded = topology.excluded.filter { it.isNotBlank() }.toSet()
+    val encoded = json.encodeToString(PowerTopologyConfig(parents = cleanParents, excluded = cleanExcluded))
+    lastPowerTopologyJson = encoded
+    haosClient.updatePowerTopology(encoded)
+    mutateConfig { it.copy(powerTopologyJson = encoded) }
+    val dedup = (_uiState.value.haosState as? SourceState.Online)?.data?.energySummary?.deduplicatedWatts
+    val dedupMsg = if (dedup != null && dedup > 0.0) "（已防重复扣除 ${dedup.toInt()} W）" else ""
+    showFeedback("已保存全屋功率拓扑关系$dedupMsg")
+  }
+
   fun updateConfig(updated: FramePadConfig) {
     viewModelScope.launch {
       settingsRepo.updateConfig { latest ->
@@ -1501,6 +1520,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           photoHiddenUrlsJson = latest.photoHiddenUrlsJson,
           photoFavoritesJson = latest.photoFavoritesJson,
           customEventsJson = latest.customEventsJson,
+          applianceRulesJson = updated.applianceRulesJson.ifBlank { latest.applianceRulesJson },
+          powerTopologyJson = updated.powerTopologyJson.ifBlank { latest.powerTopologyJson },
           configRevision = maxOf(latest.configRevision, updated.configRevision)
         )
       }
