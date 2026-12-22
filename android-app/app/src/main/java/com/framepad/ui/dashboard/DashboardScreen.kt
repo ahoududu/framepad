@@ -1386,6 +1386,7 @@ private fun PhotoFramePanel(
   val navStep = if (collageCount > 1 && items.size > collageCount) collageCount else 1
   val latestNavStep by rememberUpdatedState(navStep)
   val latestOnStepPhoto by rememberUpdatedState(onStepPhoto)
+  val latestOnTogglePause by rememberUpdatedState(onTogglePause)
   val latestOnFloatingCanvasTap by rememberUpdatedState(onFloatingCanvasTap)
   val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
   val latestOnShowPhotoInfo by rememberUpdatedState(onShowPhotoInfo)
@@ -1400,7 +1401,7 @@ private fun PhotoFramePanel(
   val infinite = rememberInfiniteTransition(label = "ken_burns")
   val kenBurnsProgress by infinite.animateFloat(
     initialValue = 0f,
-    targetValue = if (state.photoPaused || state.autoPausedByUnoccupied || latestPlayMotionActive) 0f else 1f,
+    targetValue = if (state.isPhotoEffectivelyPaused || latestPlayMotionActive) 0f else 1f,
     animationSpec = infiniteRepeatable(animation = tween(14000, easing = LinearEasing), repeatMode = RepeatMode.Reverse),
     label = "ambient_zoom"
   )
@@ -1418,7 +1419,7 @@ private fun PhotoFramePanel(
     ((0.45f - current.focusY) * 32f) * kenBurnsProgress
   } else 0f
 
-  LaunchedEffect(showControls, isFrameHovered, state.photoIndex, state.photoPaused, state.config.photoVideoMuted, isCurrentFav) {
+  LaunchedEffect(showControls, isFrameHovered, state.photoIndex, state.photoPaused, state.autoPausedByUnoccupied, state.config.photoVideoMuted, isCurrentFav) {
     if (showControls && !isFrameHovered) {
       delay(5500L)
       showControls = false
@@ -1447,7 +1448,7 @@ private fun PhotoFramePanel(
             val canvasTap = latestOnFloatingCanvasTap
             if (canvasTap != null) canvasTap()
             else if (!showControls) showControls = true
-            else onTogglePause()
+            else latestOnTogglePause()
             true
           }
           else -> false
@@ -1610,7 +1611,7 @@ private fun PhotoFramePanel(
                 url = photo.url,
                 headers = photo.headers,
                 scaleMode = state.config.photoScaleMode,
-                paused = state.photoPaused || state.autoPausedByUnoccupied,
+                paused = state.isPhotoEffectivelyPaused,
                 muted = state.config.photoVideoMuted,
                 loop = items.size <= 1,
                 seekRequest = if (seekNonce > 0) seekNonce to seekTargetMs else null,
@@ -1760,7 +1761,7 @@ private fun PhotoFramePanel(
                   url = photo.motionUrl,
                   headers = photo.headers,
                   scaleMode = state.config.photoScaleMode,
-                  paused = state.photoPaused || state.autoPausedByUnoccupied,
+                  paused = state.isPhotoEffectivelyPaused,
                   muted = true,
                   isMotionOverlay = true,
                   onPrepared = {},
@@ -1853,9 +1854,10 @@ private fun PhotoFramePanel(
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onStepPhoto(-navStep)
             }
+            val effectivelyPaused = state.isPhotoEffectivelyPaused
             OverlayActionChip(
-              icon = if (state.photoPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-              label = if (state.photoPaused) "继续" else "暂停",
+              icon = if (effectivelyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+              label = if (effectivelyPaused) "继续" else "暂停",
               tint = AccentAmber
             ) {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1983,7 +1985,7 @@ private fun PhotoFramePanel(
 
       val hasActiveFilterPill = state.config.photoFilterText.isNotBlank() && (!isFloatingCanvas || !state.floatingHudHidden) && !showControls
       val hasVideoBadge = !isFloatingCanvas && current?.mediaType == MediaType.VIDEO && !showControls
-      val hasPausedBadge = (state.photoPaused || state.autoPausedByUnoccupied) && !showControls
+      val hasPausedBadge = state.isPhotoEffectivelyPaused && !showControls
       val hasPinnedBadge = state.pinnedPhotoNotice != null && !showControls
       if (hasActiveFilterPill || hasVideoBadge || hasPausedBadge || hasPinnedBadge) {
         Row(
@@ -2064,9 +2066,17 @@ private fun PhotoFramePanel(
             }
           }
           if (hasPausedBadge) {
+            val pauseText = if (state.autoPausedByUnoccupied && !state.photoPaused) "无人暂停 · 继续" else "已暂停 · 继续"
             Surface(
               shape = RoundedCornerShape(999.dp),
-              color = Color(0xAA0F172A)
+              color = Color(0xCC0F172A),
+              border = BorderStroke(0.7.dp, AccentAmber.copy(alpha = 0.7f)),
+              modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onTogglePause()
+                }
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2074,7 +2084,7 @@ private fun PhotoFramePanel(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
               ) {
                 Icon(Icons.Outlined.PauseCircle, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(16.dp))
-                Text("已暂停", color = AccentAmber, fontSize = 12.sp)
+                Text(pauseText, color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Medium)
               }
             }
           }
@@ -2271,7 +2281,7 @@ private fun PhotoFramePanel(
               val progress = (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
               LinearProgressIndicator(
                 progress = { progress },
-                color = if (state.photoPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
+                color = if (state.isPhotoEffectivelyPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
                 trackColor = Color(0x33FFFFFF),
                 modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
               )
@@ -2352,7 +2362,7 @@ private fun PhotoFramePanel(
             val progress = (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
             LinearProgressIndicator(
               progress = { progress },
-              color = if (state.photoPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
+              color = if (state.isPhotoEffectivelyPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
               trackColor = Color(0x33FFFFFF),
               modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
             )
@@ -2689,9 +2699,10 @@ private fun FloatingCenterControlDock(
         horizontalArrangement = Arrangement.spacedBy(4.dp)
       ) {
         OverlayActionChip(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一张", TextPrimary, onPrevPhoto)
+        val effectivelyPaused = state.isPhotoEffectivelyPaused
         OverlayActionChip(
-          icon = if (state.photoPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-          label = if (state.photoPaused) "继续" else "暂停",
+          icon = if (effectivelyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+          label = if (effectivelyPaused) "继续" else "暂停",
           tint = AccentAmber,
           onClick = onTogglePause
         )
@@ -6461,7 +6472,12 @@ private fun PhotoDetailModal(
               Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF141E33), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                   Text("源：${state.photoLibrary.sourceLabel} · ${state.photoLibrary.statusMessage}", fontSize = 11.sp, color = TextMuted)
-                  Text("轮播 ${state.config.photoIntervalSec}s · ${if (state.photoPaused) "已暂停" else "自动轮播"} · 已藏 ${state.favoritePhotoUrls.size} 项", fontSize = 11.sp, color = AccentAmber)
+                  val playStateLabel = when {
+                    state.photoPaused -> "已手动暂停"
+                    state.autoPausedByUnoccupied -> "无人自动暂停"
+                    else -> "自动轮播"
+                  }
+                  Text("轮播 ${state.config.photoIntervalSec}s · $playStateLabel · 已藏 ${state.favoritePhotoUrls.size} 项", fontSize = 11.sp, color = AccentAmber)
                   if (hiddenCount > 0 && !guestLocked) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                       Text("已屏蔽 $hiddenCount 项", fontSize = 11.sp, color = AccentRed)

@@ -56,6 +56,7 @@ import com.framepad.service.BatteryMonitor
 import com.framepad.service.BatteryStatus
 import com.framepad.service.BrightnessScheduler
 import com.framepad.service.LauncherModeHelper
+import com.framepad.service.PhotoOccupancyPauseTracker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -145,6 +146,9 @@ data class DashboardUiState(
   val currentPhoto: PhotoItem?
     get() = photoLibrary.items.getOrNull(photoIndex.coerceIn(0, (photoLibrary.items.size - 1).coerceAtLeast(0)))
 
+  val isPhotoEffectivelyPaused: Boolean
+    get() = photoPaused || autoPausedByUnoccupied
+
   val effectiveBrightness: Float
     get() = if (nightClockMode) (config.nightBrightnessPct.coerceIn(3, 50) / 100f) else (manualBrightnessOverride ?: brightnessDecision.brightnessFraction)
 }
@@ -216,8 +220,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var bgmMediaPlayer: MediaPlayer? = null
   private var activeBgmUrl: String = ""
   private var bgmTracksLoadedForSource: String = ""
-  private var lastOccupiedForPhotoMs: Long = System.currentTimeMillis()
-  private var prevOccupiedForPhoto: Boolean? = null
+  private val photoOccupancyTracker = PhotoOccupancyPauseTracker()
   private var lastWelcomeOnThisDayDate: String = ""
   private var lastSeenPinKey: String = ""
 
@@ -297,6 +300,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           config = cfg
         )
         val nightActive = evaluateNightMode(cfg, decision, occ)
+        evaluatePhotoOccupancyAndWelcome(cfg, occ)
         val favSet = decodeUrlSet(cfg.photoFavoritesJson)
         val apRules = decodeApplianceRules(cfg.applianceRulesJson)
         _uiState.update {
@@ -664,7 +668,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       while (isActive) {
         delay(1_000L)
         val cur = _uiState.value
-        if (cur.photoLibrary.items.size <= 1 || cur.photoPaused || cur.autoPausedByUnoccupied || cur.nightClockMode) continue
+        if (cur.photoLibrary.items.size <= 1 || cur.isPhotoEffectivelyPaused || cur.nightClockMode) continue
         if (cur.photoIndex != lastObservedIdx) {
           lastObservedIdx = cur.photoIndex
           elapsedMs = 0L
@@ -881,7 +885,16 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         return
       }
       val shift = ((delta % size) + size) % size
-      _uiState.update { it.copy(photoIndex = (it.photoIndex + shift) % size) }
+      val clearAutoPause = st.autoPausedByUnoccupied
+      if (clearAutoPause) {
+        photoOccupancyTracker.onManualResume()
+      }
+      _uiState.update {
+        it.copy(
+          photoIndex = (it.photoIndex + shift) % size,
+          autoPausedByUnoccupied = if (clearAutoPause) false else it.autoPausedByUnoccupied
+        )
+      }
       recordPhotoShown(_uiState.value.currentPhoto?.url)
       scheduleMetaPrefetch()
       evaluateBgmPlayback()
@@ -983,7 +996,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun togglePhotoPause() {
-    _uiState.update { it.copy(photoPaused = !it.photoPaused, showPhotoExifOverlay = !it.photoPaused) }
+    val cur = _uiState.value
+    if (cur.isPhotoEffectivelyPaused) {
+      val wasAutoPaused = cur.autoPausedByUnoccupied
+      if (wasAutoPaused) {
+        photoOccupancyTracker.onManualResume()
+      }
+      _uiState.update {
+        it.copy(
+          photoPaused = false,
+          autoPausedByUnoccupied = false,
+          showPhotoExifOverlay = false
+        )
+      }
+      evaluateBgmPlayback()
+      showFeedback(if (wasAutoPaused && !cur.photoPaused) "已解除无人暂停，恢复轮播" else "已恢复相册轮播")
+    } else {
+      _uiState.update { it.copy(photoPaused = true, showPhotoExifOverlay = true) }
+      evaluateBgmPlayback()
+    }
   }
 
   private fun isFavoritesFilter(raw: String): Boolean {
@@ -1624,13 +1655,18 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun jumpToPhotoItem(item: PhotoItem) {
+    val wasAutoPaused = _uiState.value.autoPausedByUnoccupied
+    if (wasAutoPaused) {
+      photoOccupancyTracker.onManualResume()
+    }
     _uiState.update { cur ->
       val existingIdx = cur.photoLibrary.items.indexOfFirst { it.url == item.url }
+      val clearedAuto = if (wasAutoPaused) false else cur.autoPausedByUnoccupied
       if (existingIdx >= 0) {
-        cur.copy(photoIndex = existingIdx)
+        cur.copy(photoIndex = existingIdx, autoPausedByUnoccupied = clearedAuto)
       } else {
         val nextList = listOf(item) + cur.photoLibrary.items
-        cur.copy(photoLibrary = cur.photoLibrary.copy(items = nextList), photoIndex = 0)
+        cur.copy(photoLibrary = cur.photoLibrary.copy(items = nextList), photoIndex = 0, autoPausedByUnoccupied = clearedAuto)
       }
     }
     recordPhotoShown(item.url)
@@ -1715,27 +1751,23 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   private fun evaluatePhotoOccupancyAndWelcome(cfg: FramePadConfig, haosOccupied: Boolean?) {
-    val nowMs = System.currentTimeMillis()
-    if (haosOccupied == true) {
-      lastOccupiedForPhotoMs = nowMs
-      if (_uiState.value.autoPausedByUnoccupied) {
-        _uiState.update { it.copy(autoPausedByUnoccupied = false) }
-      }
-      if (cfg.photoWelcomeOnThisDay && prevOccupiedForPhoto == false) {
-        val hour = java.time.LocalTime.now().hour
-        val todayStr = java.time.LocalDate.now().toString()
-        if (hour in 6..11 && lastWelcomeOnThisDayDate != todayStr) {
-          lastWelcomeOnThisDayDate = todayStr
-          showFeedback("🕰 早安！欢迎回到客厅，可点击「那年今日」回顾往年精彩")
-        }
-      }
-    } else if (haosOccupied == false && cfg.photoPauseWhenUnoccupied) {
-      if (nowMs - lastOccupiedForPhotoMs >= 3 * 60_000L && !_uiState.value.autoPausedByUnoccupied) {
-        _uiState.update { it.copy(autoPausedByUnoccupied = true) }
-      }
+    val todayStr = java.time.LocalDate.now().toString()
+    val res = photoOccupancyTracker.evaluate(
+      pauseWhenUnoccupied = cfg.photoPauseWhenUnoccupied,
+      welcomeOnThisDay = cfg.photoWelcomeOnThisDay,
+      haosOccupied = haosOccupied,
+      currentAutoPaused = _uiState.value.autoPausedByUnoccupied,
+      nowMs = System.currentTimeMillis(),
+      currentHour = java.time.LocalTime.now().hour,
+      todayDateStr = todayStr,
+      lastWelcomeDateStr = lastWelcomeOnThisDayDate
+    )
+    if (res.autoPausedByUnoccupied != _uiState.value.autoPausedByUnoccupied) {
+      _uiState.update { it.copy(autoPausedByUnoccupied = res.autoPausedByUnoccupied) }
     }
-    if (haosOccupied != null) {
-      prevOccupiedForPhoto = haosOccupied
+    if (res.shouldShowMorningWelcome) {
+      lastWelcomeOnThisDayDate = todayStr
+      showFeedback("🕰 早安！欢迎回到客厅，可点击「那年今日」回顾往年精彩")
     }
   }
 
@@ -1755,8 +1787,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       return
     }
     val shouldDuckOrPause = st.nightClockMode ||
-      st.photoPaused ||
-      st.autoPausedByUnoccupied ||
+      st.isPhotoEffectivelyPaused ||
       (st.currentPhoto?.mediaType == MediaType.VIDEO && !cfg.photoVideoMuted)
 
     val vol = if (shouldDuckOrPause) 0f else (cfg.photoBgmVolumePct.coerceIn(0, 100) / 100f)
