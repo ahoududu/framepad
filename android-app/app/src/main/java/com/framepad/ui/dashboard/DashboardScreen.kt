@@ -5211,17 +5211,16 @@ private fun EnergyDetailModal(
     Surface(
       shape = RoundedCornerShape(20.dp),
       color = Color(0xFF0B1120),
-      border = BorderStroke(1.dp, CardBorder),
+      border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.35f)),
       modifier = Modifier
-        .fillMaxWidth(0.84f)
-        .heightIn(max = 680.dp)
+        .fillMaxWidth(0.92f)
+        .fillMaxHeight(0.88f)
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         if (energy == null) {
           Text("全屋用电与实时功率", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5231,6 +5230,10 @@ private fun EnergyDetailModal(
             TextButton(onClick = onDismiss) { Text("关闭") }
           }
         } else {
+          var activeOnly by remember { mutableStateOf(false) }
+          val shownDevices = remember(energy.powerDevices, activeOnly) {
+            if (activeOnly) energy.powerDevices.filter { it.powerWatts > 0.0 } else energy.powerDevices
+          }
           // Header
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -5238,13 +5241,27 @@ private fun EnergyDetailModal(
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(24.dp))
+              Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(22.dp))
               Text("全屋用电统计与实时功率", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
               energy.currentTier?.let { tier ->
                 BreathingStatusPill(tier, AccentBlue, pulse = false)
               }
             }
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              if (topology.parents.isNotEmpty() || topology.excluded.isNotEmpty()) {
+                TextButton(onClick = {
+                  editingTopologyEntityId = null
+                  onUpdatePowerTopology(PowerTopologyConfig())
+                }) { Text("清空拓扑", fontSize = 11.sp, color = AccentAmber) }
+              }
+              FilterChip(
+                selected = activeOnly,
+                onClick = { activeOnly = !activeOnly },
+                label = { Text(if (activeOnly) "仅带载" else "全部回路 (${energy.powerDevices.size})", fontSize = 11.sp) }
+              )
+              TextButton(onClick = onEditConfig) { Text("设置", fontSize = 12.sp) }
+              TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
+            }
           }
 
           // Top Hero Cards: Live Power | Last Day | Month | Year
@@ -5286,192 +5303,218 @@ private fun EnergyDetailModal(
             )
           }
 
-          // State Grid Peak/Valley & Tier Details
-          if (energy.peakCostCny != null || energy.valleyCostCny != null || energy.tier1RemainKwh != null) {
-            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
-              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("国家电网峰谷与阶梯详情", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          // 2-column body: Left Grid Details & Top Loads | Right Power Devices & Topology
+          Row(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Column(
+              modifier = Modifier
+                .weight(0.34f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              if (energy.peakCostCny != null || energy.valleyCostCny != null || energy.tier1RemainKwh != null) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("国家电网峰谷与阶梯", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
                     val peakP = energy.peakPrice?.let { " (${it}元/度)" }.orEmpty()
                     val valleyP = energy.valleyPrice?.let { " (${it}元/度)" }.orEmpty()
-                    Text("峰电预计费用：${energy.peakCostCny?.let { "¥$it" } ?: "--"}$peakP", fontSize = 12.sp, color = TextPrimary)
-                    Text("谷电预计费用：${energy.valleyCostCny?.let { "¥$it" } ?: "--"}$valleyP", fontSize = 12.sp, color = AccentGreen)
+                    Text("峰电费用：${energy.peakCostCny?.let { "¥$it" } ?: "--"}$peakP", fontSize = 12.sp, color = TextPrimary)
+                    Text("谷电费用：${energy.valleyCostCny?.let { "¥$it" } ?: "--"}$valleyP", fontSize = 12.sp, color = AccentGreen)
+                    Text("一档余量：${energy.tier1RemainKwh ?: "--"}", fontSize = 12.sp, color = TextPrimary)
+                    Text("二档余量：${energy.tier2RemainKwh ?: "--"}", fontSize = 12.sp, color = TextMuted)
+                    energy.monthEstimateCny?.let { est ->
+                      Text("本月阶梯电价累计预计：¥$est", fontSize = 11.sp, color = AccentAmber)
+                    }
                   }
-                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("一档阶梯余量：${energy.tier1RemainKwh ?: "--"}", fontSize = 12.sp, color = TextPrimary)
-                    Text("二档阶梯余量：${energy.tier2RemainKwh ?: "--"}", fontSize = 12.sp, color = TextMuted)
-                  }
-                }
-                energy.monthEstimateCny?.let { est ->
-                  Text("本月阶梯电价累计预计：¥$est", fontSize = 11.sp, color = AccentAmber)
                 }
               }
-            }
-          }
 
-          // Device Realtime Power & Today/Month Consumption Leaderboard
-          if (energy.powerDevices.isNotEmpty()) {
-            var activeOnly by remember { mutableStateOf(false) }
-            val shownDevices = remember(energy.powerDevices, activeOnly) {
-              if (activeOnly) energy.powerDevices.filter { it.powerWatts > 0.0 } else energy.powerDevices
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-              Text("各设备实时功率与防重复拓扑（${shownDevices.size}/${energy.powerDevices.size} 路）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (topology.parents.isNotEmpty() || topology.excluded.isNotEmpty()) {
-                  TextButton(onClick = {
-                    editingTopologyEntityId = null
-                    onUpdatePowerTopology(PowerTopologyConfig())
-                  }) { Text("清空拓扑", fontSize = 11.sp, color = AccentAmber) }
-                }
-                FilterChip(
-                  selected = activeOnly,
-                  onClick = { activeOnly = !activeOnly },
-                  label = { Text(if (activeOnly) "仅带载" else "显示全部", fontSize = 11.sp) }
-                )
+              val topActive = remember(energy.powerDevices) {
+                energy.powerDevices.filter { it.powerWatts > 0.0 && !it.isExcluded }.sortedByDescending { it.powerWatts }.take(6)
               }
-            }
-            val maxW = shownDevices.maxOfOrNull { it.powerWatts }?.coerceAtLeast(10.0) ?: 100.0
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              shownDevices.forEach { dev ->
-                val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
-                val barColor = when {
-                  dev.isExcluded -> TextMuted
-                  dev.powerWatts >= 100.0 -> AccentAmber
-                  dev.powerWatts > 0.0 -> AccentGreen
-                  else -> Color(0xFF334155)
-                }
-                val isEditingTopo = editingTopologyEntityId == dev.entityId
-                val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
-                  val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
-                  allControllable.firstOrNull { ctrl ->
-                    ctrl.domain in setOf("switch", "light", "fan", "climate") && (
-                      (devPrefix.length >= 6 && devPrefix in ctrl.entityId) ||
-                        (dev.name.length >= 2 && dev.name in ctrl.friendlyName)
-                      )
-                  }
-                }
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = if (isEditingTopo) Color(0xFF15233E) else Color(0xFF111A2E),
-                  border = BorderStroke(if (isEditingTopo) 1.dp else 0.5.dp, if (isEditingTopo) AccentBlue else CardBorder),
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { editingTopologyEntityId = if (isEditingTopo) null else dev.entityId }
-                ) {
-                  Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
-                        Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                        val topoTag = when {
-                          dev.isExcluded -> "🚫 仅展示数值 · 不计入全屋总功率"
-                          dev.parentName != null -> "↳ 归属「${dev.parentName}」（已去重，不重复累加）"
-                          dev.childrenCount > 0 -> "🧩 总控回路 · 下挂 ${dev.childrenCount} 路 (${dev.childrenWatts}W) · 其余未分项 ${dev.unaccountedWatts ?: 0.0}W"
-                          else -> "点击设置上级供电插座 / 排除规则 ›"
-                        }
-                        Text(
-                          text = topoTag,
-                          fontSize = 10.sp,
-                          color = when {
-                            dev.isExcluded -> TextMuted
-                            dev.parentName != null -> AccentBlue
-                            dev.childrenCount > 0 -> AccentAmber
-                            else -> TextMuted.copy(alpha = 0.72f)
-                          },
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis
-                        )
-                      }
-                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val kwhTxt = listOfNotNull(
-                          dev.todayKwh?.let { "今 ${it}kWh" },
-                          dev.monthKwh?.let { "月 ${it}kWh" }
-                        ).joinToString(" · ")
-                        if (kwhTxt.isNotEmpty()) {
-                          Text(kwhTxt, fontSize = 10.sp, color = TextMuted)
-                        }
-                        Text(
-                          text = "${dev.powerWatts} W",
-                          fontSize = 13.sp,
-                          fontWeight = FontWeight.Bold,
-                          color = if (dev.powerWatts > 0.0) barColor else TextMuted
-                        )
-                        if (matchedCtrl != null) {
-                          Switch(
-                            checked = matchedCtrl.isActive,
-                            onCheckedChange = { onToggleEntity(matchedCtrl.entityId) }
-                          )
-                        }
+              Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text("🔥 当前主要耗电设备 Top ${topActive.size}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+                  if (topActive.isEmpty()) {
+                    Text("暂无大功率运行设备", fontSize = 12.sp, color = TextMuted)
+                  } else {
+                    val totW = energy.totalPowerWatts.coerceAtLeast(1.0)
+                    topActive.forEach { d ->
+                      val pct = ((d.powerWatts / totW) * 100.0).toInt().coerceIn(0, 100)
+                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(d.name, fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${d.powerWatts.toInt()}W ($pct%)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
                       }
                     }
-                    LinearProgressIndicator(
-                      progress = { ratio },
-                      color = barColor,
-                      trackColor = Color(0xFF1E293B),
-                      modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                    )
-                    if (isEditingTopo) {
-                      Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Text("设置「${dev.name}」的供电统计归属：", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                          FilterChip(
-                            selected = !dev.isExcluded && dev.parentEntityId == null,
-                            onClick = {
-                              onUpdatePowerTopology(
-                                topology.copy(
-                                  parents = topology.parents - dev.entityId,
-                                  excluded = topology.excluded - dev.entityId
-                                )
-                              )
-                              editingTopologyEntityId = null
-                            },
-                            label = { Text("🏠 独立计入总功率", fontSize = 11.sp) }
+                  }
+                }
+              }
+            }
+
+            Column(
+              modifier = Modifier
+                .weight(0.66f)
+                .fillMaxHeight(),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text("各设备实时功率与防重复拓扑（${shownDevices.size}/${energy.powerDevices.size} 路）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+              if (shownDevices.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                  Text("当前没有带载功率 > 0W 的设备", color = TextMuted, fontSize = 13.sp)
+                }
+              } else {
+                val maxW = shownDevices.maxOfOrNull { it.powerWatts }?.coerceAtLeast(10.0) ?: 100.0
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  shownDevices.forEach { dev ->
+                    val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
+                    val barColor = when {
+                      dev.isExcluded -> TextMuted
+                      dev.powerWatts >= 100.0 -> AccentAmber
+                      dev.powerWatts > 0.0 -> AccentGreen
+                      else -> Color(0xFF334155)
+                    }
+                    val isEditingTopo = editingTopologyEntityId == dev.entityId
+                    val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
+                      val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
+                      allControllable.firstOrNull { ctrl ->
+                        ctrl.domain in setOf("switch", "light", "fan", "climate") && (
+                          (devPrefix.length >= 6 && devPrefix in ctrl.entityId) ||
+                            (dev.name.length >= 2 && dev.name in ctrl.friendlyName)
                           )
-                          FilterChip(
-                            selected = dev.isExcluded,
-                            onClick = {
-                              onUpdatePowerTopology(
-                                topology.copy(
-                                  parents = topology.parents - dev.entityId,
-                                  excluded = topology.excluded + dev.entityId
-                                )
-                              )
-                              editingTopologyEntityId = null
-                            },
-                            label = { Text("🚫 仅展示(不计总)", fontSize = 11.sp) }
-                          )
-                        }
-                        val parentCandidates = remember(energy.powerDevices, dev.entityId) {
-                          energy.powerDevices
-                            .filter { cand -> cand.entityId != dev.entityId && cand.parentEntityId != dev.entityId }
-                            .sortedWith(
-                              compareBy<com.framepad.data.haos.HaosPowerDevice>(
-                                { if ("供电" in it.name || "总" in it.name || it.childrenCount > 0) 0 else 1 },
-                                { if (dev.areaName != null && it.areaName == dev.areaName) 0 else 1 },
-                                { -it.powerWatts }
-                              )
+                      }
+                    }
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = if (isEditingTopo) Color(0xFF15233E) else Color(0xFF111A2E),
+                      border = BorderStroke(if (isEditingTopo) 1.dp else 0.5.dp, if (isEditingTopo) AccentBlue else CardBorder),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { editingTopologyEntityId = if (isEditingTopo) null else dev.entityId }
+                    ) {
+                      Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
+                            Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                            val topoTag = when {
+                              dev.isExcluded -> "🚫 仅展示数值 · 不计入全屋总功率"
+                              dev.parentName != null -> "↳ 归属「${dev.parentName}」（已去重，不重复累加）"
+                              dev.childrenCount > 0 -> "🧩 总控回路 · 下挂 ${dev.childrenCount} 路 (${dev.childrenWatts}W) · 其余未分项 ${dev.unaccountedWatts ?: 0.0}W"
+                              else -> "点击设置上级供电插座 / 排除规则 ›"
+                            }
+                            Text(
+                              text = topoTag,
+                              fontSize = 10.sp,
+                              color = when {
+                                dev.isExcluded -> TextMuted
+                                dev.parentName != null -> AccentBlue
+                                dev.childrenCount > 0 -> AccentAmber
+                                else -> TextMuted.copy(alpha = 0.72f)
+                              },
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis
                             )
+                          }
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val kwhTxt = listOfNotNull(
+                              dev.todayKwh?.let { "今 ${it}kWh" },
+                              dev.monthKwh?.let { "月 ${it}kWh" }
+                            ).joinToString(" · ")
+                            if (kwhTxt.isNotEmpty()) {
+                              Text(kwhTxt, fontSize = 10.sp, color = TextMuted)
+                            }
+                            Text(
+                              text = "${dev.powerWatts} W",
+                              fontSize = 13.sp,
+                              fontWeight = FontWeight.Bold,
+                              color = if (dev.powerWatts > 0.0) barColor else TextMuted
+                            )
+                            if (matchedCtrl != null) {
+                              Switch(
+                                checked = matchedCtrl.isActive,
+                                onCheckedChange = { onToggleEntity(matchedCtrl.entityId) }
+                              )
+                            }
+                          }
                         }
-                        if (parentCandidates.isNotEmpty()) {
-                          Text("或归属于以下上级总供电插座（选中后将自动从总功耗中去重）：", fontSize = 10.sp, color = TextMuted)
-                          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            parentCandidates.forEach { cand ->
+                        LinearProgressIndicator(
+                          progress = { ratio },
+                          color = barColor,
+                          trackColor = Color(0xFF1E293B),
+                          modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                        )
+                        if (isEditingTopo) {
+                          Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                            Text("设置「${dev.name}」的供电统计归属：", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
                               FilterChip(
-                                selected = dev.parentEntityId == cand.entityId,
+                                selected = !dev.isExcluded && dev.parentEntityId == null,
                                 onClick = {
                                   onUpdatePowerTopology(
                                     topology.copy(
-                                      parents = topology.parents + (dev.entityId to cand.entityId),
+                                      parents = topology.parents - dev.entityId,
                                       excluded = topology.excluded - dev.entityId
                                     )
                                   )
                                   editingTopologyEntityId = null
                                 },
-                                label = { Text("🔗 ${cand.name} (${cand.powerWatts.toInt()}W)", fontSize = 11.sp) }
+                                label = { Text("🏠 独立计入总功率", fontSize = 11.sp) }
                               )
+                              FilterChip(
+                                selected = dev.isExcluded,
+                                onClick = {
+                                  onUpdatePowerTopology(
+                                    topology.copy(
+                                      parents = topology.parents - dev.entityId,
+                                      excluded = topology.excluded + dev.entityId
+                                    )
+                                  )
+                                  editingTopologyEntityId = null
+                                },
+                                label = { Text("🚫 仅展示(不计总)", fontSize = 11.sp) }
+                              )
+                            }
+                            val parentCandidates = remember(energy.powerDevices, dev.entityId) {
+                              energy.powerDevices
+                                .filter { cand -> cand.entityId != dev.entityId && cand.parentEntityId != dev.entityId }
+                                .sortedWith(
+                                  compareBy<com.framepad.data.haos.HaosPowerDevice>(
+                                    { if ("供电" in it.name || "总" in it.name || it.childrenCount > 0) 0 else 1 },
+                                    { if (dev.areaName != null && it.areaName == dev.areaName) 0 else 1 },
+                                    { -it.powerWatts }
+                                  )
+                                )
+                            }
+                            if (parentCandidates.isNotEmpty()) {
+                              Text("或归属于以下上级总供电插座（选中后将自动从总功耗中去重）：", fontSize = 10.sp, color = TextMuted)
+                              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
+                                parentCandidates.forEach { cand ->
+                                  FilterChip(
+                                    selected = dev.parentEntityId == cand.entityId,
+                                    onClick = {
+                                      onUpdatePowerTopology(
+                                        topology.copy(
+                                          parents = topology.parents + (dev.entityId to cand.entityId),
+                                          excluded = topology.excluded - dev.entityId
+                                        )
+                                      )
+                                      editingTopologyEntityId = null
+                                    },
+                                    label = { Text("🔗 ${cand.name} (${cand.powerWatts.toInt()}W)", fontSize = 11.sp) }
+                                  )
+                                }
+                              }
                             }
                           }
                         }
@@ -5529,17 +5572,16 @@ private fun WeatherDetailModal(
     Surface(
       shape = RoundedCornerShape(20.dp),
       color = Color(0xFF0B1120),
-      border = BorderStroke(1.dp, CardBorder),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.76f)
-        .heightIn(max = 680.dp)
+        .fillMaxWidth(0.92f)
+        .fillMaxHeight(0.86f)
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         if (detail == null) {
           Text("天气详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5549,7 +5591,7 @@ private fun WeatherDetailModal(
             TextButton(onClick = onDismiss) { Text("关闭") }
           }
         } else {
-          // Header: Icon + Condition + Location + Big Temp + Visibility
+          // 顶部栏
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -5560,11 +5602,12 @@ private fun WeatherDetailModal(
                 imageVector = weatherConditionIcon(detail.condition),
                 contentDescription = detail.conditionDesc,
                 tint = weatherConditionTint(detail.condition),
-                modifier = Modifier.size(46.dp)
+                modifier = Modifier.size(40.dp)
               )
               Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Text(detail.conditionDesc, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                  Text(detail.conditionDesc, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                  Text(detail.temperatureText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
                   detail.aqi?.takeIf { it.isNotBlank() }?.let { aqi ->
                     BreathingStatusPill("AQI $aqi", AccentGreen, pulse = false)
                   }
@@ -5573,15 +5616,13 @@ private fun WeatherDetailModal(
                 Text("${detail.title}$upd", fontSize = 12.sp, color = TextMuted)
               }
             }
-            Column(horizontalAlignment = Alignment.End) {
-              Text(detail.temperatureText, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-              detail.visibilityText?.let {
-                Text("能见度 $it", fontSize = 12.sp, color = TextMuted)
-              }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+              TextButton(onClick = onRefreshForecast) { Text("刷新预报", fontSize = 12.sp) }
+              TextButton(onClick = onEditConfig) { Text("切换源", fontSize = 12.sp) }
+              TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
             }
           }
 
-          // Minutely & Hourly tips
           if (weatherWarnings.isNotEmpty()) {
             Surface(
               shape = RoundedCornerShape(10.dp),
@@ -5594,202 +5635,209 @@ private fun WeatherDetailModal(
                 color = AccentAmber,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-              )
-            }
-          }
-          if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
-            Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
-              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                detail.forecastMinutely?.takeIf { it.isNotBlank() }?.let {
-                  Text("⏱ $it", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                detail.forecastHourlyTip?.takeIf { it.isNotBlank() }?.let {
-                  Text("🧥 $it", color = TextMuted, fontSize = 12.sp)
-                }
-                detail.forecastKeypoint?.takeIf { it.isNotBlank() && it != detail.forecastHourlyTip }?.let {
-                  Text("☂ $it", color = AccentAmber, fontSize = 12.sp)
-                }
-              }
-            }
-          }
-
-          // 2x3 Realtime Metrics Grid (Humidity, Pressure, Wind, Visibility, Sunrise, Sunset)
-          Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(modifier = Modifier.fillMaxWidth()) {
-                WeatherMetricCell(Icons.Outlined.WaterDrop, "相对湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.weight(1f))
-                WeatherMetricCell(Icons.Outlined.Info, "大气压", detail.pressureText ?: "--", TextMuted, Modifier.weight(1f))
-              }
-              Row(modifier = Modifier.fillMaxWidth()) {
-                WeatherMetricCell(Icons.Outlined.Air, "风向风速", detail.windText ?: "--", AccentGreen, Modifier.weight(1f))
-                WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.weight(1f))
-              }
-              if (detail.sunriseText != null || detail.sunsetText != null) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                  WeatherMetricCell(Icons.Outlined.WbSunny, "日出时间", detail.sunriseText ?: "--", AccentAmber, Modifier.weight(1f))
-                  WeatherMetricCell(Icons.Outlined.WbTwilight, "日落时间", detail.sunsetText ?: "--", AccentPurple, Modifier.weight(1f))
-                }
-              }
-            }
-          }
-
-          // Daily Forecast Strip
-          if (detail.dailyForecasts.isNotEmpty()) {
-            var selectedDayIdx by remember(detail.dailyForecasts.size) { mutableIntStateOf(0) }
-            Text("未来多日预报（点击日期卡查看详情）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              val todayStr = remember { LocalDate.now().toString() }
-              detail.dailyForecasts.take(7).forEachIndexed { idx, day ->
-                val isToday = day.datetimeIso.startsWith(todayStr)
-                val isSelected = selectedDayIdx == idx
-                val (dayLabel, dateLabel) = remember(day.datetimeIso) { formatForecastDayLabels(day.datetimeIso) }
-                Surface(
-                  shape = RoundedCornerShape(12.dp),
-                  color = when {
-                    isSelected -> AccentBlue.copy(alpha = 0.24f)
-                    isToday -> AccentBlue.copy(alpha = 0.12f)
-                    else -> Color(0xFF131C31)
-                  },
-                  border = BorderStroke(if (isSelected) 1.dp else 0.6.dp, if (isSelected || isToday) AccentBlue else CardBorder),
-                  modifier = Modifier
-                    .width(88.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { selectedDayIdx = idx }
-                ) {
-                  Column(
-                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                  ) {
-                    Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary)
-                    Text(dateLabel, fontSize = 10.sp, color = TextMuted)
-                    Icon(
-                      imageVector = weatherConditionIcon(day.condition),
-                      contentDescription = day.condition,
-                      tint = weatherConditionTint(day.condition),
-                      modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                      text = day.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
-                      fontSize = 13.sp,
-                      fontWeight = FontWeight.Bold,
-                      color = TextPrimary
-                    )
-                    Text(
-                      text = day.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--",
-                      fontSize = 11.sp,
-                      color = TextMuted
-                    )
-                    Text(
-                      text = day.precipitationMm?.let {
-                        if (it == 0.0) "0mm" else String.format(Locale.US, "%.2gmm", it)
-                      } ?: "0mm",
-                      fontSize = 10.sp,
-                      color = if ((day.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
-                    )
-                  }
-                }
-              }
-            }
-            detail.dailyForecasts.getOrNull(selectedDayIdx)?.let { selDay ->
-              val (selLbl, selDate) = formatForecastDayLabels(selDay.datetimeIso)
-              val hi = selDay.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--"
-              val lo = selDay.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--"
-              val rain = selDay.precipitationMm?.let { if (it > 0.0) " · 降水量 ${String.format(Locale.US, "%.2g", it)}mm（出门建议带伞）" else " · 无明显降水" }.orEmpty()
-              Text(
-                text = "📅 $selLbl ($selDate)：${selDay.condition} · 最高 $hi / 最低 $lo$rain",
-                fontSize = 12.sp,
-                color = AccentBlue
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
               )
             }
           }
 
-          // Hourly Forecast Strip
-          if (detail.hourlyForecasts.isNotEmpty()) {
-            Text("逐小时预报", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              detail.hourlyForecasts.take(18).forEach { hr ->
-                val hourTxt = remember(hr.datetimeIso) { formatForecastHourLabel(hr.datetimeIso) }
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = Color(0xFF131C31),
-                  border = BorderStroke(0.5.dp, CardBorder),
-                  modifier = Modifier.width(68.dp)
-                ) {
-                  Column(
-                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                  ) {
-                    Text(hourTxt, fontSize = 10.sp, color = TextMuted)
-                    Icon(
-                      imageVector = weatherConditionIcon(hr.condition),
-                      contentDescription = hr.condition,
-                      tint = weatherConditionTint(hr.condition),
-                      modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                      text = hr.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.SemiBold,
-                      color = TextPrimary
-                    )
-                    Text(
-                      text = hr.precipitationMm?.let { if (it == 0.0) "0mm" else "${it}mm" } ?: "0mm",
-                      fontSize = 9.sp,
-                      color = if ((hr.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
-                    )
-                  }
-                }
-              }
-            }
-          }
-
-          // Life indexes
-          if (detail.shortIndexes.isNotEmpty()) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              detail.shortIndexes.forEach { (k, v) ->
-                Surface(
-                  shape = RoundedCornerShape(999.dp),
-                  color = Color(0xFF162036),
-                  border = BorderStroke(0.5.dp, CardBorder)
-                ) {
-                  Text(
-                    text = "$k：$v",
-                    fontSize = 10.sp,
-                    color = TextMuted,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                  )
-                }
-              }
-            }
-          }
-
+          // 双栏天气仪表台：左栏 实时指标 + 生活建议 + 日出日落 | 右栏 多日预报 + 逐小时
           Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
           ) {
-            TextButton(onClick = onEditConfig) { Text("切换天气源") }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              TextButton(onClick = onRefreshForecast) { Text("刷新预报") }
-              TextButton(onClick = onDismiss) { Text("关闭") }
+            Column(
+              modifier = Modifier
+                .weight(0.38f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF131C31), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("✨ 智能出行提醒", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                    detail.forecastMinutely?.takeIf { it.isNotBlank() }?.let {
+                      Text("⏱ $it", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    detail.forecastHourlyTip?.takeIf { it.isNotBlank() }?.let {
+                      Text("🧥 $it", color = TextMuted, fontSize = 11.sp)
+                    }
+                    detail.forecastKeypoint?.takeIf { it.isNotBlank() && it != detail.forecastHourlyTip }?.let {
+                      Text("☂ $it", color = AccentAmber, fontSize = 11.sp)
+                    }
+                  }
+                }
+              }
+
+              Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text("实况气象指标", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                  WeatherMetricCell(Icons.Outlined.WaterDrop, "相对湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.fillMaxWidth())
+                  WeatherMetricCell(Icons.Outlined.Air, "风向风速", detail.windText ?: "--", AccentGreen, Modifier.fillMaxWidth())
+                  WeatherMetricCell(Icons.Outlined.Info, "大气压", detail.pressureText ?: "--", TextMuted, Modifier.fillMaxWidth())
+                  WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.fillMaxWidth())
+                  if (detail.sunriseText != null || detail.sunsetText != null) {
+                    WeatherMetricCell(Icons.Outlined.WbSunny, "日出时间", detail.sunriseText ?: "--", AccentAmber, Modifier.fillMaxWidth())
+                    WeatherMetricCell(Icons.Outlined.WbTwilight, "日落时间", detail.sunsetText ?: "--", AccentPurple, Modifier.fillMaxWidth())
+                  }
+                }
+              }
+
+              if (detail.shortIndexes.isNotEmpty()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("生活指数建议", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
+                    detail.shortIndexes.forEach { (k, v) ->
+                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(k, fontSize = 11.sp, color = TextMuted)
+                        Text(v, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Column(
+              modifier = Modifier
+                .weight(0.62f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              if (detail.dailyForecasts.isNotEmpty()) {
+                var selectedDayIdx by remember(detail.dailyForecasts.size) { mutableIntStateOf(0) }
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("未来多日预报（点击日期查看详情）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalWheelScrollRow(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      val todayStr = remember { LocalDate.now().toString() }
+                      detail.dailyForecasts.take(7).forEachIndexed { idx, day ->
+                        val isToday = day.datetimeIso.startsWith(todayStr)
+                        val isSelected = selectedDayIdx == idx
+                        val (dayLabel, dateLabel) = remember(day.datetimeIso) { formatForecastDayLabels(day.datetimeIso) }
+                        Surface(
+                          shape = RoundedCornerShape(12.dp),
+                          color = when {
+                            isSelected -> AccentBlue.copy(alpha = 0.24f)
+                            isToday -> AccentBlue.copy(alpha = 0.12f)
+                            else -> Color(0xFF151F35)
+                          },
+                          border = BorderStroke(if (isSelected) 1.dp else 0.6.dp, if (isSelected || isToday) AccentBlue else CardBorder),
+                          modifier = Modifier
+                            .width(96.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { selectedDayIdx = idx }
+                        ) {
+                          Column(
+                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                          ) {
+                            Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary)
+                            Text(dateLabel, fontSize = 10.sp, color = TextMuted)
+                            Icon(
+                              imageVector = weatherConditionIcon(day.condition),
+                              contentDescription = day.condition,
+                              tint = weatherConditionTint(day.condition),
+                              modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                              text = day.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
+                              fontSize = 14.sp,
+                              fontWeight = FontWeight.Bold,
+                              color = AccentAmber
+                            )
+                            Text(
+                              text = day.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--",
+                              fontSize = 12.sp,
+                              color = AccentBlue
+                            )
+                            Text(
+                              text = day.precipitationMm?.let {
+                                if (it == 0.0) "0mm" else String.format(Locale.US, "%.2gmm", it)
+                              } ?: "0mm",
+                              fontSize = 10.sp,
+                              color = if ((day.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
+                            )
+                          }
+                        }
+                      }
+                    }
+                    detail.dailyForecasts.getOrNull(selectedDayIdx)?.let { selDay ->
+                      val (selLbl, selDate) = formatForecastDayLabels(selDay.datetimeIso)
+                      val hi = selDay.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--"
+                      val lo = selDay.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--"
+                      val rain = selDay.precipitationMm?.let { if (it > 0.0) " · 降水量 ${String.format(Locale.US, "%.2g", it)}mm（建议带伞）" else " · 无明显降水" }.orEmpty()
+                      Text(
+                        text = "📅 $selLbl ($selDate)：${selDay.condition} · 最高 $hi / 最低 $lo$rain",
+                        fontSize = 12.sp,
+                        color = AccentBlue
+                      )
+                    }
+                  }
+                }
+              }
+
+              if (detail.hourlyForecasts.isNotEmpty()) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("逐小时趋势预报 (${detail.hourlyForecasts.size.coerceAtMost(24)}h)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    val hourlyTemps = detail.hourlyForecasts.take(18).mapNotNull { it.tempHighC?.toFloat() }
+                    if (hourlyTemps.size >= 3) {
+                      SparklineChart(values = hourlyTemps, lineColor = AccentAmber, height = 34.dp)
+                    }
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalWheelScrollRow(),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                      detail.hourlyForecasts.take(18).forEach { hr ->
+                        val hourTxt = remember(hr.datetimeIso) { formatForecastHourLabel(hr.datetimeIso) }
+                        Surface(
+                          shape = RoundedCornerShape(10.dp),
+                          color = Color(0xFF151F35),
+                          border = BorderStroke(0.5.dp, CardBorder),
+                          modifier = Modifier.width(72.dp)
+                        ) {
+                          Column(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                          ) {
+                            Text(hourTxt, fontSize = 10.sp, color = TextMuted)
+                            Icon(
+                              imageVector = weatherConditionIcon(hr.condition),
+                              contentDescription = hr.condition,
+                              tint = weatherConditionTint(hr.condition),
+                              modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                              text = hr.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
+                              fontSize = 12.sp,
+                              fontWeight = FontWeight.SemiBold,
+                              color = TextPrimary
+                            )
+                            Text(
+                              text = hr.precipitationMm?.let { if (it == 0.0) "0mm" else "${it}mm" } ?: "0mm",
+                              fontSize = 9.sp,
+                              color = if ((hr.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -5848,19 +5896,17 @@ private fun TempHistoryModal(
     Surface(
       shape = RoundedCornerShape(20.dp),
       color = Color(0xFF0B1120),
-      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.28f)),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.84f)
-        .heightIn(max = 660.dp)
+        .fillMaxWidth(0.92f)
+        .fillMaxHeight(0.88f)
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        // Header row (split cleanly into title + scrollable range bar so 48h/72h/close never overflow)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -5873,29 +5919,24 @@ private fun TempHistoryModal(
               CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentBlue)
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onLoadRange(hours) }) { Text("刷新") }
-            TextButton(onClick = onDismiss) { Text("关闭") }
-          }
-        }
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        ) {
-          listOf(6, 24, 48, 72).forEach { h ->
-            FilterChip(
-              selected = hours == h,
-              onClick = { hours = h },
-              label = { Text("${h}h", fontSize = 11.sp) }
-            )
-          }
-          if (humPts.isNotEmpty()) {
-            FilterChip(
-              selected = showHumidityOverlay,
-              onClick = { showHumidityOverlay = !showHumidityOverlay },
-              label = { Text("湿度%", fontSize = 11.sp) }
-            )
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(6, 24, 48, 72).forEach { h ->
+              FilterChip(
+                selected = hours == h,
+                onClick = { hours = h },
+                label = { Text("${h}h", fontSize = 11.sp) }
+              )
+            }
+            if (humPts.isNotEmpty()) {
+              FilterChip(
+                selected = showHumidityOverlay,
+                onClick = { showHumidityOverlay = !showHumidityOverlay },
+                label = { Text("湿度%", fontSize = 11.sp) }
+              )
+            }
+            TextButton(onClick = { onLoadRange(hours) }) { Text("刷新", fontSize = 12.sp) }
+            TextButton(onClick = onEditConfig) { Text("配置", fontSize = 12.sp) }
+            TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
           }
         }
 
@@ -5962,14 +6003,14 @@ private fun TempHistoryModal(
           }
         }
 
-        // Dual-series chart
+        // Dual-series full-height chart
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = Color(0xFF0E172B),
           border = BorderStroke(0.8.dp, CardBorder),
-          modifier = Modifier.fillMaxWidth()
+          modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Legend & Scrub readout
             val timeFmt = remember { DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA) }
             val tickFmt = remember(activeHours) {
@@ -6006,7 +6047,7 @@ private fun TempHistoryModal(
 
             if (inPts.isEmpty() && outPts.isEmpty()) {
               Box(
-                modifier = Modifier.fillMaxWidth().height(230.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center
               ) {
                 Text(
@@ -6016,9 +6057,9 @@ private fun TempHistoryModal(
                 )
               }
             } else {
-              Box(modifier = Modifier.fillMaxWidth()) {
+              Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // Y axis labels on left + Canvas chart on right
-                Row(modifier = Modifier.fillMaxWidth().height(240.dp)) {
+                Row(modifier = Modifier.fillMaxSize()) {
                   Column(
                     modifier = Modifier.width(42.dp).fillMaxHeight().padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -6160,8 +6201,12 @@ private fun TempHistoryModal(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-          TextButton(onClick = onEditConfig) { Text("配置温湿度实体") }
-          TextButton(onClick = onDismiss) { Text("关闭") }
+          Text(
+            text = "共 ${inPts.size + outPts.size} 个采样点 · 支持触摸/拖动看任意时刻数值",
+            fontSize = 11.sp,
+            color = TextMuted
+          )
+          TextButton(onClick = onEditConfig) { Text("配置温湿度实体", fontSize = 11.sp) }
         }
       }
     }
@@ -6967,35 +7012,55 @@ private fun WebConfigModal(
   val qrTarget = serverUrl ?: "http://127.0.0.1:18080"
   val qrBitmap = remember(qrTarget) { QrCodeHelper.generateQrBitmap(qrTarget, 320) }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("电脑 / 手机扫码远程配参") },
-    text = {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.68f)
+        .heightIn(max = 420.dp)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        if (qrBitmap != null) {
-          Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
-            Image(
-              bitmap = qrBitmap,
-              contentDescription = "网页配参二维码",
-              modifier = Modifier.padding(8.dp).size(150.dp)
-            )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("电脑 / 手机扫码远程配参", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = onStop) { Text("停止服务", color = AccentRed) }
+            Button(onClick = onDismiss) { Text("后台保持运行") }
           }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("无需在平板软键盘输入长 Token：", fontSize = 13.sp)
-          Text("• 手机/电脑同局域网扫码或访问：\n$qrTarget", fontWeight = FontWeight.SemiBold, color = AccentBlue, fontSize = 12.sp)
-          Text("• USB 连线电脑（adb forward）：\nhttp://127.0.0.1:18080", fontWeight = FontWeight.SemiBold, color = AccentGreen, fontSize = 12.sp)
-          Text("保存后平板将自动重载全部数据源。", fontSize = 11.sp, color = TextMuted)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(16.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          if (qrBitmap != null) {
+            Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
+              Image(
+                bitmap = qrBitmap,
+                contentDescription = "网页配参二维码",
+                modifier = Modifier.padding(10.dp).size(160.dp)
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("无需在平板软键盘输入长 Token：", fontSize = 13.sp, color = TextPrimary)
+            Text("• 手机/电脑同局域网扫码或访问：\n$qrTarget", fontWeight = FontWeight.SemiBold, color = AccentBlue, fontSize = 12.sp)
+            Text("• USB 连线电脑（adb forward）：\nhttp://127.0.0.1:18080", fontWeight = FontWeight.SemiBold, color = AccentGreen, fontSize = 12.sp)
+            Text("保存后平板将自动重载全部数据源。", fontSize = 11.sp, color = TextMuted)
+          }
         }
       }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("后台保持运行") } },
-    dismissButton = { TextButton(onClick = onStop) { Text("停止服务") } }
-  )
+    }
+  }
 }
 
 @Composable
@@ -7045,10 +7110,6 @@ private fun AppliancesDetailModal(
     )
   }
   val haptic = LocalHapticFeedback.current
-  val frameInteraction = remember { MutableInteractionSource() }
-  val isFrameHovered by frameInteraction.collectIsHoveredAsState()
-  val isFrameFocused by frameInteraction.collectIsFocusedAsState()
-  var lastWheelStepMs by remember { mutableLongStateOf(0L) }
   val entitiesMap = haosData?.applianceEntities.orEmpty()
   val speakers = haosData?.speakers.orEmpty()
 
@@ -7059,70 +7120,112 @@ private fun AppliancesDetailModal(
     Surface(
       shape = RoundedCornerShape(20.dp),
       color = Color(0xFF0B1120),
-      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.35f)),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.88f)
-        .heightIn(max = 680.dp)
+        .fillMaxWidth(0.94f)
+        .fillMaxHeight(0.90f)
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
+          .fillMaxSize()
           .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        // Header + category tabs
+        // 顶部状态栏
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.Home, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
             Text("家电精细操控与小爱智能联动", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            haosData?.let { d ->
+              val apActive = d.appliances?.items?.count { it.isActive } ?: 0
+              BreathingStatusPill(
+                text = if (apActive > 0) "$apActive 台大件运行中" else "全屋大件待机",
+                color = if (apActive > 0) AccentAmber else AccentGreen,
+                pulse = apActive > 0
+              )
+              d.energySummary?.let { eng ->
+                BreathingStatusPill("⚡ ${eng.totalPowerWatts.toInt()}W", AccentBlue)
+              }
+            }
           }
-          TextButton(onClick = onDismiss) { Text("关闭") }
-        }
-
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          val tabs = listOf(
-            "spaces" to "🏡 空间 · 安防",
-            "climate" to "🌡 全屋空调",
-            "heater" to "🔥 燃气热水器",
-            "washer" to "🧺 洗衣机",
-            "yuba" to "♨ 卫生间浴霸",
-            "kitchen_stove" to "🍳 净烟机 · 灶具",
-            "media_tv" to "📺 电视 · 音箱 (${haosData?.mediaPlayers?.size ?: 0})",
-            "printer_env" to "📷 摄像 · 打印 · 插座",
-            "discover" to "🧠 插件 · 自学习 (${haosData?.discoveredDevices?.size ?: 0})",
-            "rules" to "🎙 小爱 · 情景 (${rules.count { it.enabled }})"
-          )
-          tabs.forEach { (key, label) ->
-            FilterChip(
-              selected = selectedTab == key,
-              onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                selectedTab = key
-              },
-              label = { Text(label, fontSize = 12.sp, fontWeight = if (selectedTab == key) FontWeight.Bold else FontWeight.Medium) }
-            )
-          }
+          TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
         }
 
         if (haosData == null) {
-          Text("HAOS 尚未连接或离线，请先检查 HAOS 配置。", color = TextMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 24.dp))
+          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("HAOS 尚未连接或离线，请先检查 HAOS 配置。", color = TextMuted, fontSize = 13.sp)
+          }
         } else {
-          Column(
+          val tabs = listOf(
+            Triple("spaces", "🏡 空间 · 安防", "${haosData.spaceZones.size} 空间 · 网关流水"),
+            Triple("climate", "🌡 全屋空调", "分房温控与一键全关"),
+            Triple("heater", "🔥 燃气热水器", entitiesMap["heater"].orEmpty().firstOrNull { it.domain == "water_heater" }?.state ?: "精准水温"),
+            Triple("washer", "🧺 洗衣机", "${entitiesMap["washer"].orEmpty().size} 实体 · 洗完提醒"),
+            Triple("yuba", "♨ 卫生间浴霸", "暖风 / 吹风 / 照明"),
+            Triple("kitchen_stove", "🍳 净烟机 · 灶具", "风量 / PM2.5 / 定时"),
+            Triple("media_tv", "📺 电视 · 音箱", "${haosData.mediaPlayers.size} 媒体 · 手机推送"),
+            Triple("printer_env", "📷 摄像 · 打印 · 插座", "${haosData.cameras.size} 相机 · 拓竹"),
+            Triple("discover", "🧠 插件 · 自学习", "${haosData.discoveredDevices.size} 设备 Schema"),
+            Triple("rules", "🎙 小爱 · 情景", "${rules.count { it.enabled }} 条启用规则")
+          )
+
+          Row(
             modifier = Modifier
-              .weight(1f, fill = false)
-              .fillMaxWidth()
-              .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+              .weight(1f)
+              .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
           ) {
+            // 左侧分类侧边栏（避免横向裁切，全类别一目了然）
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = Color(0xFF0F172A),
+              border = BorderStroke(0.8.dp, CardBorder),
+              modifier = Modifier
+                .weight(0.24f)
+                .fillMaxHeight()
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(8.dp)
+                  .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                tabs.forEach { (key, label, sub) ->
+                  val isSel = selectedTab == key
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSel) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
+                    border = BorderStroke(if (isSel) 1.dp else 0.5.dp, if (isSel) AccentBlue else CardBorder),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clip(RoundedCornerShape(10.dp))
+                      .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = key
+                      }
+                  ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                      Text(label, fontSize = 12.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = TextPrimary, maxLines = 1)
+                      Text(sub, fontSize = 10.sp, color = if (isSel) AccentBlue else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                  }
+                }
+              }
+            }
+
+            // 右侧操控工作区
+            Column(
+              modifier = Modifier
+                .weight(0.76f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             when (selectedTab) {
               "spaces", "security" -> SpaceAndSecurityTab(
                 haosData = haosData,
@@ -7243,6 +7346,7 @@ private fun AppliancesDetailModal(
                 onToggleRule = onToggleRule,
                 onDeleteRule = onDeleteRule
               )
+            }
             }
           }
         }
@@ -8873,128 +8977,144 @@ private fun EditApplianceRuleDialog(
     }
   }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("编辑联动规则", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.76f)
+        .heightIn(max = 620.dp)
+    ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 460.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        OutlinedTextField(
-          value = titleDraft,
-          onValueChange = { titleDraft = it },
-          label = { Text("规则名称", fontSize = 11.sp) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth()
-        )
-        if (rule.triggerType == "timer_countdown") {
-          NumericThresholdStepperRow(
-            label = "倒计时分钟数",
-            valueText = delayDraft,
-            onValueChange = { delayDraft = it },
-            stepMin = 1,
-            stepMax = 360
-          )
-        } else if (rule.triggerType in setOf("numeric_lte", "numeric_gte")) {
-          NumericThresholdStepperRow(
-            label = if (rule.triggerType == "numeric_lte") "触发阈值 (≤)" else "触发阈值 (≥)",
-            valueText = trigDraft,
-            onValueChange = { trigDraft = it },
-            stepMin = 1,
-            stepMax = 500
-          )
-        } else if (rule.triggerType == "state_match") {
+        val targetSpeakers = pickedSpeakers.filterValues { it }.keys.toList()
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("编辑智能联动规则", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (speakDraft.isNotBlank() && targetSpeakers.isNotEmpty()) {
+              OutlinedButton(onClick = { onBroadcastXiaoAi(targetSpeakers, speakDraft) }) { Text("试播", fontSize = 11.sp) }
+            }
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Button(onClick = {
+              val updated = rule.copy(
+                title = titleDraft.trim().ifBlank { rule.title },
+                triggerValue = trigDraft.trim(),
+                delayMinutes = if (rule.triggerType == "timer_countdown") (delayDraft.toIntOrNull() ?: rule.delayMinutes).coerceIn(1, 360) else 0,
+                actionCommand = if (execPrimaryAction && rule.actionEntityId.isNotBlank()) defaultPrimaryCmd else "notify_only",
+                speakText = speakDraft.trim(),
+                speakerEntityIds = targetSpeakers,
+                extraActions = extraActions,
+                oneShot = oneShotDraft,
+                enabled = true
+              )
+              onSave(updated, syncHaos)
+            }) { Text("保存规则") }
+          }
+        }
+        Column(
+          modifier = Modifier
+            .weight(1f, fill = false)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
           OutlinedTextField(
-            value = trigDraft,
-            onValueChange = { trigDraft = it },
-            label = { Text("匹配状态", fontSize = 11.sp) },
+            value = titleDraft,
+            onValueChange = { titleDraft = it },
+            label = { Text("规则名称", fontSize = 11.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
           )
-        }
-
-        if (rule.actionEntityId.isNotBlank()) {
-          val devName = haosData.displayLabel(rule.actionEntityId).ifBlank { rule.actionEntityId }
-          val cmdVerb = when (defaultPrimaryCmd) {
-            "press" -> "按下暂停/按钮"
-            "turn_on" -> "开启设备"
-            else -> "关闭设备"
+          if (rule.triggerType == "timer_countdown") {
+            NumericThresholdStepperRow(
+              label = "倒计时分钟数",
+              valueText = delayDraft,
+              onValueChange = { delayDraft = it },
+              stepMin = 1,
+              stepMax = 360
+            )
+          } else if (rule.triggerType in setOf("numeric_lte", "numeric_gte")) {
+            NumericThresholdStepperRow(
+              label = if (rule.triggerType == "numeric_lte") "触发阈值 (≤)" else "触发阈值 (≥)",
+              valueText = trigDraft,
+              onValueChange = { trigDraft = it },
+              stepMin = 1,
+              stepMax = 500
+            )
+          } else if (rule.triggerType == "state_match") {
+            OutlinedTextField(
+              value = trigDraft,
+              onValueChange = { trigDraft = it },
+              label = { Text("匹配状态", fontSize = 11.sp) },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth()
+            )
           }
-          Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF152036), modifier = Modifier.fillMaxWidth()) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text("联动控制：$cmdVerb", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
-                Text(devName, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+          if (rule.actionEntityId.isNotBlank()) {
+            val devName = haosData.displayLabel(rule.actionEntityId).ifBlank { rule.actionEntityId }
+            val cmdVerb = when (defaultPrimaryCmd) {
+              "press" -> "按下暂停/按钮"
+              "turn_on" -> "开启设备"
+              else -> "关闭设备"
+            }
+            Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF152036), modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("联动控制：$cmdVerb", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+                  Text(devName, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Switch(checked = execPrimaryAction, onCheckedChange = { execPrimaryAction = it })
               }
-              Switch(checked = execPrimaryAction, onCheckedChange = { execPrimaryAction = it })
             }
           }
-        }
 
-        if (speakers.isNotEmpty()) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            speakers.forEach { sp ->
-              val checked = pickedSpeakers[sp.entityId] ?: false
-              FilterChip(
-                selected = checked,
-                onClick = { pickedSpeakers[sp.entityId] = !checked },
-                label = { Text(sp.friendlyName.removeSuffix("播放文本").trim(), fontSize = 11.sp) }
-              )
+          if (speakers.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
+              speakers.forEach { sp ->
+                val checked = pickedSpeakers[sp.entityId] ?: false
+                FilterChip(
+                  selected = checked,
+                  onClick = { pickedSpeakers[sp.entityId] = !checked },
+                  label = { Text(sp.friendlyName.removeSuffix("播放文本").trim(), fontSize = 11.sp) }
+                )
+              }
             }
           }
-        }
-        OutlinedTextField(
-          value = speakDraft,
-          onValueChange = { speakDraft = it },
-          label = { Text("小爱语音播报内容（留空则不播报）", fontSize = 11.sp) },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth()
-        )
-        ExtraActionsBuilderSection(
-          extraActions = extraActions,
-          allControllable = haosData.allControllable,
-          onChange = { extraActions = it }
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Checkbox(checked = oneShotDraft, onCheckedChange = { oneShotDraft = it })
-          Text("单次触发", fontSize = 11.sp)
-          Checkbox(checked = syncHaos, onCheckedChange = { syncHaos = it })
-          Text("同步 HAOS", fontSize = 11.sp)
-        }
-      }
-    },
-    confirmButton = {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val targetSpeakers = pickedSpeakers.filterValues { it }.keys.toList()
-        if (speakDraft.isNotBlank() && targetSpeakers.isNotEmpty()) {
-          TextButton(onClick = { onBroadcastXiaoAi(targetSpeakers, speakDraft) }) { Text("试播") }
-        }
-        Button(onClick = {
-          val updated = rule.copy(
-            title = titleDraft.trim().ifBlank { rule.title },
-            triggerValue = trigDraft.trim(),
-            delayMinutes = if (rule.triggerType == "timer_countdown") (delayDraft.toIntOrNull() ?: rule.delayMinutes).coerceIn(1, 360) else 0,
-            actionCommand = if (execPrimaryAction && rule.actionEntityId.isNotBlank()) defaultPrimaryCmd else "notify_only",
-            speakText = speakDraft.trim(),
-            speakerEntityIds = targetSpeakers,
-            extraActions = extraActions,
-            oneShot = oneShotDraft,
-            enabled = true
+          OutlinedTextField(
+            value = speakDraft,
+            onValueChange = { speakDraft = it },
+            label = { Text("小爱语音播报内容（留空则不播报）", fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
           )
-          onSave(updated, syncHaos)
-        }) { Text("保存规则") }
+          ExtraActionsBuilderSection(
+            extraActions = extraActions,
+            allControllable = haosData.allControllable,
+            onChange = { extraActions = it }
+          )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = oneShotDraft, onCheckedChange = { oneShotDraft = it })
+            Text("单次触发", fontSize = 11.sp)
+            Checkbox(checked = syncHaos, onCheckedChange = { syncHaos = it })
+            Text("同步 HAOS", fontSize = 11.sp)
+          }
+        }
       }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
-  )
+    }
+  }
 }
 
 @Composable
