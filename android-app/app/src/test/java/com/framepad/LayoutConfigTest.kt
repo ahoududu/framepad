@@ -87,5 +87,11 @@ class LayoutConfigTest {
     assertEquals(DashboardLayoutMode.FLOATING, smartFloating.layoutMode)
     assertEquals(listOf(DashboardWidgetType.HOME_APPLIANCES), LayoutConfigHelper.anchorWidgets(smartFloating, FloatingAnchor.BOTTOM_LEFT))
     assertEquals(listOf(DashboardWidgetType.HAOS_ENV), LayoutConfigHelper.anchorWidgets(smartFloating, FloatingAnchor.TOP_RIGHT))
+
+    val tvLiving = LayoutConfigHelper.applyPreset(base, LayoutPreset.TV_LIVING)
+    assertEquals(DashboardLayoutMode.FLOATING, tvLiving.layoutMode)
+    assertEquals(1.18f, tvLiving.uiScale, 0.001f)
+    assertEquals(listOf(DashboardWidgetType.CLOCK_ENV), LayoutConfigHelper.anchorWidgets(tvLiving, FloatingAnchor.TOP_LEFT))
+    assertEquals(listOf(DashboardWidgetType.HOME_APPLIANCES), LayoutConfigHelper.anchorWidgets(tvLiving, FloatingAnchor.BOTTOM_LEFT))
   }
 }

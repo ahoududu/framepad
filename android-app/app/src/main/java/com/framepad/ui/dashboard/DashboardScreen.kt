@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.view.TextureView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -27,14 +28,20 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -167,6 +174,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -231,6 +245,8 @@ import com.framepad.ui.components.BreathingStatusPill
 import com.framepad.ui.components.QrCodeHelper
 import com.framepad.ui.components.SparklineChart
 import com.framepad.ui.components.TactileCard
+import com.framepad.ui.components.TvFocusHoverIndication
+import com.framepad.ui.components.horizontalWheelScroll
 import com.framepad.ui.settings.SettingsDialog
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -355,6 +371,10 @@ fun DashboardScreen(
   var selectedOmvSection by remember { mutableStateOf("all") }
   val snackbarHostState = remember { SnackbarHostState() }
   val haptic = LocalHapticFeedback.current
+  val frameInteraction = remember { MutableInteractionSource() }
+  val isFrameHovered by frameInteraction.collectIsHoveredAsState()
+  val isFrameFocused by frameInteraction.collectIsFocusedAsState()
+  var lastWheelStepMs by remember { mutableLongStateOf(0L) }
   val baseDensity = LocalDensity.current
   val uiScale = state.config.uiScale.coerceIn(0.72f, 1.35f)
   val scaledDensity = remember(baseDensity, uiScale) {
@@ -407,10 +427,54 @@ fun DashboardScreen(
     }
   }
 
+  BackHandler(
+    enabled = showPhotoGridWall || detailTarget != null || showSettingsTab != null || state.nightClockMode || state.pureFrameMode
+  ) {
+    when {
+      showPhotoGridWall -> showPhotoGridWall = false
+      detailTarget != null -> detailTarget = null
+      showSettingsTab != null -> showSettingsTab = null
+      state.nightClockMode -> onSetNightClockMode(false)
+      state.pureFrameMode -> onTogglePureFrame()
+    }
+  }
+
+  CompositionLocalProvider(LocalIndication provides TvFocusHoverIndication) {
   Box(
     modifier = Modifier
       .fillMaxSize()
       .background(BgDark)
+      .onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val anyModalOpen = showPhotoGridWall || detailTarget != null || showSettingsTab != null
+        if (state.nightClockMode && ev.key in setOf(Key.DirectionCenter, Key.Enter, Key.Spacebar, Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
+          onSetNightClockMode(false)
+          return@onPreviewKeyEvent true
+        }
+        if (anyModalOpen) return@onPreviewKeyEvent false
+        when (ev.key) {
+          Key.MediaNext, Key.PageDown -> { onNextPhoto(); true }
+          Key.MediaPrevious, Key.PageUp -> { onPrevPhoto(); true }
+          Key.MediaPlayPause -> { onTogglePhotoPause(); true }
+          Key.Menu, Key.Info, Key.I -> {
+            detailTarget = DashboardDetailTarget.PHOTO
+            true
+          }
+          Key.G -> {
+            showPhotoGridWall = true
+            true
+          }
+          Key.F -> {
+            onToggleFavoritePhoto()
+            true
+          }
+          Key.M -> {
+            onToggleVideoMute()
+            true
+          }
+          else -> false
+        }
+      }
   ) {
     val isFloatingLayout = state.config.layoutMode == DashboardLayoutMode.FLOATING || state.pureFrameMode
     AnimatedContent(
@@ -1140,6 +1204,7 @@ fun DashboardScreen(
       onDismiss = { showPhotoGridWall = false }
     )
   }
+  }
 }
 
 @Composable
@@ -1294,6 +1359,10 @@ private fun PhotoFramePanel(
     label = "photo_ambient_tint"
   )
   val haptic = LocalHapticFeedback.current
+  val frameInteraction = remember { MutableInteractionSource() }
+  val isFrameHovered by frameInteraction.collectIsHoveredAsState()
+  val isFrameFocused by frameInteraction.collectIsFocusedAsState()
+  var lastWheelStepMs by remember { mutableLongStateOf(0L) }
 
   val current = state.currentPhoto
   val isCurrentFav = current != null && (current.isFavorite || current.url in state.favoritePhotoUrls)
@@ -1347,8 +1416,8 @@ private fun PhotoFramePanel(
     ((0.45f - current.focusY) * 32f) * kenBurnsProgress
   } else 0f
 
-  LaunchedEffect(showControls, state.photoIndex, state.photoPaused, state.config.photoVideoMuted, isCurrentFav) {
-    if (showControls) {
+  LaunchedEffect(showControls, isFrameHovered, state.photoIndex, state.photoPaused, state.config.photoVideoMuted, isCurrentFav) {
+    if (showControls && !isFrameHovered) {
       delay(5500L)
       showControls = false
     }
@@ -1356,6 +1425,50 @@ private fun PhotoFramePanel(
 
   Surface(
     modifier = modifier
+      .hoverable(frameInteraction)
+      .focusable(interactionSource = frameInteraction)
+      .onKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+        when (ev.key) {
+          Key.DirectionLeft -> {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            latestOnStepPhoto(-latestNavStep)
+            true
+          }
+          Key.DirectionRight -> {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            latestOnStepPhoto(latestNavStep)
+            true
+          }
+          Key.DirectionCenter, Key.Enter, Key.Spacebar -> {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            val canvasTap = latestOnFloatingCanvasTap
+            if (canvasTap != null) canvasTap()
+            else if (!showControls) showControls = true
+            else onTogglePause()
+            true
+          }
+          else -> false
+        }
+      }
+      .pointerInput(Unit) {
+        awaitPointerEventScope {
+          while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Scroll) {
+              val ch = event.changes.firstOrNull() ?: continue
+              val delta = ch.scrollDelta.y + ch.scrollDelta.x
+              val now = System.currentTimeMillis()
+              if (delta != 0f && now - lastWheelStepMs >= 220L) {
+                lastWheelStepMs = now
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                latestOnStepPhoto(if (delta > 0f) latestNavStep else -latestNavStep)
+                ch.consume()
+              }
+            }
+          }
+        }
+      }
       .pointerInput(Unit) {
         detectTapGestures(
           onTap = {
@@ -1403,11 +1516,16 @@ private fun PhotoFramePanel(
       PhotoFrameStyle.FILM_DARK -> Color(0xFF080A0F)
       PhotoFrameStyle.AMBIENT_BLUR -> Color(0xFF0F172A)
     },
-    border = if (isFloatingCanvas) null else BorderStroke(
-      1.dp,
-      if (showControls) AccentBlue.copy(alpha = 0.65f)
-      else if (state.config.photoAmbientPalette) animatedAmbientTint.copy(alpha = 0.55f)
-      else CardBorder
+    border = if (isFloatingCanvas) {
+      if (isFrameFocused) BorderStroke(2.dp, AccentBlue) else null
+    } else BorderStroke(
+      if (isFrameFocused) 2.2.dp else 1.dp,
+      when {
+        isFrameFocused -> AccentBlue
+        showControls || isFrameHovered -> AccentBlue.copy(alpha = 0.7f)
+        state.config.photoAmbientPalette -> animatedAmbientTint.copy(alpha = 0.55f)
+        else -> CardBorder
+      }
     )
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1707,8 +1825,9 @@ private fun PhotoFramePanel(
         }
       }
 
+      val topScrollState = rememberScrollState()
       AnimatedVisibility(
-        visible = !isFloatingCanvas && showControls,
+        visible = !isFloatingCanvas && (showControls || isFrameHovered),
         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)),
         exit = fadeOut(tween(180)),
         modifier = Modifier
@@ -1722,7 +1841,8 @@ private fun PhotoFramePanel(
         ) {
           Row(
             modifier = Modifier
-              .horizontalScroll(rememberScrollState())
+              .horizontalScroll(topScrollState)
+              .horizontalWheelScroll(topScrollState)
               .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1792,6 +1912,70 @@ private fun PhotoFramePanel(
               onClick = onDoubleTap
             )
           }
+        }
+      }
+
+      AnimatedVisibility(
+        visible = (isFrameHovered || isFrameFocused || showControls) && items.size > 1 && !isDragging,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(160)),
+        modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp)
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = Color(0x990B1120),
+          border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.55f)),
+          modifier = Modifier.clip(CircleShape).clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onStepPhoto(-navStep)
+          }
+        ) {
+          Icon(
+            Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+            contentDescription = "上一张",
+            tint = TextPrimary,
+            modifier = Modifier.padding(8.dp).size(26.dp)
+          )
+        }
+      }
+
+      AnimatedVisibility(
+        visible = (isFrameHovered || isFrameFocused || showControls) && items.size > 1 && !isDragging,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(160)),
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = Color(0x990B1120),
+          border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.55f)),
+          modifier = Modifier.clip(CircleShape).clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onStepPhoto(navStep)
+          }
+        ) {
+          Icon(
+            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = "下一张",
+            tint = TextPrimary,
+            modifier = Modifier.padding(8.dp).size(26.dp)
+          )
+        }
+      }
+
+      if (isFrameFocused && !isFloatingCanvas && !showControls) {
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = Color(0xBB0B1120),
+          border = BorderStroke(0.7.dp, AccentBlue.copy(alpha = 0.7f)),
+          modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+        ) {
+          Text(
+            text = "遥控器：←/→ 切图 · OK 控制 · ↑↓ 切换焦点",
+            color = AccentBlue,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+          )
         }
       }
 
@@ -2665,10 +2849,12 @@ private fun BottomSmartControlBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween
     ) {
+      val dockScroll = rememberScrollState()
       Row(
         modifier = Modifier
           .weight(1f)
-          .horizontalScroll(rememberScrollState()),
+          .horizontalScroll(dockScroll)
+          .horizontalWheelScroll(dockScroll),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
@@ -2907,6 +3093,10 @@ private fun CalendarMonthDialog(
   var newTime by remember { mutableStateOf("全天") }
   var newRepeatRule by remember { mutableStateOf(EventRepeatRule.NONE) }
   val haptic = LocalHapticFeedback.current
+  val frameInteraction = remember { MutableInteractionSource() }
+  val isFrameHovered by frameInteraction.collectIsHoveredAsState()
+  val isFrameFocused by frameInteraction.collectIsFocusedAsState()
+  var lastWheelStepMs by remember { mutableLongStateOf(0L) }
   val cells = remember(currentMonth, events) { CalendarSummary.buildMonthGrid(currentMonth, events) }
   val headers = listOf("一", "二", "三", "四", "五", "六", "日")
   val selectedDateEvents = remember(selectedDate, events) { events.filter { it.date == selectedDate } }
@@ -4130,6 +4320,9 @@ private fun FloorplanLightsModal(
                 onOrbitDrag = { dx, dy ->
                   yawDeg -= dx * 0.35f
                   pitchDeg = (pitchDeg + dy * 0.25f).coerceIn(16f, 82f)
+                },
+                onWheelZoom = { dZoom ->
+                  zoom3d = (zoom3d + dZoom).coerceIn(0.65f, 1.85f)
                 },
                 onToggleEntity = onToggleEntity,
                 modifier = Modifier
@@ -6024,7 +6217,12 @@ private fun BrightnessControlModal(
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         Text("当前调度策略：${state.brightnessDecision.periodLabel}（常亮：${if (state.brightnessDecision.keepScreenAwake) "开启" else "夜间休眠"}）")
-        Text("电池保护：${state.battery.levelPercent}% · ${state.battery.guardNote}", fontSize = 13.sp, color = TextMuted)
+        val battLine = if (state.battery.hasBattery && state.battery.levelPercent >= 0) {
+          "电池保护：${state.battery.levelPercent}% · ${state.battery.guardNote}"
+        } else {
+          "供电模式：${state.battery.guardNote}"
+        }
+        Text(battLine, fontSize = 13.sp, color = TextMuted)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -6224,6 +6422,10 @@ private fun AppliancesDetailModal(
     )
   }
   val haptic = LocalHapticFeedback.current
+  val frameInteraction = remember { MutableInteractionSource() }
+  val isFrameHovered by frameInteraction.collectIsHoveredAsState()
+  val isFrameFocused by frameInteraction.collectIsFocusedAsState()
+  var lastWheelStepMs by remember { mutableLongStateOf(0L) }
   val entitiesMap = haosData?.applianceEntities.orEmpty()
   val speakers = haosData?.speakers.orEmpty()
 

@@ -773,7 +773,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private fun evaluateBatteryProtection() {
     val st = _uiState.value
     val cfg = st.config
-    if (!cfg.batteryProtectionEnabled || cfg.haosChargerSwitchId.isBlank()) return
+    if (!cfg.batteryProtectionEnabled || cfg.haosChargerSwitchId.isBlank() || !st.battery.hasBattery) return
     val haos = (st.haosState as? SourceState.Online)?.data ?: return
     val pct = st.battery.levelPercent
     if (pct !in 0..100) return

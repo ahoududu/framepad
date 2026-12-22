@@ -689,7 +689,11 @@ private fun ClockAndEnvironmentWidget(
             tint = if (state.battery.levelPercent in 0..20) FrameAccentRed else FrameAccentGreen,
             modifier = Modifier.size(13.dp)
           )
-          val pctTxt = if (state.battery.levelPercent >= 0) "${state.battery.levelPercent}% · " else ""
+          val pctTxt = if (state.battery.hasBattery && state.battery.levelPercent >= 0) {
+            "${state.battery.levelPercent}% · "
+          } else {
+            "常供电 · "
+          }
           Text(text = "$pctTxt$brightText ›", color = FrameTextMuted, fontSize = 11.sp)
         }
       }

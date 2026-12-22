@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +81,7 @@ internal fun True3DFloorplanStage(
   zoom: Float,
   showLabels: Boolean,
   onOrbitDrag: (dx: Float, dy: Float) -> Unit,
+  onWheelZoom: (deltaZoom: Float) -> Unit = {},
   onToggleEntity: (String) -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -96,6 +104,7 @@ internal fun True3DFloorplanStage(
   }
 
   val latestOrbitDrag by rememberUpdatedState(onOrbitDrag)
+  val latestWheelZoom by rememberUpdatedState(onWheelZoom)
   val latestToggleEntity by rememberUpdatedState(onToggleEntity)
 
   BoxWithConstraints(
@@ -107,6 +116,34 @@ internal fun True3DFloorplanStage(
         )
       )
       .border(0.8.dp, Color(0xFF22304D), RoundedCornerShape(16.dp))
+      .focusable()
+      .onKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+        when (ev.key) {
+          Key.DirectionLeft -> { latestOrbitDrag(24f, 0f); true }
+          Key.DirectionRight -> { latestOrbitDrag(-24f, 0f); true }
+          Key.DirectionUp -> { latestOrbitDrag(0f, -20f); true }
+          Key.DirectionDown -> { latestOrbitDrag(0f, 20f); true }
+          Key.Plus, Key.Equals -> { latestWheelZoom(0.12f); true }
+          Key.Minus -> { latestWheelZoom(-0.12f); true }
+          else -> false
+        }
+      }
+      .pointerInput(Unit) {
+        awaitPointerEventScope {
+          while (true) {
+            val ev = awaitPointerEvent()
+            if (ev.type == PointerEventType.Scroll) {
+              val ch = ev.changes.firstOrNull() ?: continue
+              val dy = ch.scrollDelta.y
+              if (dy != 0f) {
+                latestWheelZoom(if (dy < 0f) 0.12f else -0.12f)
+                ch.consume()
+              }
+            }
+          }
+        }
+      }
       .pointerInput(Unit) {
         detectDragGestures { change, dragAmount ->
           change.consume()

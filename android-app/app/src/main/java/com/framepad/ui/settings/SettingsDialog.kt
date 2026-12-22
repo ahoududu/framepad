@@ -81,6 +81,7 @@ import com.framepad.data.settings.ServerDeviceProfile
 import com.framepad.data.settings.StackedFramePosition
 import com.framepad.service.AppReleaseInfo
 import com.framepad.service.AppUpdateHelper
+import com.framepad.ui.components.horizontalWheelScrollRow
 import kotlinx.coroutines.launch
 
 private enum class HaosPickerField {
@@ -300,12 +301,18 @@ fun SettingsDialog(
             }
             2 -> {
               Text("照片来源", fontSize = 12.sp, color = Color(0xFF94A3B8))
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 PhotoProtocol.entries.forEach { p ->
                   FilterChip(selected = photoProtocol == p, onClick = { photoProtocol = p }, label = { Text(p.label, fontSize = 11.sp) })
                 }
               }
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 PhotoSortOrder.entries.forEach { s ->
                   FilterChip(selected = photoSortOrder == s, onClick = { photoSortOrder = s }, label = { Text(s.label, fontSize = 11.sp) })
                 }
@@ -343,13 +350,19 @@ fun SettingsDialog(
                 Text("动态照片微动播放（自动播放 MVIMG 内嵌小视频）", fontSize = 12.sp)
               }
               Text("转场动画风格", fontSize = 12.sp, color = Color(0xFF94A3B8))
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 PhotoTransitionStyle.entries.forEach { t ->
                   FilterChip(selected = photoTransitionStyle == t, onClick = { photoTransitionStyle = t }, label = { Text(t.label, fontSize = 11.sp) })
                 }
               }
               Text("画框视觉风格", fontSize = 12.sp, color = Color(0xFF94A3B8))
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 PhotoFrameStyle.entries.forEach { f ->
                   FilterChip(selected = photoFrameStyle == f, onClick = { photoFrameStyle = f }, label = { Text(f.label, fontSize = 11.sp) })
                 }
@@ -475,7 +488,10 @@ fun SettingsDialog(
               val ov = liveHaosOverview
               if (ov != null && ov.areas.isNotEmpty()) {
                 Text("📍 按所在房间一键自动匹配（免逐个挑）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                   ov.areas.forEach { area ->
                     FilterChip(
                       selected = false,
@@ -617,7 +633,10 @@ fun SettingsDialog(
             }
             4 -> {
               Text("一键布局情景预设", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF34D399))
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 LayoutPreset.entries.forEach { preset ->
                   FilterChip(
                     selected = false,
@@ -850,7 +869,10 @@ fun SettingsDialog(
                       modifier = Modifier.weight(0.9f)
                     )
                   }
-                  Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                     OutlinedButton(
                       enabled = !syncBusy && serverSyncUrl.isNotBlank(),
                       onClick = {
@@ -907,7 +929,10 @@ fun SettingsDialog(
                     ) { Text("上传当前配置", fontSize = 11.sp) }
                   }
                   if (serverProfiles.isNotEmpty()) {
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                       serverProfiles.forEach { prof ->
                         FilterChip(
                           selected = serverDeviceId.equals(prof.id, ignoreCase = true),
@@ -929,7 +954,10 @@ fun SettingsDialog(
                 }
               }
 
-              Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
                 FilterChip(selected = showSparklines, onClick = { showSparklines = !showSparklines }, label = { Text("趋势曲线", fontSize = 11.sp) })
               }
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

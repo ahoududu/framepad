@@ -12,6 +12,7 @@ data class BatteryStatus(
   val levelPercent: Int = -1,
   val isCharging: Boolean = false,
   val tempCelsius: Float? = null,
+  val hasBattery: Boolean = false,
   val guardNote: String = "未读取电池"
 )
 
@@ -67,19 +68,22 @@ class BatteryMonitor(private val context: Context, private val onUpdate: (Batter
   private val receiver = object : BroadcastReceiver() {
     override fun onReceive(ctx: Context?, intent: Intent?) {
       if (intent == null) return
+      val present = intent.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)
       val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
       val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-      val pct = if (level >= 0) (level * 100 / scale) else -1
+      val pct = if (present && level >= 0) (level * 100 / scale) else -1
+      val hasBatt = present && pct in 0..100
       val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
       val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
       val rawTemp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
-      val tempC = if (rawTemp > 0) rawTemp / 10f else null
+      val tempC = if (hasBatt && rawTemp > 0) rawTemp / 10f else null
       val note = when {
+        !hasBatt -> "外接电源常供电（电视盒子/无电池）"
         pct in 0..20 -> "低电量 建议开启充电"
         pct >= 80 -> "高电量 建议断开充电防鼓包"
         else -> "健康保护区间"
       }
-      onUpdate(BatteryStatus(pct, charging, tempC, note))
+      onUpdate(BatteryStatus(pct, charging, tempC, hasBatt, note))
     }
   }
 

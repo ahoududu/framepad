@@ -13,6 +13,7 @@ enum class LayoutPreset(val label: String, val description: String) {
   BALANCED("均衡运维", "左57%相框 + 时钟/日程/PC/PVE/NAS"),
   FLOATING_IMMERSIVE("沉浸画框", "全屏照片底图 + 四角半透明自动轮换"),
   SMART_HOME("家居中控", "时钟/米家开关/全屋用电/日程"),
+  TV_LIVING("电视客厅", "大号缩放1.18x + 沉浸相框与遥控适配"),
   OPS_WALL("运维大屏", "左47%相框 + 节点/温度墙/存储池轮换")
 }
 
@@ -155,6 +156,19 @@ object LayoutConfigHelper {
       floatingBottomRightCsv = "ENERGY_POWER,CALENDAR_AGENDA",
       floatingAutoRotate = true,
       showCalendarCard = true
+    )
+    LayoutPreset.TV_LIVING -> cfg.copy(
+      layoutMode = DashboardLayoutMode.FLOATING,
+      uiScale = 1.18f,
+      floatingCardScale = 1.08f,
+      floatingBgAlpha = 0.52f,
+      floatingAutoRotate = true,
+      floatingShowPhotoMeta = true,
+      stackedWidgetOrderCsv = "CLOCK_ENV,HAOS_ENV,HOME_APPLIANCES,CALENDAR_AGENDA",
+      floatingTopLeftCsv = "CLOCK_ENV",
+      floatingTopRightCsv = "HAOS_ENV",
+      floatingBottomLeftCsv = "HOME_APPLIANCES",
+      floatingBottomRightCsv = "CALENDAR_AGENDA"
     )
     LayoutPreset.OPS_WALL -> cfg.copy(
       layoutMode = cfg.layoutMode,
