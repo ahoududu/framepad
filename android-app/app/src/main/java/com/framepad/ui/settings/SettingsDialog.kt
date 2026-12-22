@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,6 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
@@ -246,41 +251,217 @@ fun SettingsDialog(
     if (granted) onRescanPhotos()
   }
 
-  val tabs = listOf("PC/NAS", "PVE", "相框/日历", "HAOS/调光", "布局/组件", "专业/诊断")
+  val tabs = listOf(
+    "💻 PC / NAS" to "主机与存储探针",
+    "🖥️ PVE 集群" to "节点与只读 Token",
+    "🖼️ 相框 / 日历" to "画框视听与日程",
+    "🏠 HAOS / 调光" to "米家与自动调度",
+    "📐 布局 / 组件" to "堆叠浮动与TV预设",
+    "🛠️ 专业 / 诊断" to "同步与全链路检测"
+  )
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("数据源与专业设置") },
-    text = {
-      Column(modifier = Modifier.fillMaxWidth()) {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.92f)
+        .fillMaxHeight(0.88f)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        // 顶部栏
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
           modifier = Modifier.fillMaxWidth()
         ) {
-          Text(
-            text = configServerUrl?.let { "网页配参：$it" } ?: "支持电脑浏览器扫码配参及 JSON 导出",
-            fontSize = 12.sp,
-            modifier = Modifier.weight(1f)
-          )
-          TextButton(onClick = onToggleWebConfig) {
-            Text(if (configServerUrl == null) "开启网页配参" else "停止")
+          Column(modifier = Modifier.weight(1f)) {
+            Text("FramePad 数据源与专业设置中心", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF1F5F9))
+            Text(
+              text = configServerUrl?.let { "网页配参已就绪：$it" } ?: "支持浏览器扫码配参、多平板云同步与全链路诊断",
+              fontSize = 11.sp,
+              color = if (configServerUrl != null) Color(0xFF34D399) else Color(0xFF94A3B8)
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onToggleWebConfig) {
+              Text(if (configServerUrl == null) "开启网页配参" else "停止网页配参", fontSize = 11.sp)
+            }
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Button(onClick = {
+              val evStart = (eveningStartHour.toIntOrNull() ?: 20).coerceIn(16, 22)
+              val ngStart = (nightStartHour.toIntOrNull() ?: 23).coerceIn((evStart + 1).coerceAtMost(23), 23)
+              val bMin = (batteryMinPct.toIntOrNull() ?: 20).coerceIn(5, 60)
+              val bMax = (batteryMaxPct.toIntOrNull() ?: 80).coerceIn((bMin + 10).coerceAtMost(98), 99)
+              onSave(
+                config.copy(
+                  pcHost = pcHost.trim(),
+                  pcPort = (pcPort.toIntOrNull() ?: 19800).coerceIn(1, 65535),
+                  pcMacAddress = pcMacAddress.trim(),
+                  omvBaseUrl = omvBaseUrl.trim(),
+                  omvWorkbenchUrl = omvWorkbenchUrl.trim(),
+                  pollIntervalSec = (pollIntervalSec.toIntOrNull() ?: 5).coerceIn(2, 60),
+                  pveBaseUrl = pveBaseUrl.trim(),
+                  pveNode = pveNode.trim(),
+                  pveToken = pveToken.trim(),
+                  pveTrustSelfSigned = pveSelfSigned,
+                  photoProtocol = photoProtocol,
+                  photoSortOrder = photoSortOrder,
+                  photoScaleMode = photoScaleMode,
+                  photoSourceUrl = photoSourceUrl.trim(),
+                  photoUsername = photoUsername.trim(),
+                  photoPassword = photoPassword,
+                  photoIntervalSec = (photoIntervalSec.toIntOrNull() ?: 20).coerceIn(5, 300),
+                  photoIncludeVideos = photoIncludeVideos,
+                  photoVideoMuted = photoVideoMuted,
+                  photoVideoMaxSec = (photoVideoMaxSec.toIntOrNull() ?: 30).coerceIn(0, 300),
+                  photoFilterText = photoFilterText.trim(),
+                  photoAutoCollage = photoAutoCollage,
+                  photoPlayMotion = photoPlayMotion,
+                  photoTransitionStyle = photoTransitionStyle,
+                  photoFrameStyle = photoFrameStyle,
+                  photoAmbientPalette = photoAmbientPalette,
+                  photoFilterNonScenic = photoFilterNonScenic,
+                  photoCollapseBursts = photoCollapseBursts,
+                  photoOnThisDayWindowDays = (photoOnThisDayWindowDays.toIntOrNull() ?: 3).coerceIn(0, 15),
+                  photoGuestSafeMode = photoGuestSafeMode,
+                  photoPauseWhenUnoccupied = photoPauseWhenUnoccupied,
+                  photoWelcomeOnThisDay = photoWelcomeOnThisDay,
+                  photoBgmEnabled = photoBgmEnabled,
+                  photoBgmUrl = photoBgmUrl.trim(),
+                  photoBgmVolumePct = (photoBgmVolumePct.toIntOrNull() ?: 30).coerceIn(0, 100),
+                  photoSyncServerState = photoSyncServerState,
+                  icsUrl = icsUrl.trim(),
+                  haosBaseUrl = haosBaseUrl.trim(),
+                  haosToken = haosToken.trim(),
+                  haosEntityIds = haosEntityIds.trim(),
+                  haosTempEntityId = haosTempEntityId.trim(),
+                  haosHumidityEntityId = haosHumidityEntityId.trim(),
+                  haosOutdoorTempEntityId = haosOutdoorTempEntityId.trim(),
+                  haosWeatherEntityId = haosWeatherEntityId.trim(),
+                  haosOccupancyEntityId = haosOccupancyEntityId.trim(),
+                  haosDoorbellEntityId = haosDoorbellEntityId.trim(),
+                  haosProactiveAlerts = haosProactiveAlerts,
+                  haosChargerSwitchId = haosChargerSwitchId.trim(),
+                  haosFloorplanYaml = haosFloorplanYaml.trim(),
+                  autoBrightnessSchedule = autoBrightness,
+                  autoNightClockMode = autoNightClockMode,
+                  autoNightUnoccupiedMinutes = (autoNightUnoccupiedMinutes.toIntOrNull() ?: 0).coerceIn(0, 240),
+                  dayStartHour = (dayStartHour.toIntOrNull() ?: 8).coerceIn(5, 11),
+                  dayBrightnessPct = (dayBrightnessPct.toIntOrNull() ?: 70).coerceIn(10, 100),
+                  eveningStartHour = evStart,
+                  eveningBrightnessPct = (eveningBrightnessPct.toIntOrNull() ?: 25).coerceIn(5, 80),
+                  nightStartHour = ngStart,
+                  nightBrightnessPct = (nightBrightnessPct.toIntOrNull() ?: 5).coerceIn(3, 50),
+                  batteryProtectionEnabled = batteryProtection,
+                  batteryMinPct = bMin,
+                  batteryMaxPct = bMax,
+                  keepScreenOn = keepScreenOn,
+                  frameSplitRatio = frameSplitRatio.coerceIn(0.45f, 0.70f),
+                  showSparklines = showSparklines,
+                  cpuAlertThresholdPct = (cpuAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 99),
+                  tempAlertThresholdC = (tempAlertThresholdC.toIntOrNull() ?: 75).coerceIn(45, 105),
+                  diskAlertThresholdPct = (diskAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 98),
+                  layoutMode = layoutMode,
+                  stackedFramePosition = stackedFramePosition,
+                  stackedWidgetOrderCsv = LayoutConfigHelper.encodeWidgetList(stackedAllOrder.filter { it in stackedEnabledSet }),
+                  stackedAutoRotateEnabled = stackedAutoRotateEnabled,
+                  stackedPinnedCount = (stackedPinnedCount.toIntOrNull() ?: 2).coerceIn(0, 5),
+                  stackedRotatePageSize = (stackedRotatePageSize.toIntOrNull() ?: 3).coerceIn(1, 5),
+                  widgetRotateIntervalSec = (widgetRotateIntervalSec.toIntOrNull() ?: 10).coerceIn(3, 60),
+                  floatingTopLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingTopLeft),
+                  floatingTopRightCsv = LayoutConfigHelper.encodeWidgetList(floatingTopRight),
+                  floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
+                  floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
+                  floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
+                  floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
+                  uiScale = uiScale.coerceIn(0.72f, 1.35f),
+                  floatingAutoRotate = floatingAutoRotate,
+                  floatingShowPhotoMeta = floatingShowPhotoMeta,
+                  guestLockEnabled = guestLockEnabled,
+                  serverSyncEnabled = serverSyncEnabled,
+                  serverSyncUrl = serverSyncUrl.trim().trimEnd('/'),
+                  serverDeviceId = serverDeviceId.trim(),
+                  serverSyncToken = serverSyncToken.trim(),
+                  showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
+                  showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
+                  showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,
+                  showOmvCard = DashboardWidgetType.NAS_OVERVIEW in stackedEnabledSet
+                )
+              )
+            }) { Text("保存配置") }
           }
         }
 
-        PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
-          tabs.forEachIndexed { idx, title ->
-            Tab(selected = tab == idx, onClick = { tab = idx }, text = { Text(title, fontSize = 12.sp) })
-          }
-        }
-
-        Column(
+        // 双栏配置区：左分类导航 | 右滚动表单
+        Row(
           modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 370.dp)
-            .verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(8.dp)
+            .weight(1f)
+            .fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(0.8.dp, Color(0xFF22304D)),
+            modifier = Modifier
+              .weight(0.24f)
+              .fillMaxHeight()
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp)
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              tabs.forEachIndexed { idx, (title, sub) ->
+                val isSel = tab == idx
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isSel) Color(0xFF38BDF8).copy(alpha = 0.22f) else Color(0xFF141E33),
+                  border = BorderStroke(
+                    if (isSel) 1.dp else 0.5.dp,
+                    if (isSel) Color(0xFF38BDF8) else Color(0xFF22304D)
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { tab = idx }
+                ) {
+                  Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, fontSize = 13.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = Color(0xFFF1F5F9))
+                    Text(sub, fontSize = 10.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  }
+                }
+              }
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(0.8.dp, Color(0xFF22304D)),
+            modifier = Modifier
+              .weight(0.76f)
+              .fillMaxHeight()
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
           when (tab) {
             0 -> {
               OutlinedTextField(value = pcHost, onValueChange = { pcHost = it }, label = { Text("Win PC IP（USB 调试用 127.0.0.1）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1086,118 +1267,11 @@ fun SettingsDialog(
             }
           }
         }
+          }
+        }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = {
-        val evStart = (eveningStartHour.toIntOrNull() ?: 20).coerceIn(16, 22)
-        val ngStart = (nightStartHour.toIntOrNull() ?: 23).coerceIn((evStart + 1).coerceAtMost(23), 23)
-        val bMin = (batteryMinPct.toIntOrNull() ?: 20).coerceIn(5, 60)
-        val bMax = (batteryMaxPct.toIntOrNull() ?: 80).coerceIn((bMin + 10).coerceAtMost(98), 99)
-        onSave(
-          config.copy(
-            pcHost = pcHost.trim(),
-            pcPort = (pcPort.toIntOrNull() ?: 19800).coerceIn(1, 65535),
-            pcMacAddress = pcMacAddress.trim(),
-            omvBaseUrl = omvBaseUrl.trim(),
-            omvWorkbenchUrl = omvWorkbenchUrl.trim(),
-            pollIntervalSec = (pollIntervalSec.toIntOrNull() ?: 5).coerceIn(2, 60),
-            pveBaseUrl = pveBaseUrl.trim(),
-            pveNode = pveNode.trim(),
-            pveToken = pveToken.trim(),
-            pveTrustSelfSigned = pveSelfSigned,
-            photoProtocol = photoProtocol,
-            photoSortOrder = photoSortOrder,
-            photoScaleMode = photoScaleMode,
-            photoSourceUrl = photoSourceUrl.trim(),
-            photoUsername = photoUsername.trim(),
-            photoPassword = photoPassword,
-            photoIntervalSec = (photoIntervalSec.toIntOrNull() ?: 20).coerceIn(5, 300),
-            photoIncludeVideos = photoIncludeVideos,
-            photoVideoMuted = photoVideoMuted,
-            photoVideoMaxSec = (photoVideoMaxSec.toIntOrNull() ?: 30).coerceIn(0, 300),
-            photoFilterText = photoFilterText.trim(),
-            photoAutoCollage = photoAutoCollage,
-            photoPlayMotion = photoPlayMotion,
-            photoTransitionStyle = photoTransitionStyle,
-            photoFrameStyle = photoFrameStyle,
-            photoAmbientPalette = photoAmbientPalette,
-            photoFilterNonScenic = photoFilterNonScenic,
-            photoCollapseBursts = photoCollapseBursts,
-            photoOnThisDayWindowDays = (photoOnThisDayWindowDays.toIntOrNull() ?: 3).coerceIn(0, 15),
-            photoGuestSafeMode = photoGuestSafeMode,
-            photoPauseWhenUnoccupied = photoPauseWhenUnoccupied,
-            photoWelcomeOnThisDay = photoWelcomeOnThisDay,
-            photoBgmEnabled = photoBgmEnabled,
-            photoBgmUrl = photoBgmUrl.trim(),
-            photoBgmVolumePct = (photoBgmVolumePct.toIntOrNull() ?: 30).coerceIn(0, 100),
-            photoSyncServerState = photoSyncServerState,
-            icsUrl = icsUrl.trim(),
-            haosBaseUrl = haosBaseUrl.trim(),
-            haosToken = haosToken.trim(),
-            haosEntityIds = haosEntityIds.trim(),
-            haosTempEntityId = haosTempEntityId.trim(),
-            haosHumidityEntityId = haosHumidityEntityId.trim(),
-            haosOutdoorTempEntityId = haosOutdoorTempEntityId.trim(),
-            haosWeatherEntityId = haosWeatherEntityId.trim(),
-            haosOccupancyEntityId = haosOccupancyEntityId.trim(),
-            haosDoorbellEntityId = haosDoorbellEntityId.trim(),
-            haosProactiveAlerts = haosProactiveAlerts,
-            haosChargerSwitchId = haosChargerSwitchId.trim(),
-            haosFloorplanYaml = haosFloorplanYaml.trim(),
-            autoBrightnessSchedule = autoBrightness,
-            autoNightClockMode = autoNightClockMode,
-            autoNightUnoccupiedMinutes = (autoNightUnoccupiedMinutes.toIntOrNull() ?: 0).coerceIn(0, 240),
-            dayStartHour = (dayStartHour.toIntOrNull() ?: 8).coerceIn(5, 11),
-            dayBrightnessPct = (dayBrightnessPct.toIntOrNull() ?: 70).coerceIn(10, 100),
-            eveningStartHour = evStart,
-            eveningBrightnessPct = (eveningBrightnessPct.toIntOrNull() ?: 25).coerceIn(5, 80),
-            nightStartHour = ngStart,
-            nightBrightnessPct = (nightBrightnessPct.toIntOrNull() ?: 5).coerceIn(3, 50),
-            batteryProtectionEnabled = batteryProtection,
-            batteryMinPct = bMin,
-            batteryMaxPct = bMax,
-            keepScreenOn = keepScreenOn,
-            frameSplitRatio = frameSplitRatio.coerceIn(0.45f, 0.70f),
-            showSparklines = showSparklines,
-            cpuAlertThresholdPct = (cpuAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 99),
-            tempAlertThresholdC = (tempAlertThresholdC.toIntOrNull() ?: 75).coerceIn(45, 105),
-            diskAlertThresholdPct = (diskAlertThresholdPct.toIntOrNull() ?: 85).coerceIn(50, 98),
-            layoutMode = layoutMode,
-            stackedFramePosition = stackedFramePosition,
-            stackedWidgetOrderCsv = LayoutConfigHelper.encodeWidgetList(stackedAllOrder.filter { it in stackedEnabledSet }),
-            stackedAutoRotateEnabled = stackedAutoRotateEnabled,
-            stackedPinnedCount = (stackedPinnedCount.toIntOrNull() ?: 2).coerceIn(0, 5),
-            stackedRotatePageSize = (stackedRotatePageSize.toIntOrNull() ?: 3).coerceIn(1, 5),
-            widgetRotateIntervalSec = (widgetRotateIntervalSec.toIntOrNull() ?: 10).coerceIn(3, 60),
-            floatingTopLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingTopLeft),
-            floatingTopRightCsv = LayoutConfigHelper.encodeWidgetList(floatingTopRight),
-            floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
-            floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
-            floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
-            floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
-            uiScale = uiScale.coerceIn(0.72f, 1.35f),
-            floatingAutoRotate = floatingAutoRotate,
-            floatingShowPhotoMeta = floatingShowPhotoMeta,
-            guestLockEnabled = guestLockEnabled,
-            serverSyncEnabled = serverSyncEnabled,
-            serverSyncUrl = serverSyncUrl.trim().trimEnd('/'),
-            serverDeviceId = serverDeviceId.trim(),
-            serverSyncToken = serverSyncToken.trim(),
-            showCalendarCard = DashboardWidgetType.CALENDAR_AGENDA in stackedEnabledSet,
-            showPcCard = DashboardWidgetType.PC_OVERVIEW in stackedEnabledSet,
-            showPveCard = DashboardWidgetType.PVE_CLUSTER in stackedEnabledSet,
-            showOmvCard = DashboardWidgetType.NAS_OVERVIEW in stackedEnabledSet
-          )
-        )
-      }) {
-        Text("保存")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("取消") }
     }
-  )
+  }
 
   activeHaosPicker?.let { pickerField ->
     val category = when (pickerField) {

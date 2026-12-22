@@ -43,6 +43,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.Arrangement
@@ -247,6 +248,7 @@ import com.framepad.ui.components.SparklineChart
 import com.framepad.ui.components.TactileCard
 import com.framepad.ui.components.TvFocusHoverIndication
 import com.framepad.ui.components.horizontalWheelScroll
+import com.framepad.ui.components.horizontalWheelScrollRow
 import com.framepad.ui.settings.SettingsDialog
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -3101,256 +3103,312 @@ private fun CalendarMonthDialog(
   val headers = listOf("一", "二", "三", "四", "五", "六", "日")
   val selectedDateEvents = remember(selectedDate, events) { events.filter { it.date == selectedDate } }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        IconButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
-          Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "上月")
-        }
-        Text("${currentMonth.year} 年 ${currentMonth.monthValue} 月", fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          TextButton(onClick = {
-            val today = LocalDate.now()
-            selectedDate = today
-            currentMonth = YearMonth.from(today)
-            newDate = today.toString()
-          }) {
-            Text("今天", fontSize = 12.sp)
-          }
-          IconButton(onClick = {
-            if (showAddForm) {
-              editingEventId = null
-              newTitle = ""
-              newTime = "全天"
-              newRepeatRule = EventRepeatRule.NONE
-            }
-            newDate = selectedDate.toString()
-            showAddForm = !showAddForm
-          }) {
-            Icon(Icons.Outlined.Add, contentDescription = "为选中日期添加日程", tint = AccentBlue)
-          }
-          IconButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "下月")
-          }
-        }
-      }
-    },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.92f)
+        .fillMaxHeight(0.86f)
+    ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 440.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        if (showAddForm) {
-          Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF1E293B), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              OutlinedTextField(
-                value = newTitle,
-                onValueChange = { newTitle = it },
-                label = { Text(if (editingEventId != null) "修改日程名称" else "日程/倒计时名称（如：过生日）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = newDate, onValueChange = { newDate = it }, label = { Text("日期 YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1.3f))
-                OutlinedTextField(value = newTime, onValueChange = { newTime = it }, label = { Text("时间") }, singleLine = true, modifier = Modifier.weight(0.7f))
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-              ) {
-                EventRepeatRule.entries.forEach { rule ->
-                  FilterChip(
-                    selected = newRepeatRule == rule,
-                    onClick = { newRepeatRule = rule },
-                    label = { Text(rule.label, fontSize = 11.sp) }
-                  )
-                }
-              }
-              Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = {
-                  editingEventId = null
-                  showAddForm = false
-                }) { Text("收起") }
-                Button(onClick = {
-                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                  val targetId = editingEventId
-                  if (targetId != null) {
-                    onEditEvent(targetId, newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
-                  } else {
-                    onAddEvent(newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
-                  }
+        // 顶部栏
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("${currentMonth.year} 年 ${currentMonth.monthValue} 月 · 家庭日程与计时", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
+              Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "上月", modifier = Modifier.size(16.dp))
+              Text("上月", fontSize = 11.sp)
+            }
+            OutlinedButton(onClick = {
+              val today = LocalDate.now()
+              selectedDate = today
+              currentMonth = YearMonth.from(today)
+              newDate = today.toString()
+            }) { Text("今天", fontSize = 11.sp) }
+            OutlinedButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
+              Text("下月", fontSize = 11.sp)
+              Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "下月", modifier = Modifier.size(16.dp))
+            }
+            FilterChip(
+              selected = showAddForm,
+              onClick = {
+                if (showAddForm) {
                   editingEventId = null
                   newTitle = ""
                   newTime = "全天"
                   newRepeatRule = EventRepeatRule.NONE
-                  showAddForm = false
-                }) { Text(if (editingEventId != null) "更新日程" else "保存日程") }
-              }
-            }
-          }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth()) {
-          headers.forEach { d ->
-            Text(d, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = TextMuted, fontSize = 12.sp)
-          }
-        }
-        cells.chunked(7).forEach { week ->
-          Row(modifier = Modifier.fillMaxWidth()) {
-            week.forEach { cell ->
-              val isSelected = cell.date == selectedDate
-              val bg = when {
-                isSelected -> AccentBlue.copy(alpha = 0.34f)
-                cell.isToday -> AccentBlue.copy(alpha = 0.14f)
-                cell.hasEvent -> AccentPurple.copy(alpha = 0.16f)
-                else -> Color.Transparent
-              }
-              Column(
-                modifier = Modifier
-                  .weight(1f)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(bg)
-                  .then(
-                    if (isSelected) Modifier.border(1.dp, AccentBlue, RoundedCornerShape(8.dp))
-                    else Modifier
-                  )
-                  .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    selectedDate = cell.date
-                    newDate = cell.date.toString()
-                  }
-                  .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-              ) {
-                Text(
-                  text = cell.date.dayOfMonth.toString(),
-                  color = if (cell.inCurrentMonth) TextPrimary else TextMuted.copy(alpha = 0.4f),
-                  fontSize = 13.sp,
-                  fontWeight = if (cell.isToday || isSelected) FontWeight.Bold else FontWeight.Normal
-                )
-                Text(
-                  text = cell.lunarLabel,
-                  color = when {
-                    cell.badgeLabel != null -> AccentAmber
-                    cell.inCurrentMonth -> TextMuted
-                    else -> TextMuted.copy(alpha = 0.35f)
-                  },
-                  fontSize = 9.sp,
-                  maxLines = 1
-                )
-              }
-            }
-          }
-        }
-
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = Color(0xFF1A253D),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(CalendarSummary.describeDateDetail(selectedDate), color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            if (selectedDateEvents.isEmpty()) {
-              Text("当日无日程，点右上角 + 可为该日添加倒计时", color = TextMuted, fontSize = 11.sp)
-            } else {
-              selectedDateEvents.forEach { ev ->
-                Text("• ${ev.title} (${ev.timeLabel})", color = TextPrimary, fontSize = 12.sp)
-              }
-            }
-          }
-        }
-
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = Color(0xFF162036),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Text("桌面快捷计时器（在时钟卡显示）", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-              if (timerRunning && timerRemainingSec > 0) {
-                TextButton(onClick = onCancelQuickTimer) {
-                  Text(
-                    text = String.format(Locale.US, "结束 %s (%02d:%02d)", timerLabel, timerRemainingSec / 60, timerRemainingSec % 60),
-                    color = AccentRed,
-                    fontSize = 11.sp
-                  )
                 }
-              }
-            }
-            Row(
-              modifier = Modifier.horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              listOf(5 to "休息", 15 to "日常", 25 to "番茄专注", 45 to "事务").forEach { (mins, lbl) ->
-                FilterChip(
-                  selected = timerRunning && timerLabel == lbl,
-                  onClick = { onStartQuickTimer(mins, lbl); onDismiss() },
-                  label = { Text("${mins}m $lbl", fontSize = 11.sp) }
-                )
-              }
-            }
+                newDate = selectedDate.toString()
+                showAddForm = !showAddForm
+              },
+              leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(15.dp)) },
+              label = { Text(if (showAddForm) "收起新建" else "新建日程", fontSize = 11.sp) }
+            )
+            TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
           }
         }
 
-        if (events.isNotEmpty()) {
-          Text("全部近期日程与倒计时", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-          events.take(8).forEach { ev ->
-            Row(
+        // 双栏主区：左月历网格 | 右日程与快捷计时
+        Row(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(0.8.dp, CardBorder),
+            modifier = Modifier
+              .weight(0.56f)
+              .fillMaxHeight()
+          ) {
+            Column(
               modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .clickable {
-                  currentMonth = YearMonth.from(ev.date)
-                  selectedDate = ev.date
-                  newDate = ev.date.toString()
-                  if (ev.isCustom) {
-                    editingEventId = ev.id
-                    newTitle = ev.baseTitle
-                    newTime = ev.timeLabel
-                    newRepeatRule = ev.repeatRule
-                    showAddForm = true
+                .fillMaxSize()
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Row(modifier = Modifier.fillMaxWidth()) {
+                headers.forEach { d ->
+                  Text(d, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+              }
+              cells.chunked(7).forEach { week ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                  week.forEach { cell ->
+                    val isSelected = cell.date == selectedDate
+                    val bg = when {
+                      isSelected -> AccentBlue.copy(alpha = 0.34f)
+                      cell.isToday -> AccentBlue.copy(alpha = 0.14f)
+                      cell.hasEvent -> AccentPurple.copy(alpha = 0.16f)
+                      else -> Color(0xFF141E33).copy(alpha = 0.45f)
+                    }
+                    Column(
+                      modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bg)
+                        .then(if (isSelected) Modifier.border(1.2.dp, AccentBlue, RoundedCornerShape(10.dp)) else Modifier)
+                        .clickable {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          selectedDate = cell.date
+                          newDate = cell.date.toString()
+                        }
+                        .padding(vertical = 8.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                      Text(
+                        text = cell.date.dayOfMonth.toString(),
+                        color = if (cell.inCurrentMonth) TextPrimary else TextMuted.copy(alpha = 0.4f),
+                        fontSize = 14.sp,
+                        fontWeight = if (cell.isToday || isSelected) FontWeight.Bold else FontWeight.Medium
+                      )
+                      Text(
+                        text = cell.lunarLabel,
+                        color = when {
+                          cell.badgeLabel != null -> AccentAmber
+                          cell.inCurrentMonth -> TextMuted
+                          else -> TextMuted.copy(alpha = 0.35f)
+                        },
+                        fontSize = 10.sp,
+                        maxLines = 1
+                      )
+                    }
                   }
                 }
-                .padding(vertical = 2.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-              Text(
-                text = "• ${ev.date}  ${ev.title} (${ev.daysRemaining}天)",
-                fontSize = 12.sp,
-                color = TextMuted,
-                modifier = Modifier.weight(1f)
-              )
-              if (ev.isCustom) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  IconButton(
-                    onClick = {
-                      editingEventId = ev.id
-                      newTitle = ev.baseTitle
-                      newDate = ev.date.toString()
-                      newTime = ev.timeLabel
-                      newRepeatRule = ev.repeatRule
-                      showAddForm = true
-                    },
-                    modifier = Modifier.size(24.dp)
-                  ) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = AccentBlue, modifier = Modifier.size(15.dp))
+              }
+            }
+          }
+
+          Column(
+            modifier = Modifier
+              .weight(0.44f)
+              .fillMaxHeight()
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            if (showAddForm) {
+              Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF17223B), border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.5f)), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { newTitle = it },
+                    label = { Text(if (editingEventId != null) "修改日程名称" else "日程/倒计时名称（如：过生日）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = newDate, onValueChange = { newDate = it }, label = { Text("日期 YYYY-MM-DD") }, singleLine = true, modifier = Modifier.weight(1.3f))
+                    OutlinedTextField(value = newTime, onValueChange = { newTime = it }, label = { Text("时间") }, singleLine = true, modifier = Modifier.weight(0.7f))
                   }
-                  IconButton(onClick = { onDeleteEvent(ev.id) }, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AccentRed, modifier = Modifier.size(16.dp))
+                  Row(
+                    modifier = Modifier.fillMaxWidth().horizontalWheelScrollRow(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    EventRepeatRule.entries.forEach { rule ->
+                      FilterChip(
+                        selected = newRepeatRule == rule,
+                        onClick = { newRepeatRule = rule },
+                        label = { Text(rule.label, fontSize = 11.sp) }
+                      )
+                    }
+                  }
+                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                      editingEventId = null
+                      showAddForm = false
+                    }) { Text("收起") }
+                    Button(onClick = {
+                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                      val targetId = editingEventId
+                      if (targetId != null) {
+                        onEditEvent(targetId, newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                      } else {
+                        onAddEvent(newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                      }
+                      editingEventId = null
+                      newTitle = ""
+                      newTime = "全天"
+                      newRepeatRule = EventRepeatRule.NONE
+                      showAddForm = false
+                    }) { Text(if (editingEventId != null) "更新日程" else "保存日程") }
+                  }
+                }
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = Color(0xFF131D33),
+              border = BorderStroke(0.7.dp, CardBorder),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(CalendarSummary.describeDateDetail(selectedDate), color = AccentBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (selectedDateEvents.isEmpty()) {
+                  Text("当日无日程，点击右上角「新建日程」即可添加", color = TextMuted, fontSize = 11.sp)
+                } else {
+                  selectedDateEvents.forEach { ev ->
+                    Text("• ${ev.title} (${ev.timeLabel})", color = TextPrimary, fontSize = 12.sp)
+                  }
+                }
+              }
+            }
+
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = Color(0xFF131D33),
+              border = BorderStroke(0.7.dp, CardBorder),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text("⏱ 桌面快捷计时器", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                  if (timerRunning && timerRemainingSec > 0) {
+                    TextButton(onClick = onCancelQuickTimer) {
+                      Text(
+                        text = String.format(Locale.US, "结束 %s (%02d:%02d)", timerLabel, timerRemainingSec / 60, timerRemainingSec % 60),
+                        color = AccentRed,
+                        fontSize = 11.sp
+                      )
+                    }
+                  }
+                }
+                Row(
+                  modifier = Modifier.horizontalWheelScrollRow(),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  listOf(5 to "休息", 15 to "日常", 25 to "番茄专注", 45 to "事务").forEach { (mins, lbl) ->
+                    FilterChip(
+                      selected = timerRunning && timerLabel == lbl,
+                      onClick = { onStartQuickTimer(mins, lbl); onDismiss() },
+                      label = { Text("${mins}m $lbl", fontSize = 11.sp) }
+                    )
+                  }
+                }
+              }
+            }
+
+            if (events.isNotEmpty()) {
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF121C30),
+                border = BorderStroke(0.7.dp, CardBorder),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Text("近期日程与倒计时", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                  events.take(10).forEach { ev ->
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                          currentMonth = YearMonth.from(ev.date)
+                          selectedDate = ev.date
+                          newDate = ev.date.toString()
+                          if (ev.isCustom) {
+                            editingEventId = ev.id
+                            newTitle = ev.baseTitle
+                            newTime = ev.timeLabel
+                            newRepeatRule = ev.repeatRule
+                            showAddForm = true
+                          }
+                        }
+                        .padding(vertical = 3.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                      Text(
+                        text = "• ${ev.date}  ${ev.title} (${ev.daysRemaining}天)",
+                        fontSize = 12.sp,
+                        color = if (ev.daysRemaining <= 3) AccentAmber else TextMuted,
+                        modifier = Modifier.weight(1f)
+                      )
+                      if (ev.isCustom) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                          IconButton(
+                            onClick = {
+                              editingEventId = ev.id
+                              newTitle = ev.baseTitle
+                              newDate = ev.date.toString()
+                              newTime = ev.timeLabel
+                              newRepeatRule = ev.repeatRule
+                              showAddForm = true
+                            },
+                            modifier = Modifier.size(26.dp)
+                          ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = AccentBlue, modifier = Modifier.size(15.dp))
+                          }
+                          IconButton(onClick = { onDeleteEvent(ev.id) }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除", tint = AccentRed, modifier = Modifier.size(16.dp))
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -3358,11 +3416,8 @@ private fun CalendarMonthDialog(
           }
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text("关闭") }
     }
-  )
+  }
 }
 
 @Composable
@@ -3379,65 +3434,123 @@ private fun PcDetailModal(
   val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
   var pcVolume by remember { mutableFloatStateOf(40f) }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("Win PC 详情与远程控制") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
+      modifier = Modifier
+        .fillMaxWidth(0.76f)
+        .heightIn(max = 580.dp)
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(18.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Computer, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("Win PC 实时遥测与远程媒体控制", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onEditConfig) { Text("设置") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        }
+
         when (state) {
           is SourceState.Online -> {
             val d = state.data
-            Text("主机：${d.hostname}", fontWeight = FontWeight.SemiBold)
-            Text("CPU：${d.cpu.name} (${d.cpu.usagePercent}%)")
-            LinearProgressIndicator(progress = { (d.cpu.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             val validCpuTemp = d.cpu.tempCelsius?.takeIf { it > 0.0 }
             val validGpuTemp = d.gpu?.tempCelsius?.takeIf { it > 0.0 }
-            if (validCpuTemp != null || d.cpu.powerWatts != null) {
-              Text("CPU 温度：${validCpuTemp?.let { "$it °C" } ?: "--"}   功耗：${d.cpu.powerWatts ?: "--"} W", fontSize = 13.sp)
-            }
-            d.gpu?.let { Text("GPU：${it.name} (${it.usagePercent}%, ${validGpuTemp?.let { t -> "$t °C" } ?: "--"})", fontSize = 13.sp) }
-            Text("内存：${d.memory.usedGb} / ${d.memory.totalGb} GB (${d.memory.usagePercent}%)")
-            LinearProgressIndicator(progress = { (d.memory.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            Text("网络：↑${d.network.uploadMbps} Mbps  ↓${d.network.downloadMbps} Mbps   更新：${fmt.format(Date(state.updatedAtMs))}", fontSize = 12.sp, color = TextMuted)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-              OutlinedButton(onClick = { onSendCommand("media_prev", null) }, modifier = Modifier.weight(0.9f)) {
-                Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一曲", modifier = Modifier.size(16.dp))
-              }
-              OutlinedButton(onClick = { onSendCommand("media_play_pause", null) }, modifier = Modifier.weight(1.2f)) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("播/停", fontSize = 11.sp)
-              }
-              OutlinedButton(onClick = { onSendCommand("media_next", null) }, modifier = Modifier.weight(0.9f)) {
-                Icon(Icons.Outlined.SkipNext, contentDescription = "下一曲", modifier = Modifier.size(16.dp))
-              }
-              OutlinedButton(onClick = { onSendCommand("volume_mute", null) }, modifier = Modifier.weight(1.1f)) {
-                Icon(Icons.AutoMirrored.Outlined.VolumeOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("静音", fontSize = 11.sp)
-              }
-              OutlinedButton(onClick = { onSendCommand("lock_screen", null) }, modifier = Modifier.weight(1.1f)) {
-                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(2.dp))
-                Text("锁屏", fontSize = 11.sp)
-              }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-              Text("音量 ${pcVolume.toInt()}%", fontSize = 12.sp, modifier = Modifier.width(64.dp))
-              Slider(
-                value = pcVolume,
-                onValueChange = { pcVolume = it },
-                onValueChangeFinished = { onSendCommand("volume_set", pcVolume.toInt()) },
-                valueRange = 0f..100f,
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              EnergyStatTile(
+                label = "主机与 CPU",
+                value = "${d.cpu.usagePercent}%",
+                sub = "${d.hostname} · ${validCpuTemp?.let { "${it}°C" } ?: "--"} · ${d.cpu.powerWatts ?: "--"}W",
+                accent = AccentBlue,
+                modifier = Modifier.weight(1f)
+              )
+              EnergyStatTile(
+                label = "系统内存",
+                value = "${d.memory.usagePercent}%",
+                sub = "${d.memory.usedGb} / ${d.memory.totalGb} GB",
+                accent = AccentPurple,
+                modifier = Modifier.weight(1f)
+              )
+              EnergyStatTile(
+                label = d.gpu?.name?.take(14) ?: "网络吞吐",
+                value = d.gpu?.let { "${it.usagePercent}%" } ?: "↓${d.network.downloadMbps}M",
+                sub = d.gpu?.let { "${validGpuTemp?.let { t -> "${t}°C" } ?: "--"} · ↑${d.network.uploadMbps}M" } ?: "↑${d.network.uploadMbps} Mbps",
+                accent = AccentGreen,
                 modifier = Modifier.weight(1f)
               )
             }
+
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${d.cpu.name} · 更新时间 ${fmt.format(Date(state.updatedAtMs))}", fontSize = 11.sp, color = TextMuted)
+                LinearProgressIndicator(progress = { (d.cpu.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, color = AccentBlue, modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)))
+                LinearProgressIndicator(progress = { (d.memory.usagePercent / 100.0).toFloat().coerceIn(0f, 1f) }, color = AccentPurple, modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)))
+              }
+            }
+
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("媒体播放与电脑操作", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                  OutlinedButton(onClick = { onSendCommand("media_prev", null) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "上一曲", modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("上一曲", fontSize = 11.sp)
+                  }
+                  OutlinedButton(onClick = { onSendCommand("media_play_pause", null) }, modifier = Modifier.weight(1.1f)) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("播放/暂停", fontSize = 11.sp)
+                  }
+                  OutlinedButton(onClick = { onSendCommand("media_next", null) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.SkipNext, contentDescription = "下一曲", modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("下一曲", fontSize = 11.sp)
+                  }
+                  OutlinedButton(onClick = { onSendCommand("volume_mute", null) }, modifier = Modifier.weight(0.9f)) {
+                    Icon(Icons.AutoMirrored.Outlined.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("静音", fontSize = 11.sp)
+                  }
+                  OutlinedButton(onClick = { onSendCommand("lock_screen", null) }, modifier = Modifier.weight(0.9f)) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("锁屏", fontSize = 11.sp)
+                  }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                  Text("主音量 ${pcVolume.toInt()}%", fontSize = 12.sp, color = TextPrimary, modifier = Modifier.width(74.dp))
+                  Slider(
+                    value = pcVolume,
+                    onValueChange = { pcVolume = it },
+                    onValueChangeFinished = { onSendCommand("volume_set", pcVolume.toInt()) },
+                    valueRange = 0f..100f,
+                    modifier = Modifier.weight(1f)
+                  )
+                }
+              }
+            }
           }
           is SourceState.Offline -> {
-            Text("连接断开：${state.reason}\n请确认 PC 端已启动代理，USB 调试请确认 adb reverse tcp:19800 已建立。")
+            Text("连接断开：${state.reason}\n请确认 PC 端已启动代理，USB 调试请确认 adb reverse tcp:19800 已建立。", color = AccentAmber, fontSize = 13.sp)
             if (pcMacAddress.isNotBlank()) {
               Text("已配置网卡 MAC：$pcMacAddress", fontSize = 12.sp, color = TextMuted)
             }
@@ -3448,7 +3561,7 @@ private fun PcDetailModal(
             }
           }
           else -> {
-            Text("正在连接 $pcHost:$pcPort")
+            Text("正在连接 $pcHost:$pcPort", color = TextMuted, fontSize = 13.sp)
             if (pcMacAddress.isNotBlank()) {
               Button(onClick = onSendWol, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -3459,14 +3572,8 @@ private fun PcDetailModal(
           }
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text("关闭") }
-    },
-    dismissButton = {
-      TextButton(onClick = onEditConfig) { Text("修改设置") }
     }
-  )
+  }
 }
 
 @Composable
@@ -3481,100 +3588,168 @@ private fun PveDetailModal(
   var selectedNodeIdx by remember { mutableIntStateOf(0) }
   var runningOnly by remember { mutableStateOf(false) }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("Proxmox VE 集群运维详情") },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.90f)
+        .fillMaxHeight(0.86f)
+    ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 400.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Dns, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("Proxmox VE 集群运维详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onEditConfig) { Text("设置") }
+            TextButton(onClick = onDismiss) { Text("关闭") }
+          }
+        }
+
         when (state) {
           is SourceState.Online -> {
             val nodes = state.data.nodes
             if (nodes.size > 1) {
               Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier.horizontalWheelScrollRow(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                nodes.forEachIndexed { idx, n ->
+                nodes.forEachIndexed { idx, nodeItem ->
                   FilterChip(
                     selected = selectedNodeIdx == idx,
                     onClick = { selectedNodeIdx = idx },
-                    label = { Text("${n.node} (${n.cpuPercent}%)") }
+                    label = { Text("${nodeItem.node} (${nodeItem.cpuPercent}%)", fontSize = 11.sp) }
                   )
                 }
               }
-            }
-            if (history.size >= 2) {
-              Text("集群平均 CPU 趋势", fontSize = 11.sp, color = TextMuted)
-              SparklineChart(values = history, lineColor = AccentBlue, height = 28.dp)
             }
             val n = nodes.getOrNull(selectedNodeIdx.coerceIn(0, (nodes.size - 1).coerceAtLeast(0)))
             if (n != null) {
-              Text("节点 ${n.node} · 运行 ${formatUptime(n.uptimeSec)}", fontWeight = FontWeight.SemiBold)
-              val cpuColor = if (n.cpuPercent >= config.cpuAlertThresholdPct) AccentRed else AccentBlue
-              Text("CPU ${n.cpuPercent}% · Load ${n.load1m}", fontSize = 13.sp, color = cpuColor)
-              LinearProgressIndicator(
-                progress = { (n.cpuPercent / 100.0).toFloat().coerceIn(0f, 1f) },
-                color = cpuColor,
-                modifier = Modifier.fillMaxWidth()
-              )
-              val memPct = if (n.memoryTotalGb > 0) (n.memoryUsedGb / n.memoryTotalGb).toFloat().coerceIn(0f, 1f) else 0f
-              Text("内存：${n.memoryUsedGb} / ${n.memoryTotalGb} GB", fontSize = 13.sp)
-              LinearProgressIndicator(progress = { memPct }, modifier = Modifier.fillMaxWidth())
-
-              if (n.storages.isNotEmpty()) {
-                Text("存储池", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                n.storages.forEach { st ->
-                  val pct = if (st.totalGb > 0) (st.usedGb / st.totalGb * 100.0) else 0.0
-                  val diskColor = if (pct >= config.diskAlertThresholdPct) AccentAmber else AccentGreen
-                  Text("• ${st.storage} (${st.type}): ${st.usedGb}/${st.totalGb} GB (${round(pct)}%)", fontSize = 12.sp, color = diskColor)
-                  LinearProgressIndicator(
-                    progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
-                    color = diskColor,
-                    modifier = Modifier.fillMaxWidth()
-                  )
-                }
-              }
               Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                  .weight(1f)
+                  .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
               ) {
-                Text("虚拟机与容器 (${n.guests.size})", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                FilterChip(
-                  selected = runningOnly,
-                  onClick = { runningOnly = !runningOnly },
-                  label = { Text(if (runningOnly) "仅运行中" else "显示全部", fontSize = 11.sp) }
-                )
-              }
-              val filtered = if (runningOnly) n.guests.filter { it.status == "running" } else n.guests
-              filtered.forEach { g ->
-                val isRun = g.status == "running"
-                val badge = if (isRun) "运行中" else g.status
-                Text(
-                  text = "• [${g.type} ${g.vmid}] ${g.name} — $badge · CPU ${g.cpuPercent}% · ${g.memUsedGb}/${g.memMaxGb}G",
-                  fontSize = 12.sp,
-                  color = if (isRun) TextPrimary else TextMuted
-                )
+                // 左栏：节点性能与存储池
+                Column(
+                  modifier = Modifier
+                    .weight(0.42f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  val cpuColor = if (n.cpuPercent >= config.cpuAlertThresholdPct) AccentRed else AccentBlue
+                  val memPct = if (n.memoryTotalGb > 0) (n.memoryUsedGb / n.memoryTotalGb * 100.0) else 0.0
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EnergyStatTile("节点 ${n.node}", "${n.cpuPercent}%", "Load ${n.load1m} · ${formatUptime(n.uptimeSec)}", cpuColor, Modifier.weight(1f))
+                    EnergyStatTile("内存使用", "${round(memPct).toInt()}%", "${n.memoryUsedGb}/${n.memoryTotalGb} GB", AccentPurple, Modifier.weight(1f))
+                  }
+                  if (history.size >= 2) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF131C31), border = BorderStroke(0.6.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("集群平均 CPU 趋势", fontSize = 11.sp, color = TextMuted)
+                        SparklineChart(values = history, lineColor = AccentBlue, height = 34.dp)
+                      }
+                    }
+                  }
+                  if (n.storages.isNotEmpty()) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF121C30), border = BorderStroke(0.6.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("存储池容量 (${n.storages.size})", color = AccentBlue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        n.storages.forEach { st ->
+                          val pct = if (st.totalGb > 0) (st.usedGb / st.totalGb * 100.0) else 0.0
+                          val diskColor = if (pct >= config.diskAlertThresholdPct) AccentAmber else AccentGreen
+                          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                              Text("${st.storage} (${st.type})", fontSize = 11.sp, color = TextPrimary)
+                              Text("${st.usedGb}/${st.totalGb} GB (${round(pct).toInt()}%)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = diskColor)
+                            }
+                            LinearProgressIndicator(
+                              progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
+                              color = diskColor,
+                              trackColor = Color(0xFF1E293B),
+                              modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // 右栏：虚拟机与容器网格
+                Column(
+                  modifier = Modifier
+                    .weight(0.58f)
+                    .fillMaxHeight(),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                    Text("虚拟机与容器 (${n.guests.count { it.status == "running" }}/${n.guests.size} 运行)", color = AccentBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    FilterChip(
+                      selected = runningOnly,
+                      onClick = { runningOnly = !runningOnly },
+                      label = { Text(if (runningOnly) "仅运行中" else "显示全部", fontSize = 11.sp) }
+                    )
+                  }
+                  val filtered = if (runningOnly) n.guests.filter { it.status == "running" } else n.guests
+                  LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                  ) {
+                    items(filtered, key = { "${it.type}_${it.vmid}" }) { g ->
+                      val isRun = g.status == "running"
+                      Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isRun) Color(0xFF112238) else Color(0xFF111827),
+                        border = BorderStroke(0.7.dp, if (isRun) AccentGreen.copy(alpha = 0.45f) else CardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                      ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(g.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(if (isRun) "运行" else g.status, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isRun) AccentGreen else TextMuted)
+                          }
+                          Text("${g.type.uppercase()} ${g.vmid} · CPU ${g.cpuPercent}% · ${g.memUsedGb}/${g.memMaxGb}G", fontSize = 10.sp, color = TextMuted)
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }
           is SourceState.Offline -> {
-            Text("PVE 连接异常：${state.reason}")
+            Text("PVE 连接异常：${state.reason}", color = AccentRed)
             OutlinedButton(onClick = onRetry) { Text("立即重连") }
           }
-          else -> Text("尚未配置 PVE 地址或只读 Token。")
+          else -> Text("尚未配置 PVE 地址或只读 Token。", color = TextMuted)
         }
       }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    dismissButton = { TextButton(onClick = onEditConfig) { Text("修改设置") } }
-  )
+    }
+  }
 }
 
 private fun formatUptime(sec: Long): String {
@@ -3756,403 +3931,779 @@ private fun HaosDetailModal(
   var showBroadcast by remember { mutableStateOf(false) }
   var broadcastText by remember { mutableStateOf("") }
   var showCameras by remember { mutableStateOf(false) }
+  var showEntityIds by remember { mutableStateOf(false) }
   var camRefreshTick by remember { mutableIntStateOf(0) }
-  AlertDialog(
+  val haptic = LocalHapticFeedback.current
+
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("HAOS / 米家设备控制台") },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.94f)
+        .fillMaxHeight(0.90f)
+    ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 420.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        Text("平板电量：${battery.levelPercent}% (${battery.guardNote})", fontSize = 12.sp, color = TextMuted)
+        // 顶部固定状态与工具栏
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f).horizontalWheelScrollRow()
+          ) {
+            Icon(Icons.Outlined.Home, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("HAOS / 米家全屋控制台", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, softWrap = false)
+            if (state is SourceState.Online) {
+              val d = state.data
+              val activeAll = d.allControllable.count { it.isActive }
+              BreathingStatusPill(
+                text = "在线 ${d.allControllable.size} · 运行 $activeAll",
+                color = if (activeAll > 0) AccentAmber else AccentGreen,
+                pulse = activeAll > 0
+              )
+              if (d.indoorTempC != null || d.outdoorTempC != null) {
+                Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFF131D33), border = BorderStroke(0.6.dp, CardBorder)) {
+                  Text(
+                    text = listOfNotNull(
+                      d.indoorTempC?.let { "室内 $it" },
+                      d.indoorHumidityPct,
+                      d.outdoorTempC?.let { "室外 $it" }
+                    ).joinToString(" · "),
+                    fontSize = 11.sp,
+                    color = AccentBlue,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                  )
+                }
+              }
+              if (d.energySummary != null) {
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = AccentGreen.copy(alpha = 0.14f),
+                  border = BorderStroke(0.6.dp, AccentGreen.copy(alpha = 0.45f)),
+                  modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = onOpenEnergy)
+                ) {
+                  Text(
+                    text = "⚡ ${d.energySummary.totalPowerWatts.toInt()}W ›",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentGreen,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                  )
+                }
+              }
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onEditConfig) { Text("设置", fontSize = 12.sp) }
+            TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalWheelScrollRow(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          if (hasFloorplan) {
+            FilterChip(
+              selected = false,
+              onClick = onOpenFloorplan,
+              leadingIcon = { Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp)) },
+              label = { Text("3D灯光户型图", fontSize = 11.sp) }
+            )
+          }
+          if (state is SourceState.Online) {
+            FilterChip(
+              selected = false,
+              onClick = { onOpenAppliances("heater") },
+              leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(14.dp)) },
+              label = { Text("家电精控中心", fontSize = 11.sp) }
+            )
+            if (state.data.speakers.isNotEmpty()) {
+              FilterChip(
+                selected = showBroadcast,
+                onClick = { showBroadcast = !showBroadcast },
+                leadingIcon = { Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                label = { Text("小爱广播 (${state.data.speakers.size})", fontSize = 11.sp) }
+              )
+            }
+            if (state.data.cameras.isNotEmpty()) {
+              FilterChip(
+                selected = showCameras,
+                onClick = { showCameras = !showCameras },
+                leadingIcon = { Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                label = { Text("监控快照 (${state.data.cameras.size})", fontSize = 11.sp) }
+              )
+            }
+          }
+          FilterChip(
+            selected = showEntityIds,
+            onClick = { showEntityIds = !showEntityIds },
+            label = { Text(if (showEntityIds) "隐藏实体ID" else "显示实体ID", fontSize = 11.sp) }
+          )
+        }
+
         when (state) {
           is SourceState.Online -> {
             val d = state.data
-            Text("总实体：${d.totalEntityCount}（可用设备 ${d.allControllable.size}） |  室内：${d.indoorTempC ?: "--"} / ${d.indoorHumidityPct ?: "--"}${d.outdoorTempC?.let { " | 室外：$it" }.orEmpty()}", fontSize = 12.sp)
-            Text(
-              text = "存在传感器：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未配置"}  |  充电插座：${d.chargerSwitchState ?: "未配置"} ›",
-              fontSize = 12.sp,
-              color = AccentBlue,
-              modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable { onOpenAppliances("spaces") }
-                .padding(vertical = 2.dp)
-            )
             if (d.securityAlerts.isNotEmpty()) {
               Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = AccentAmber.copy(alpha = 0.16f),
+                border = BorderStroke(0.8.dp, AccentAmber.copy(alpha = 0.55f)),
                 modifier = Modifier
                   .fillMaxWidth()
-                  .clip(RoundedCornerShape(8.dp))
+                  .clip(RoundedCornerShape(10.dp))
                   .clickable { onOpenAppliances("spaces") }
               ) {
                 Text(
-                  text = "⚠ 门窗/安防触发：${d.securityAlerts.joinToString(" · ")} ›",
+                  text = "⚠ 安防/门窗状态提醒：${d.securityAlerts.joinToString(" · ")}（点击进入空间详情）›",
                   color = AccentAmber,
-                  fontSize = 11.sp,
-                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Medium,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
               }
             }
-            d.appliances?.items?.takeIf { it.isNotEmpty() }?.let { apList ->
-              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF131D33), border = BorderStroke(0.6.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("全屋家电与 UPS 实况（点击单项可进入精控）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                  }
-                  apList.forEach { ap ->
-                    val targetTab = when (ap.category) {
-                      "heater", "washer", "yuba", "kitchen_stove" -> ap.category
-                      "printer" -> "printer_env"
-                      "ups" -> "spaces"
-                      else -> null
-                    }
-                    Row(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = targetTab != null) {
-                          if (targetTab != null) onOpenAppliances(targetTab)
-                        }
-                        .padding(vertical = 2.dp, horizontal = 4.dp),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(ap.title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                        if (ap.detailText.isNotBlank()) {
-                          Text(ap.detailText, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                      }
-                      Text(
-                        text = ap.statusText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (ap.isActive) AccentAmber else AccentGreen
-                      )
-                    }
-                  }
-                }
-              }
-            }
-            OutlinedTextField(
-              value = searchQuery,
-              onValueChange = { searchQuery = it },
-              placeholder = { Text("搜索房间或设备名称（如：小屋 / 客厅 / 台灯 / 空调）", fontSize = 12.sp) },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth()
-            )
-            val filters = listOf(
-              "ALL" to "全部",
-              "PINNED" to "已固定",
-              "light" to "灯具",
-              "switch" to "开关插座",
-              "climate" to "空调/风扇"
-            )
-            Row(
-              modifier = Modifier.horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-              filters.forEach { (key, label) ->
-                FilterChip(
-                  selected = domainFilter == key,
-                  onClick = { domainFilter = key },
-                  label = { Text(label, fontSize = 11.sp) }
-                )
-              }
-            }
-            if (d.areas.isNotEmpty()) {
-              Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-              ) {
-                FilterChip(
-                  selected = selectedArea == null,
-                  onClick = { selectedArea = null },
-                  label = { Text("全部房间", fontSize = 11.sp) }
-                )
-                d.areas.forEach { area ->
-                  FilterChip(
-                    selected = selectedArea == area,
-                    onClick = { selectedArea = if (selectedArea == area) null else area },
-                    label = { Text(area, fontSize = 11.sp) }
-                  )
-                }
-              }
-            }
-            Row(
-              modifier = Modifier.horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              val areaTarget = selectedArea
-              val activeLightAndSwitchIds = d.allControllable
-                .filter { ent ->
-                  (areaTarget == null || ent.areaName == areaTarget) &&
-                    ent.domain in setOf("light", "switch") &&
-                    ent.isActive
-                }
-                .map { it.entityId }
-              OutlinedButton(
-                enabled = activeLightAndSwitchIds.isNotEmpty(),
-                onClick = {
-                  onTurnOffEntities(
-                    activeLightAndSwitchIds,
-                    areaTarget?.let { "$it 已开灯/开关" } ?: "全屋已开灯/开关"
-                  )
-                }
-              ) {
-                Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = if (areaTarget != null) "关闭$areaTarget (${activeLightAndSwitchIds.size})" else "全屋一键关灯 (${activeLightAndSwitchIds.size})",
-                  fontSize = 11.sp
-                )
-              }
-              if (hasFloorplan) {
-                FilterChip(
-                  selected = false,
-                  onClick = onOpenFloorplan,
-                  leadingIcon = { Icon(Icons.Outlined.Lightbulb, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(14.dp)) },
-                  label = { Text("3D灯光户型图", fontSize = 11.sp) }
-                )
-              }
-              if (d.energySummary != null) {
-                FilterChip(
-                  selected = false,
-                  onClick = onOpenEnergy,
-                  leadingIcon = { Icon(Icons.Outlined.Bolt, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(14.dp)) },
-                  label = { Text("用电 ${d.energySummary.totalPowerWatts.toInt()}W", fontSize = 11.sp) }
-                )
-              }
-              FilterChip(
-                selected = false,
-                onClick = { onOpenAppliances("heater") },
-                leadingIcon = { Icon(Icons.Outlined.Home, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(14.dp)) },
-                label = { Text("家电精控", fontSize = 11.sp) }
+
+            val typeItems = remember(d.allControllable, pinnedIds) {
+              listOf(
+                Triple("ALL", "全部", d.allControllable.size),
+                Triple("ACTIVE", "已开启", d.allControllable.count { it.isActive }),
+                Triple("PINNED", "已固定", d.allControllable.count { it.entityId in pinnedIds }),
+                Triple("light", "灯具", d.allControllable.count { it.domain == "light" }),
+                Triple("switch", "开关插座", d.allControllable.count { it.domain == "switch" }),
+                Triple("climate", "空调/风扇", d.allControllable.count { it.domain == "climate" || it.domain == "fan" })
               )
-              if (d.speakers.isNotEmpty()) {
-                FilterChip(
-                  selected = showBroadcast,
-                  onClick = { showBroadcast = !showBroadcast },
-                  leadingIcon = { Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                  label = { Text("小爱广播 (${d.speakers.size})", fontSize = 11.sp) }
-                )
-              }
-              if (d.cameras.isNotEmpty()) {
-                FilterChip(
-                  selected = showCameras,
-                  onClick = { showCameras = !showCameras },
-                  leadingIcon = { Icon(Icons.Outlined.Videocam, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                  label = { Text("监控快照 (${d.cameras.size})", fontSize = 11.sp) }
-                )
-              }
             }
-            if (showBroadcast && d.speakers.isNotEmpty()) {
-              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF17223B), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Text("发送文本到所有小爱音箱（或点单个音箱播报）", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
-                  Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                  ) {
-                    listOf("开饭啦！", "准备休息关灯啦", "出门记得带钥匙", "有快递/门铃请留意").forEach { phrase ->
-                      FilterChip(
-                        selected = false,
-                        onClick = { onBroadcastXiaoAi(d.speakers.map { it.entityId }, phrase) },
-                        label = { Text(phrase, fontSize = 11.sp) }
-                      )
-                    }
-                  }
-                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                      value = broadcastText,
-                      onValueChange = { broadcastText = it },
-                      placeholder = { Text("输入自定义广播内容...", fontSize = 11.sp) },
-                      singleLine = true,
-                      modifier = Modifier.weight(1f)
-                    )
-                    Button(onClick = {
-                      onBroadcastXiaoAi(d.speakers.map { it.entityId }, broadcastText)
-                      broadcastText = ""
-                    }) {
-                      Text("全屋", fontSize = 11.sp)
-                    }
-                  }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("搜房间 / 设备...", fontSize = 11.sp) },
+                singleLine = true,
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                  { TextButton(onClick = { searchQuery = "" }) { Text("✕", fontSize = 11.sp) } }
+                } else null,
+                modifier = Modifier.width(210.dp)
+              )
+              Row(
+                modifier = Modifier.weight(1f).horizontalWheelScrollRow(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                typeItems.forEach { (key, label, cnt) ->
+                  FilterChip(
+                    selected = domainFilter == key,
+                    onClick = { domainFilter = key },
+                    label = { Text("$label ($cnt)", fontSize = 11.sp, maxLines = 1) }
+                  )
                 }
               }
             }
-            if (showCameras && d.cameras.isNotEmpty()) {
-              val ctx = LocalContext.current
-              val cleanBase = remember(haosBaseUrl) {
-                val t = haosBaseUrl.trim().trimEnd('/')
-                if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
-              }
-              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF17223B), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                  ) {
-                    Text("实时监控快照", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { camRefreshTick++ }) { Text("刷新画面", fontSize = 11.sp) }
+
+            Row(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              // 左侧纯房间导航栏（顶部搜索与筛选移出后可同时显示更多房间）
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0F172A),
+                border = BorderStroke(0.8.dp, CardBorder),
+                modifier = Modifier
+                  .weight(0.24f)
+                  .fillMaxHeight()
+              ) {
+                Column(
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Text("房间分区", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+
+                  val areaStats = remember(d.allControllable, d.areas) {
+                    val grouped = d.allControllable.groupBy { it.areaName?.takeIf { a -> a.isNotBlank() } ?: "未分区" }
+                    val orderedAreas = buildList {
+                      d.areas.forEach { if (grouped.containsKey(it)) add(it) }
+                      grouped.keys.filter { it !in d.areas && it != "未分区" }.sorted().forEach { add(it) }
+                      if (grouped.containsKey("未分区")) add("未分区")
+                    }
+                    orderedAreas.map { a ->
+                      val list = grouped[a].orEmpty()
+                      Triple(a, list.count { it.isActive }, list.size)
+                    }
                   }
-                  d.cameras.take(4).forEach { cam ->
-                    Text("${cam.friendlyName} (${cam.state})", fontSize = 11.sp, color = TextPrimary)
-                    val snapUrl = "$cleanBase/api/camera_proxy/${cam.entityId}?_ts=$camRefreshTick"
-                    AsyncImage(
-                      model = ImageRequest.Builder(ctx)
-                        .data(snapUrl)
-                        .apply { if (haosToken.isNotBlank()) addHeader("Authorization", "Bearer $haosToken") }
-                        .build(),
-                      contentDescription = cam.friendlyName,
-                      contentScale = ContentScale.Crop,
+
+                  Column(
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxWidth()
+                      .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                  ) {
+                    val totalActive = d.allControllable.count { it.isActive }
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = if (selectedArea == null) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
+                      border = BorderStroke(
+                        if (selectedArea == null) 1.dp else 0.5.dp,
+                        if (selectedArea == null) AccentBlue else CardBorder
+                      ),
                       modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0B1120))
-                    )
-                  }
-                }
-              }
-            }
-            val q = searchQuery.trim()
-            val filtered = d.allControllable.filter { ent ->
-              val matchArea = selectedArea == null || ent.areaName == selectedArea
-              val matchDomain = when (domainFilter) {
-                "PINNED" -> ent.entityId in pinnedIds
-                "climate" -> ent.domain == "climate" || ent.domain == "fan"
-                "ALL" -> true
-                else -> ent.domain == domainFilter
-              }
-              val matchText = q.isEmpty() ||
-                ent.friendlyName.contains(q, ignoreCase = true) ||
-                ent.entityId.contains(q, ignoreCase = true) ||
-                (ent.areaName?.contains(q, ignoreCase = true) == true)
-              matchArea && matchDomain && matchText
-            }
-            filtered.take(60).forEach { ent ->
-              Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(ent.friendlyName, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val extra = ent.extraLabel?.let { " · $it" }.orEmpty()
-                    Text("${ent.entityId} (${ent.state}$extra)", fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  }
-                  IconButton(onClick = { onTogglePin(ent.entityId) }) {
-                    Icon(
-                      Icons.Outlined.PushPin,
-                      contentDescription = "固定到底部栏",
-                      tint = if (ent.entityId in pinnedIds) AccentBlue else TextMuted,
-                      modifier = Modifier.size(18.dp)
-                    )
-                  }
-                  TextButton(onClick = { onToggleEntity(ent.entityId) }) {
-                    Text(if (ent.isActive) "关闭" else "开启", fontSize = 12.sp)
-                  }
-                }
-                if (ent.domain == "light") {
-                  var sliderPct by remember(ent.entityId, ent.brightnessPct, ent.state) {
-                    mutableFloatStateOf((ent.brightnessPct ?: if (ent.isActive) 100 else 0).toFloat())
-                  }
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
-                  ) {
-                    Text("亮度 ${sliderPct.toInt()}%", fontSize = 11.sp, color = TextMuted, modifier = Modifier.width(62.dp))
-                    Slider(
-                      value = sliderPct,
-                      onValueChange = { sliderPct = it },
-                      onValueChangeFinished = { onSetLightBrightness(ent.entityId, sliderPct.toInt()) },
-                      valueRange = 0f..100f,
-                      modifier = Modifier.weight(1f)
-                    )
-                  }
-                } else if (ent.domain == "climate") {
-                  val curTarget = ent.targetTempC ?: 24.0
-                  Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(8.dp),
-                      modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { selectedArea = null }
                     ) {
-                      val roomTxt = ent.currentTempC?.let { "室温 ${String.format(Locale.US, "%.1f", it)}°C → " }.orEmpty()
-                      Text("${roomTxt}目标：", fontSize = 11.sp, color = TextMuted)
-                      OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTarget - 1.0) }) {
-                        Icon(Icons.Outlined.Remove, contentDescription = "降温", modifier = Modifier.size(14.dp))
-                      }
-                      Text("${String.format(Locale.US, "%.1f", curTarget)}°C", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                      OutlinedButton(onClick = { onSetClimateTemp(ent.entityId, curTarget + 1.0) }) {
-                        Icon(Icons.Outlined.Add, contentDescription = "升温", modifier = Modifier.size(14.dp))
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Text("全部房间", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text(
+                          text = if (totalActive > 0) "亮 $totalActive/${d.allControllable.size}" else "${d.allControllable.size} 台",
+                          fontSize = 10.sp,
+                          color = if (totalActive > 0) AccentAmber else TextMuted
+                        )
                       }
                     }
-                    if (ent.hvacModes.isNotEmpty()) {
-                      Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+
+                    areaStats.forEach { (area, activeCnt, totalCnt) ->
+                      val isSel = selectedArea == area
+                      Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSel) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
+                        border = BorderStroke(
+                          if (isSel) 1.dp else 0.5.dp,
+                          if (isSel) AccentBlue else if (activeCnt > 0) AccentAmber.copy(alpha = 0.45f) else CardBorder
+                        ),
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(10.dp))
+                          .clickable { selectedArea = if (isSel) null else area }
                       ) {
-                        ent.hvacModes.forEach { m ->
-                          val lbl = when (m.lowercase()) {
-                            "off" -> "关机"
-                            "cool" -> "制冷"
-                            "heat" -> "制热"
-                            "auto" -> "自动"
-                            "dry" -> "除湿"
-                            "fan_only" -> "送风"
-                            "heat_cool" -> "冷暖"
-                            else -> m
-                          }
-                          FilterChip(
-                            selected = ent.state.equals(m, ignoreCase = true),
-                            onClick = { onSetClimateMode(ent.entityId, m) },
-                            label = { Text(lbl, fontSize = 11.sp) }
+                        Row(
+                          modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically
+                        ) {
+                          Text(area, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                          Text(
+                            text = if (activeCnt > 0) "亮 $activeCnt/$totalCnt" else "$totalCnt",
+                            fontSize = 10.sp,
+                            fontWeight = if (activeCnt > 0) FontWeight.Bold else FontWeight.Normal,
+                            color = if (activeCnt > 0) AccentAmber else TextMuted
                           )
                         }
                       }
                     }
                   }
-                } else if (ent.domain == "fan" && ent.fanPercentage != null) {
-                  var fanPct by remember(ent.entityId, ent.fanPercentage, ent.state) {
-                    mutableFloatStateOf((if (ent.isActive) ent.fanPercentage else 0).toFloat())
-                  }
-                  Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+
+                  val areaTarget = selectedArea
+                  val activeLightAndSwitchIds = d.allControllable
+                    .filter { ent ->
+                      val entArea = ent.areaName?.takeIf { it.isNotBlank() } ?: "未分区"
+                      (areaTarget == null || entArea == areaTarget) &&
+                        ent.domain in setOf("light", "switch") &&
+                        ent.isActive
+                    }
+                    .map { it.entityId }
+                  OutlinedButton(
+                    enabled = activeLightAndSwitchIds.isNotEmpty(),
+                    onClick = {
+                      onTurnOffEntities(
+                        activeLightAndSwitchIds,
+                        areaTarget?.let { "$it 已开设备" } ?: "全屋已开灯/开关"
+                      )
+                    },
+                    modifier = Modifier.fillMaxWidth()
                   ) {
-                    Text("风速 ${fanPct.toInt()}%", fontSize = 11.sp, color = TextMuted, modifier = Modifier.width(62.dp))
-                    Slider(
-                      value = fanPct,
-                      onValueChange = { fanPct = it },
-                      onValueChangeFinished = { onSetFanPercentage(ent.entityId, fanPct.toInt()) },
-                      valueRange = 0f..100f,
-                      modifier = Modifier.weight(1f)
+                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                      text = if (areaTarget != null) "关闭$areaTarget (${activeLightAndSwitchIds.size})" else "全屋关灯/开关 (${activeLightAndSwitchIds.size})",
+                      fontSize = 11.sp,
+                      maxLines = 1
                     )
+                  }
+                  val battLine = if (battery.hasBattery && battery.levelPercent >= 0) {
+                    "平板电量 ${battery.levelPercent}% · 存在：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未设"}"
+                  } else {
+                    "常供电 · 存在：${d.isOccupied?.let { if (it) "有人" else "无人" } ?: "未设"}"
+                  }
+                  Text(battLine, fontSize = 10.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+              }
+
+              // 右侧主控面板
+              Column(
+                modifier = Modifier
+                  .weight(0.76f)
+                  .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                if (showBroadcast && d.speakers.isNotEmpty()) {
+                  Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF13203A), border = BorderStroke(0.7.dp, AccentBlue.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                      Text("小爱全屋语音广播（${d.speakers.size} 台音箱）", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                      Row(
+                        modifier = Modifier.horizontalWheelScrollRow(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                      ) {
+                        listOf("开饭啦！", "准备休息关灯啦", "出门记得带钥匙", "有快递/门铃请留意").forEach { phrase ->
+                          FilterChip(
+                            selected = false,
+                            onClick = { onBroadcastXiaoAi(d.speakers.map { it.entityId }, phrase) },
+                            label = { Text(phrase, fontSize = 11.sp) }
+                          )
+                        }
+                      }
+                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                          value = broadcastText,
+                          onValueChange = { broadcastText = it },
+                          placeholder = { Text("输入自定义广播内容...", fontSize = 11.sp) },
+                          singleLine = true,
+                          modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                          enabled = broadcastText.isNotBlank(),
+                          onClick = {
+                            onBroadcastXiaoAi(d.speakers.map { it.entityId }, broadcastText)
+                            broadcastText = ""
+                          }
+                        ) { Text("全屋播报", fontSize = 11.sp) }
+                      }
+                    }
+                  }
+                }
+
+                if (showCameras && d.cameras.isNotEmpty()) {
+                  val ctx = LocalContext.current
+                  val cleanBase = remember(haosBaseUrl) {
+                    val t = haosBaseUrl.trim().trimEnd('/')
+                    if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
+                  }
+                  Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF13203A), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("实时监控快照 (${d.cameras.size})", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { camRefreshTick++ }) { Text("刷新画面", fontSize = 11.sp) }
+                      }
+                      Row(modifier = Modifier.horizontalWheelScrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        d.cameras.take(4).forEach { cam ->
+                          Column(modifier = Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${cam.friendlyName} (${cam.state})", fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val snapUrl = "$cleanBase/api/camera_proxy/${cam.entityId}?_ts=$camRefreshTick"
+                            AsyncImage(
+                              model = ImageRequest.Builder(ctx)
+                                .data(snapUrl)
+                                .apply { if (haosToken.isNotBlank()) addHeader("Authorization", "Bearer $haosToken") }
+                                .build(),
+                              contentDescription = cam.friendlyName,
+                              contentScale = ContentScale.Crop,
+                              modifier = Modifier
+                                .fillMaxWidth()
+                                .height(128.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF0B1120))
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // 大家电实时速览胶囊条（仅全屋概览时显示一行紧凑胶囊，点击直达精细操控页）
+                if (selectedArea == null && domainFilter == "ALL" && searchQuery.isBlank()) {
+                  d.appliances?.items?.takeIf { it.isNotEmpty() }?.let { apList ->
+                    Row(
+                      modifier = Modifier.horizontalWheelScrollRow(),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                      apList.forEach { ap ->
+                        val targetTab = when (ap.category) {
+                          "heater", "washer", "yuba", "kitchen_stove" -> ap.category
+                          "printer" -> "printer_env"
+                          "ups" -> "spaces"
+                          else -> null
+                        }
+                        Surface(
+                          shape = RoundedCornerShape(10.dp),
+                          color = if (ap.isActive) Color(0xFF1A2B45) else Color(0xFF111A2E),
+                          border = BorderStroke(0.7.dp, if (ap.isActive) AccentAmber.copy(alpha = 0.6f) else CardBorder),
+                          modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = targetTab != null) {
+                              if (targetTab != null) onOpenAppliances(targetTab)
+                            }
+                        ) {
+                          Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                          ) {
+                            Text(ap.title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                            Text(ap.statusText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (ap.isActive) AccentAmber else AccentGreen)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                val q = searchQuery.trim()
+                val filtered = remember(d.allControllable, selectedArea, domainFilter, q, pinnedIds) {
+                  d.allControllable.filter { ent ->
+                    val entArea = ent.areaName?.takeIf { it.isNotBlank() } ?: "未分区"
+                    val matchArea = selectedArea == null || entArea == selectedArea
+                    val matchDomain = when (domainFilter) {
+                      "PINNED" -> ent.entityId in pinnedIds
+                      "ACTIVE" -> ent.isActive
+                      "climate" -> ent.domain == "climate" || ent.domain == "fan"
+                      "ALL" -> true
+                      else -> ent.domain == domainFilter
+                    }
+                    val matchText = q.isEmpty() ||
+                      ent.friendlyName.contains(q, ignoreCase = true) ||
+                      ent.entityId.contains(q, ignoreCase = true) ||
+                      entArea.contains(q, ignoreCase = true)
+                    matchArea && matchDomain && matchText
+                  }.sortedWith(
+                    compareByDescending<com.framepad.data.haos.HaosControlEntity> { it.isActive }
+                      .thenByDescending { it.entityId in pinnedIds }
+                      .thenBy {
+                        when (it.domain) {
+                          "climate" -> 0
+                          "light" -> 1
+                          "fan" -> 2
+                          else -> 3
+                        }
+                      }
+                      .thenBy { it.friendlyName }
+                  )
+                }
+
+                val groupedSections = remember(filtered, d.areas) {
+                  val byArea = filtered.groupBy { it.areaName?.takeIf { a -> a.isNotBlank() } ?: "未分区" }
+                  byArea.entries.sortedWith(
+                    compareByDescending<Map.Entry<String, List<com.framepad.data.haos.HaosControlEntity>>> { entry ->
+                      entry.value.count { it.isActive }
+                    }.thenBy { entry ->
+                      val idx = d.areas.indexOf(entry.key)
+                      if (idx >= 0) idx else 999
+                    }.thenBy { it.key }
+                  )
+                }
+
+                if (filtered.isEmpty()) {
+                  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("没有符合当前房间或搜索条件的设备", color = TextMuted, fontSize = 13.sp)
+                  }
+                } else {
+                  LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 275.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                  ) {
+                    groupedSections.forEach { (areaName, areaList) ->
+                      if (selectedArea == null) {
+                        item(
+                          key = "hdr_$areaName",
+                          span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                          val areaActiveIds = areaList.filter { it.isActive && it.domain in setOf("light", "switch") }.map { it.entityId }
+                          Row(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .padding(top = 4.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                          ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                              Text("📍 $areaName", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+                              val activeInRoom = areaList.count { it.isActive }
+                              Text(
+                                text = if (activeInRoom > 0) "开启 $activeInRoom / ${areaList.size}" else "${areaList.size} 台设备",
+                                fontSize = 11.sp,
+                                color = if (activeInRoom > 0) AccentAmber else TextMuted
+                              )
+                            }
+                            if (areaActiveIds.isNotEmpty()) {
+                              TextButton(
+                                onClick = { onTurnOffEntities(areaActiveIds, "$areaName 已开开关") },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                              ) {
+                                Text("一键全关 (${areaActiveIds.size})", fontSize = 11.sp, color = AccentAmber)
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      items(areaList, key = { it.entityId }) { ent ->
+                        HaosGridDeviceCard(
+                          ent = ent,
+                          areaLabel = areaName,
+                          isPinned = ent.entityId in pinnedIds,
+                          showEntityId = showEntityIds,
+                          onToggle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleEntity(ent.entityId)
+                          },
+                          onTogglePin = { onTogglePin(ent.entityId) },
+                          onSetBrightness = { pct -> onSetLightBrightness(ent.entityId, pct) },
+                          onSetClimateTemp = { t -> onSetClimateTemp(ent.entityId, t) },
+                          onSetClimateMode = { m -> onSetClimateMode(ent.entityId, m) },
+                          onSetFanPct = { pct -> onSetFanPercentage(ent.entityId, pct) }
+                        )
+                      }
+                    }
                   }
                 }
               }
             }
           }
-          is SourceState.Offline -> Text("HAOS 连接异常：${state.reason}")
-          else -> Text("请配置 HAOS 地址与 Long-Lived Access Token。")
+          is SourceState.Offline -> Text("HAOS 连接异常：${state.reason}", color = AccentAmber, fontSize = 13.sp)
+          else -> Text("请配置 HAOS 地址与 Long-Lived Access Token。", color = TextMuted, fontSize = 13.sp)
         }
       }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    dismissButton = { TextButton(onClick = onEditConfig) { Text("修改设置") } }
-  )
+    }
+  }
+}
+
+@Composable
+private fun HaosGridDeviceCard(
+  ent: com.framepad.data.haos.HaosControlEntity,
+  areaLabel: String,
+  isPinned: Boolean,
+  showEntityId: Boolean,
+  onToggle: () -> Unit,
+  onTogglePin: () -> Unit,
+  onSetBrightness: (Int) -> Unit,
+  onSetClimateTemp: (Double) -> Unit,
+  onSetClimateMode: (String) -> Unit,
+  onSetFanPct: (Int) -> Unit
+) {
+  val cleanName = remember(ent.friendlyName, areaLabel) {
+    var s = ent.friendlyName.trim()
+    if (areaLabel != "未分区" && s.startsWith(areaLabel) && s.length > areaLabel.length + 1) {
+      val rest = s.removePrefix(areaLabel).trim()
+      if (rest.length >= 2) s = rest
+    }
+    s = s.replace(Regex("""\s+开关\s+开关状态$"""), " 开关")
+      .replace(Regex("""\s+开关状态$"""), "")
+      .replace(Regex("""\s+开关$"""), "")
+      .replace("空调空调", "空调")
+      .trim()
+    s.ifBlank { ent.friendlyName }
+  }
+  val activeTint = when (ent.domain) {
+    "light" -> AccentAmber
+    "climate" -> AccentBlue
+    "fan" -> AccentGreen
+    else -> AccentGreen
+  }
+  val domainIcon = when (ent.domain) {
+    "light" -> Icons.Outlined.Lightbulb
+    "climate" -> Icons.Outlined.AcUnit
+    "fan" -> Icons.Outlined.Air
+    else -> Icons.Outlined.Bolt
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = if (ent.isActive) activeTint.copy(alpha = 0.11f) else Color(0xFF121C30),
+    border = BorderStroke(
+      if (ent.isActive) 1.dp else 0.7.dp,
+      if (ent.isActive) activeTint.copy(alpha = 0.6f) else CardBorder
+    ),
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .clickable(onClick = onToggle)
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(7.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          Icon(
+            domainIcon,
+            contentDescription = null,
+            tint = if (ent.isActive) activeTint else TextMuted,
+            modifier = Modifier.size(18.dp)
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = cleanName,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = TextPrimary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            val subTxt = buildList {
+              if (ent.isActive) add("运行中") else add("已关闭")
+              ent.brightnessPct?.takeIf { ent.isActive && ent.domain == "light" }?.let { add("${it}%") }
+              ent.extraLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+              if (showEntityId) add(ent.entityId)
+            }.joinToString(" · ")
+            Text(
+              text = subTxt,
+              fontSize = 10.sp,
+              color = if (ent.isActive) activeTint else TextMuted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = onTogglePin, modifier = Modifier.size(30.dp)) {
+            Icon(
+              Icons.Outlined.PushPin,
+              contentDescription = "固定到底部栏",
+              tint = if (isPinned) AccentBlue else TextMuted.copy(alpha = 0.7f),
+              modifier = Modifier.size(15.dp)
+            )
+          }
+          Switch(
+            checked = ent.isActive,
+            onCheckedChange = { onToggle() }
+          )
+        }
+      }
+
+      if (ent.domain == "light") {
+        var sliderPct by remember(ent.entityId, ent.brightnessPct, ent.state) {
+          mutableFloatStateOf((ent.brightnessPct ?: if (ent.isActive) 100 else 0).toFloat())
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Slider(
+            value = sliderPct,
+            onValueChange = { sliderPct = it },
+            onValueChangeFinished = { onSetBrightness(sliderPct.toInt()) },
+            valueRange = 0f..100f,
+            modifier = Modifier.weight(1f).height(24.dp)
+          )
+          listOf(20, 60, 100).forEach { p ->
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = if (ent.isActive && kotlin.math.abs(sliderPct - p) <= 8f) AccentAmber.copy(alpha = 0.25f) else Color(0xFF1A253B),
+              modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                sliderPct = p.toFloat()
+                onSetBrightness(p)
+              }
+            ) {
+              Text("${p}%", fontSize = 10.sp, color = TextPrimary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+            }
+          }
+        }
+      } else if (ent.domain == "climate") {
+        val curTarget = ent.targetTempC ?: 24.0
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          val roomTxt = ent.currentTempC?.let { "室温${String.format(Locale.US, "%.1f", it)}° → " }.orEmpty()
+          Text(roomTxt, fontSize = 11.sp, color = TextMuted)
+          OutlinedButton(
+            onClick = { onSetClimateTemp(curTarget - 1.0) },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier.height(26.dp)
+          ) { Text("-", fontSize = 13.sp) }
+          Text("${String.format(Locale.US, "%.1f", curTarget)}°C", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+          OutlinedButton(
+            onClick = { onSetClimateTemp(curTarget + 1.0) },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            modifier = Modifier.height(26.dp)
+          ) { Text("+", fontSize = 13.sp) }
+        }
+        if (ent.hvacModes.isNotEmpty()) {
+          Row(
+            modifier = Modifier.horizontalWheelScrollRow(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            ent.hvacModes.forEach { m ->
+              val lbl = when (m.lowercase()) {
+                "off" -> "关机"
+                "cool" -> "制冷"
+                "heat" -> "制热"
+                "auto" -> "自动"
+                "dry" -> "除湿"
+                "fan_only" -> "送风"
+                "heat_cool" -> "冷暖"
+                else -> m
+              }
+              FilterChip(
+                selected = ent.state.equals(m, ignoreCase = true),
+                onClick = { onSetClimateMode(m) },
+                label = { Text(lbl, fontSize = 10.sp) }
+              )
+            }
+          }
+        }
+      } else if (ent.domain == "fan" && ent.fanPercentage != null) {
+        var fanPct by remember(ent.entityId, ent.fanPercentage, ent.state) {
+          mutableFloatStateOf((if (ent.isActive) ent.fanPercentage else 0).toFloat())
+        }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text("风速 ${fanPct.toInt()}%", fontSize = 11.sp, color = AccentGreen, modifier = Modifier.width(56.dp))
+          Slider(
+            value = fanPct,
+            onValueChange = { fanPct = it },
+            onValueChangeFinished = { onSetFanPct(fanPct.toInt()) },
+            valueRange = 0f..100f,
+            modifier = Modifier.weight(1f).height(24.dp)
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -5749,181 +6300,232 @@ private fun PhotoDetailModal(
     val raw = state.config.photoHiddenUrlsJson
     if (raw.length <= 2) 0 else raw.count { it == ',' } + 1
   }
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = { Text("相框信息、收藏与过滤") },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
+      modifier = Modifier
+        .fillMaxWidth(0.90f)
+        .fillMaxHeight(0.84f)
+    ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 380.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+          .fillMaxSize()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        Text("照片源：${state.photoLibrary.sourceLabel}（${state.photoLibrary.statusMessage}）")
-        Text("轮播间隔：${state.config.photoIntervalSec} 秒  |  状态：${if (state.photoPaused) "已暂停" else "自动轮播"}")
-        Text("已收藏媒体：${state.favoritePhotoUrls.size} 项", fontSize = 12.sp, color = AccentAmber)
-        if (hiddenCount > 0) {
-          Text("已本地屏蔽：$hiddenCount 项（不再随机出现）", fontSize = 12.sp, color = AccentRed)
-        }
-        if (cur != null) {
-          Text("当前文件：${if (isCurrentFav) "★ " else ""}${cur.title}", fontWeight = FontWeight.SemiBold)
-          if (cur.capturedAt.isNotBlank()) {
-            Text("拍摄时间：🕒 ${cur.capturedAt}", fontSize = 13.sp, color = AccentBlue)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+            Text("相框详情 · 收藏 · 家庭便签与过滤", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
           }
-          if (cur.locationName.isNotBlank()) {
-            Text("拍摄地点：📍 ${cur.locationName}", fontSize = 13.sp, color = AccentGreen)
-          }
-          if (cur.cameraModel.isNotBlank()) {
-            Text("拍摄设备：📷 ${cur.cameraModel}", fontSize = 12.sp, color = TextMuted)
-          }
-          Text("分组/日期：${cur.subtitle}", fontSize = 13.sp, color = TextMuted)
-          Text("地址：${cur.url}", fontSize = 11.sp, color = TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-          if (!guestLocked) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              OutlinedTextField(
-                value = captionDraft,
-                onValueChange = { captionDraft = it },
-                label = { Text("家庭手写便签字幕") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-              )
-              TextButton(onClick = { onSaveCaption(cur.url, captionDraft) }) { Text("存便签", color = AccentAmber) }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!guestLocked) {
+              TextButton(onClick = onEditConfig) { Text("配置照片源", fontSize = 12.sp) }
             }
+            TextButton(onClick = { onLoadNextBatch(); onDismiss() }) { Text("换一批", fontSize = 12.sp, color = AccentBlue) }
+            TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫", fontSize = 12.sp) }
+            TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
           }
         }
+
         Row(
-          modifier = Modifier.horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          FilterChip(
-            selected = false,
-            onClick = onOpenPhotoWall,
-            label = { Text("🖼️ 照片墙与专题", fontSize = 11.sp, color = AccentGreen) }
-          )
-          FilterChip(
-            selected = false,
-            onClick = onCycleTransition,
-            label = { Text("转场：${state.config.photoTransitionStyle.label}", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = false,
-            onClick = onCycleFrameStyle,
-            label = { Text("画框：${state.config.photoFrameStyle.label}", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = state.config.photoBgmEnabled,
-            onClick = onToggleBgm,
-            label = { Text(if (state.config.photoBgmEnabled) "🎵 BGM 开" else "🎵 BGM 关", fontSize = 11.sp) }
-          )
-          if (cur != null && !guestLocked) {
-            FilterChip(
-              selected = false,
-              onClick = { onPinToFrames(cur.url, captionDraft.ifBlank { cur.caption }, "all") },
-              label = { Text("📌 推送全屋置顶", fontSize = 11.sp, color = AccentPurple) }
-            )
-          }
-        }
-        Row(
-          modifier = Modifier.horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          FilterChip(
-            selected = state.config.photoFilterText.isBlank(),
-            onClick = { onSetFilter("") },
-            label = { Text("全部媒体", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏",
-            onClick = { onSetFilter("★") },
-            label = { Text("★ 只看收藏 (${state.favoritePhotoUrls.size})", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText),
-            onClick = {
-              if (PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText)) onSetFilter("")
-              else onSetFilter("on_this_day")
-            },
-            label = { Text("🕰 那年今日", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = state.config.photoAutoCollage,
-            onClick = onToggleAutoCollage,
-            label = { Text("竖图双拼", fontSize = 11.sp) }
-          )
-          FilterChip(
-            selected = state.config.photoPlayMotion,
-            onClick = onTogglePlayMotion,
-            label = { Text("LIVE 微动", fontSize = 11.sp) }
-          )
-          if (state.videoCount > 0) {
-            FilterChip(
-              selected = state.config.photoFilterText == "type:video" || state.config.photoFilterText == "仅视频",
-              onClick = { onSetFilter("type:video") },
-              label = { Text("仅视频 (${state.videoCount})", fontSize = 11.sp) }
-            )
-          }
-          state.availablePhotoGroups.forEach { grp ->
-            FilterChip(
-              selected = state.config.photoFilterText.equals(grp, ignoreCase = true),
-              onClick = { onSetFilter(grp) },
-              label = { Text(grp, fontSize = 11.sp) }
-            )
-          }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          OutlinedTextField(
-            value = filterDraft,
-            onValueChange = { filterDraft = it },
-            label = { Text("关键词/目录过滤") },
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-          )
-          TextButton(onClick = { onSetFilter(filterDraft) }) { Text("过滤") }
-        }
-        if (state.cachedCities.isNotEmpty()) {
-          Text("📍 足迹城市墙（点击只看该城市回忆）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
-          Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          // 左栏：当前媒体预览 + EXIF 信息 + 手写便签
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0F172A),
+            border = BorderStroke(0.8.dp, CardBorder),
+            modifier = Modifier
+              .weight(0.45f)
+              .fillMaxHeight()
           ) {
-            state.cachedCities.forEach { city ->
-              val tag = "loc:${city.name}"
-              val selected = state.config.photoFilterText.equals(tag, ignoreCase = true)
-              FilterChip(
-                selected = selected,
-                onClick = { onSetFilter(if (selected) "" else tag) },
-                label = { Text("${city.name} (${city.count})", fontSize = 11.sp) }
-              )
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              if (cur != null) {
+                val ctx = LocalContext.current
+                AsyncImage(
+                  model = ImageRequest.Builder(ctx)
+                    .data(cur.thumbUrl.ifBlank { cur.url })
+                    .apply { cur.headers.forEach { (k, v) -> addHeader(k, v) } }
+                    .size(720, 480)
+                    .build(),
+                  contentDescription = cur.title,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(175.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black)
+                )
+                Text("${if (isCurrentFav) "★ " else ""}${cur.title}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
+                  if (cur.capturedAt.isNotBlank()) {
+                    BreathingStatusPill("🕒 ${cur.capturedAt}", AccentBlue)
+                  }
+                  if (cur.locationName.isNotBlank()) {
+                    BreathingStatusPill("📍 ${cur.locationName}", AccentGreen)
+                  }
+                  if (cur.cameraModel.isNotBlank()) {
+                    BreathingStatusPill("📷 ${cur.cameraModel}", TextMuted)
+                  }
+                }
+                if (!guestLocked) {
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                      value = captionDraft,
+                      onValueChange = { captionDraft = it },
+                      label = { Text("家庭手写便签字幕") },
+                      singleLine = true,
+                      modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = { onSaveCaption(cur.url, captionDraft) }) { Text("保存") }
+                  }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                  OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
+                    Text(if (isCurrentFav) "取消收藏" else "★ 收藏", color = AccentAmber, fontSize = 11.sp)
+                  }
+                  if (!guestLocked) {
+                    OutlinedButton(onClick = { onPinToFrames(cur.url, captionDraft.ifBlank { cur.caption }, "all") }, modifier = Modifier.weight(1f)) {
+                      Text("📌 全屋置顶", color = AccentPurple, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = { onHideCurrent(); onDismiss() }, modifier = Modifier.weight(0.9f)) {
+                      Text("屏蔽此图", color = AccentRed, fontSize = 11.sp)
+                    }
+                  }
+                }
+              }
+              Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF141E33), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                  Text("源：${state.photoLibrary.sourceLabel} · ${state.photoLibrary.statusMessage}", fontSize = 11.sp, color = TextMuted)
+                  Text("轮播 ${state.config.photoIntervalSec}s · ${if (state.photoPaused) "已暂停" else "自动轮播"} · 已藏 ${state.favoritePhotoUrls.size} 项", fontSize = 11.sp, color = AccentAmber)
+                  if (hiddenCount > 0 && !guestLocked) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                      Text("已屏蔽 $hiddenCount 项", fontSize = 11.sp, color = AccentRed)
+                      TextButton(onClick = { onClearHidden(); onDismiss() }) { Text("清空屏蔽", fontSize = 11.sp) }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // 右栏：外观风格、回忆过滤与足迹城市墙
+          Column(
+            modifier = Modifier
+              .weight(0.55f)
+              .fillMaxHeight()
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🎨 相框播放风格与沉浸视听", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                Row(modifier = Modifier.horizontalWheelScrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  FilterChip(selected = false, onClick = onOpenPhotoWall, label = { Text("🖼️ 照片墙与回忆专题", fontSize = 11.sp, color = AccentGreen) })
+                  FilterChip(selected = false, onClick = onCycleTransition, label = { Text("转场：${state.config.photoTransitionStyle.label}", fontSize = 11.sp) })
+                  FilterChip(selected = false, onClick = onCycleFrameStyle, label = { Text("画框：${state.config.photoFrameStyle.label}", fontSize = 11.sp) })
+                  FilterChip(selected = state.config.photoAutoCollage, onClick = onToggleAutoCollage, label = { Text("竖图智能拼贴", fontSize = 11.sp) })
+                  FilterChip(selected = state.config.photoPlayMotion, onClick = onTogglePlayMotion, label = { Text("LIVE 微动", fontSize = 11.sp) })
+                  FilterChip(selected = state.config.photoBgmEnabled, onClick = onToggleBgm, label = { Text(if (state.config.photoBgmEnabled) "🎵 BGM 开" else "🎵 BGM 关", fontSize = 11.sp) })
+                }
+              }
+            }
+
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🔍 内容筛选与时空胶囊", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+                Row(modifier = Modifier.horizontalWheelScrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  FilterChip(selected = state.config.photoFilterText.isBlank(), onClick = { onSetFilter("") }, label = { Text("全部媒体", fontSize = 11.sp) })
+                  FilterChip(
+                    selected = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏",
+                    onClick = { onSetFilter("★") },
+                    label = { Text("★ 只看收藏 (${state.favoritePhotoUrls.size})", fontSize = 11.sp) }
+                  )
+                  FilterChip(
+                    selected = PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText),
+                    onClick = {
+                      if (PhotoSourceClient.isOnThisDayFilter(state.config.photoFilterText)) onSetFilter("")
+                      else onSetFilter("on_this_day")
+                    },
+                    label = { Text("🕰 那年今日", fontSize = 11.sp) }
+                  )
+                  if (state.videoCount > 0) {
+                    FilterChip(
+                      selected = state.config.photoFilterText == "type:video" || state.config.photoFilterText == "仅视频",
+                      onClick = { onSetFilter("type:video") },
+                      label = { Text("仅视频 (${state.videoCount})", fontSize = 11.sp) }
+                    )
+                  }
+                }
+                if (state.availablePhotoGroups.isNotEmpty()) {
+                  Row(modifier = Modifier.horizontalWheelScrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    state.availablePhotoGroups.forEach { grp ->
+                      FilterChip(
+                        selected = state.config.photoFilterText.equals(grp, ignoreCase = true),
+                        onClick = { onSetFilter(grp) },
+                        label = { Text(grp, fontSize = 11.sp) }
+                      )
+                    }
+                  }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  OutlinedTextField(
+                    value = filterDraft,
+                    onValueChange = { filterDraft = it },
+                    label = { Text("关键词 / 年份 / 目录过滤") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                  )
+                  Button(onClick = { onSetFilter(filterDraft) }) { Text("应用") }
+                }
+              }
+            }
+
+            if (state.cachedCities.isNotEmpty()) {
+              Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text("📍 足迹城市墙（点击只看该城市回忆）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
+                  Row(
+                    modifier = Modifier.horizontalWheelScrollRow(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    state.cachedCities.forEach { city ->
+                      val tag = "loc:${city.name}"
+                      val selected = state.config.photoFilterText.equals(tag, ignoreCase = true)
+                      FilterChip(
+                        selected = selected,
+                        onClick = { onSetFilter(if (selected) "" else tag) },
+                        label = { Text("${city.name} (${city.count})", fontSize = 11.sp) }
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
         }
-      }
-    },
-    confirmButton = {
-      Row {
-        if (cur != null) {
-          TextButton(onClick = onToggleFavorite) {
-            Text(if (isCurrentFav) "取消收藏" else "★ 收藏", color = AccentAmber)
-          }
-          if (!guestLocked) {
-            TextButton(onClick = { onHideCurrent(); onDismiss() }) { Text("屏蔽此图", color = AccentRed) }
-          }
-        }
-        if (!guestLocked && hiddenCount > 0) {
-          TextButton(onClick = { onClearHidden(); onDismiss() }) { Text("清空屏蔽") }
-        }
-        TextButton(onClick = { onLoadNextBatch(); onDismiss() }) { Text("换一批", color = AccentBlue) }
-        TextButton(onClick = { onRescan(); onDismiss() }) { Text("重扫") }
-        TextButton(onClick = onDismiss) { Text("关闭") }
-      }
-    },
-    dismissButton = {
-      if (!guestLocked) {
-        TextButton(onClick = onEditConfig) { Text("配置照片源") }
       }
     }
-  )
+  }
 }
 
 @Composable
@@ -6200,79 +6802,106 @@ private fun BrightnessControlModal(
     mutableFloatStateOf(state.config.uiScale.coerceIn(0.72f, 1.35f))
   }
 
-  AlertDialog(
+  Dialog(
     onDismissRequest = onDismiss,
-    title = {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Outlined.Brightness6, contentDescription = null, tint = AccentAmber)
-        Text("屏幕亮度与电源状态")
-      }
-    },
-    text = {
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Color(0xFF0B1120),
+      border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.42f)),
+      modifier = Modifier
+        .fillMaxWidth(0.72f)
+        .heightIn(max = 580.dp)
+    ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 420.dp)
+          .padding(18.dp)
           .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        Text("当前调度策略：${state.brightnessDecision.periodLabel}（常亮：${if (state.brightnessDecision.keepScreenAwake) "开启" else "夜间休眠"}）")
-        val battLine = if (state.battery.hasBattery && state.battery.levelPercent >= 0) {
-          "电池保护：${state.battery.levelPercent}% · ${state.battery.guardNote}"
-        } else {
-          "供电模式：${state.battery.guardNote}"
-        }
-        Text(battLine, fontSize = 13.sp, color = TextMuted)
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween
         ) {
-          Text("跟随分时段自动调度")
-          Switch(
-            checked = isAuto,
-            onCheckedChange = { checked ->
-              onSetManualBrightness(if (checked) null else sliderVal)
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Brightness6, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(22.dp))
+            Text("屏幕亮度 · 显示缩放与供电策略", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!state.config.guestLockEnabled) {
+              TextButton(onClick = onEditPowerSettings) { Text("电源设置") }
             }
-          )
+            TextButton(onClick = onDismiss) { Text("完成") }
+          }
         }
-        Text("手动临时亮度：${(sliderVal * 100).toInt()}%", fontSize = 13.sp)
-        Slider(
-          value = sliderVal,
-          onValueChange = {
-            sliderVal = it.coerceIn(0.05f, 1.0f)
-            onSetManualBrightness(sliderVal)
-          },
-          valueRange = 0.05f..1.0f
-        )
-        Text("界面信息密度与缩放：${(scaleDraft * 100).toInt()}%（即调即效）", fontSize = 13.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-          modifier = Modifier.horizontalScroll(rememberScrollState())
-        ) {
-          listOf(0.78f to "78% 高密", 0.88f to "88% 紧凑", 1.00f to "100% 标准", 1.15f to "115% 舒展", 1.28f to "128% 大屏").forEach { (preset, lbl) ->
-            FilterChip(
-              selected = kotlin.math.abs(scaleDraft - preset) < 0.025f,
-              onClick = {
-                scaleDraft = preset
-                onUpdateUiScale(preset)
+
+        val battVal = if (state.battery.hasBattery && state.battery.levelPercent >= 0) "${state.battery.levelPercent}%" else "常供电"
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          EnergyStatTile("当前调度", state.brightnessDecision.periodLabel, if (state.brightnessDecision.keepScreenAwake) "常亮开启" else "夜间休眠", AccentAmber, Modifier.weight(1f))
+          EnergyStatTile("供电 / 电池", battVal, state.battery.guardNote, if (state.battery.hasBattery) AccentGreen else AccentBlue, Modifier.weight(1f))
+        }
+
+        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+              Text("跟随分时段自动亮度调度", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+              Switch(
+                checked = isAuto,
+                onCheckedChange = { checked -> onSetManualBrightness(if (checked) null else sliderVal) }
+              )
+            }
+            Text("手动临时亮度：${(sliderVal * 100).toInt()}%", fontSize = 12.sp, color = AccentAmber)
+            Slider(
+              value = sliderVal,
+              onValueChange = {
+                sliderVal = it.coerceIn(0.05f, 1.0f)
+                onSetManualBrightness(sliderVal)
               },
-              label = { Text(lbl, fontSize = 10.sp) }
+              valueRange = 0.05f..1.0f
             )
           }
         }
-        Slider(
-          value = scaleDraft,
-          onValueChange = { scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.72f, 1.35f) },
-          onValueChangeFinished = { onUpdateUiScale(scaleDraft) },
-          valueRange = 0.72f..1.35f
-        )
-        OutlinedButton(onClick = onEnterNightClock, modifier = Modifier.fillMaxWidth()) {
-          Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(Modifier.width(6.dp))
-          Text("立即进入夜间极简纯时钟待机")
+
+        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("界面信息密度与视图缩放：${(scaleDraft * 100).toInt()}%（即调即效）", fontSize = 13.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.horizontalWheelScrollRow()
+            ) {
+              listOf(0.78f to "78% 高密", 0.88f to "88% 紧凑", 1.00f to "100% 标准", 1.15f to "115% 舒展", 1.28f to "128% 大屏").forEach { (preset, lbl) ->
+                FilterChip(
+                  selected = kotlin.math.abs(scaleDraft - preset) < 0.025f,
+                  onClick = {
+                    scaleDraft = preset
+                    onUpdateUiScale(preset)
+                  },
+                  label = { Text(lbl, fontSize = 11.sp) }
+                )
+              }
+            }
+            Slider(
+              value = scaleDraft,
+              onValueChange = { scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.72f, 1.35f) },
+              onValueChangeFinished = { onUpdateUiScale(scaleDraft) },
+              valueRange = 0.72f..1.35f
+            )
+          }
         }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(onClick = onEnterNightClock, modifier = Modifier.weight(1.2f)) {
+            Icon(Icons.Outlined.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("夜间极简待机", fontSize = 12.sp)
+          }
           OutlinedButton(onClick = onStartCleanLock, modifier = Modifier.weight(1f)) {
             Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(4.dp))
@@ -6290,14 +6919,8 @@ private fun BrightnessControlModal(
           }
         }
       }
-    },
-    confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
-    dismissButton = {
-      if (!state.config.guestLockEnabled) {
-        TextButton(onClick = onEditPowerSettings) { Text("电源设置") }
-      }
     }
-  )
+  }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
