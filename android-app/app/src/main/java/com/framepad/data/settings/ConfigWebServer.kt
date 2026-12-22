@@ -153,6 +153,7 @@ class ConfigWebServer(
         val scale = params["photoScaleMode"]?.let { runCatching { PhotoScaleMode.valueOf(it) }.getOrNull() } ?: cur.photoScaleMode
         val mode = params["layoutMode"]?.let { runCatching { DashboardLayoutMode.valueOf(it) }.getOrNull() } ?: cur.layoutMode
         val framePos = params["stackedFramePosition"]?.let { runCatching { StackedFramePosition.valueOf(it) }.getOrNull() } ?: cur.stackedFramePosition
+        val calView = params["calendarDefaultView"]?.let { runCatching { CalendarDefaultView.valueOf(it) }.getOrNull() } ?: cur.calendarDefaultView
 
         val updated = cur.copy(
           pcHost = params["pcHost"] ?: cur.pcHost,
@@ -178,6 +179,7 @@ class ConfigWebServer(
           photoAutoCollage = params["photoAutoCollage"] == "on",
           photoPlayMotion = params["photoPlayMotion"] == "on",
           icsUrl = params["icsUrl"] ?: cur.icsUrl,
+          calendarDefaultView = calView,
           haosBaseUrl = params["haosBaseUrl"] ?: cur.haosBaseUrl,
           haosToken = params["haosToken"]?.takeIf { it.isNotBlank() } ?: cur.haosToken,
           haosEntityIds = params["haosEntityIds"] ?: cur.haosEntityIds,
@@ -415,6 +417,9 @@ class ConfigWebServer(
     val framePosOptions = StackedFramePosition.entries.joinToString("") {
       "<option value='${it.name}' ${if (it == cfg.stackedFramePosition) "selected" else ""}>${esc(it.label)}</option>"
     }
+    val calViewOptions = CalendarDefaultView.entries.joinToString("") {
+      "<option value='${it.name}' ${if (it == cfg.calendarDefaultView) "selected" else ""}>${esc(it.label)}</option>"
+    }
     val stackRotChecked = if (cfg.stackedAutoRotateEnabled) "checked" else ""
     val floatRotChecked = if (cfg.floatingAutoRotate) "checked" else ""
     val floatMetaChecked = if (cfg.floatingShowPhotoMeta) "checked" else ""
@@ -504,7 +509,8 @@ class ConfigWebServer(
           <label><input type='checkbox' name='photoAutoCollage' $collageChecked> 两张连续竖图自动双拼同屏</label>
           <label><input type='checkbox' name='photoPlayMotion' $motionChecked> LIVE 动态照片微动播放</label>
           <label>相册过滤关键词（留空显示全部，填 ★ 只看收藏）</label><input type='text' name='photoFilterText' value='${esc(cfg.photoFilterText)}'>
-          <label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'>
+          <div class='row'><div><label>ICS 日程订阅链接</label><input type='text' name='icsUrl' value='${esc(cfg.icsUrl)}'></div>
+          <div><label>日历小组件默认视图</label><select name='calendarDefaultView'>$calViewOptions</select></div></div>
         </fieldset>
         <fieldset><legend>4. HAOS、电源与告警阈值</legend>
           $haosDatalists

@@ -24,6 +24,13 @@ enum class StackedFramePosition(val label: String) {
 }
 
 @Serializable
+enum class CalendarDefaultView(val label: String) {
+  WEEK("周视图"),
+  COLLAPSED("收起摘要"),
+  MONTH("整月视图")
+}
+
+@Serializable
 enum class FloatingAnchor(val label: String) {
   TOP_LEFT("左上角"),
   TOP_RIGHT("右上角"),

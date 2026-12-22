@@ -61,6 +61,7 @@ class SettingsRepository(private val context: Context) {
     val photoBgmVolumePct = intPreferencesKey("photo_bgm_volume_pct")
     val photoSyncServerState = booleanPreferencesKey("photo_sync_server_state")
     val icsUrl = stringPreferencesKey("ics_url")
+    val calendarDefaultView = stringPreferencesKey("calendar_default_view")
     val customEventsJson = stringPreferencesKey("custom_events_json")
     val applianceRulesJson = stringPreferencesKey("appliance_rules_json")
     val haosBaseUrl = stringPreferencesKey("haos_base_url")
@@ -173,6 +174,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoBgmVolumePct] = next.photoBgmVolumePct.coerceIn(0, 100)
       prefs[Keys.photoSyncServerState] = next.photoSyncServerState
       prefs[Keys.icsUrl] = next.icsUrl.trim()
+      prefs[Keys.calendarDefaultView] = next.calendarDefaultView.name
       prefs[Keys.customEventsJson] = next.customEventsJson
       prefs[Keys.applianceRulesJson] = next.applianceRulesJson
       prefs[Keys.haosBaseUrl] = next.haosBaseUrl.trim().trimEnd('/')
@@ -261,6 +263,9 @@ class SettingsRepository(private val context: Context) {
     val savedFramePos = prefs[Keys.stackedFramePosition]?.let { name ->
       runCatching { StackedFramePosition.valueOf(name) }.getOrNull()
     } ?: defaults.stackedFramePosition
+    val savedCalendarView = prefs[Keys.calendarDefaultView]?.let { name ->
+      runCatching { CalendarDefaultView.valueOf(name) }.getOrNull()
+    } ?: defaults.calendarDefaultView
 
     return FramePadConfig(
       pcHost = prefs[Keys.pcHost] ?: defaults.pcHost,
@@ -302,6 +307,7 @@ class SettingsRepository(private val context: Context) {
       photoBgmVolumePct = (prefs[Keys.photoBgmVolumePct] ?: defaults.photoBgmVolumePct).coerceIn(0, 100),
       photoSyncServerState = prefs[Keys.photoSyncServerState] ?: defaults.photoSyncServerState,
       icsUrl = prefs[Keys.icsUrl] ?: defaults.icsUrl,
+      calendarDefaultView = savedCalendarView,
       customEventsJson = prefs[Keys.customEventsJson] ?: defaults.customEventsJson,
       applianceRulesJson = prefs[Keys.applianceRulesJson] ?: defaults.applianceRulesJson,
       haosBaseUrl = prefs[Keys.haosBaseUrl] ?: defaults.haosBaseUrl,

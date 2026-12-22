@@ -96,6 +96,7 @@ import com.framepad.data.calendar.AgendaEvent
 import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.pc.SourceState
+import com.framepad.data.settings.CalendarDefaultView
 import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
 import com.framepad.data.settings.LayoutConfigHelper
@@ -402,6 +403,7 @@ private fun DashboardWidgetCard(
     )
     DashboardWidgetType.CALENDAR_AGENDA -> CalendarAgendaWidget(
       events = state.agendaEvents,
+      defaultView = state.config.calendarDefaultView,
       floatingStyle = floatingStyle,
       onAddEvent = callbacks.onAddCustomEvent,
       onEditEvent = callbacks.onEditCustomEvent,
@@ -704,14 +706,15 @@ private fun ClockAndEnvironmentWidget(
 @Composable
 private fun CalendarAgendaWidget(
   events: List<AgendaEvent>,
+  defaultView: CalendarDefaultView,
   floatingStyle: FloatingStyle?,
   onAddEvent: (String, String, String, EventRepeatRule) -> Unit,
   onEditEvent: (String, String, String, String, EventRepeatRule) -> Unit,
   onDeleteEvent: (String) -> Unit,
   onOpenMonthDialog: () -> Unit
 ) {
-  var expanded by remember { mutableStateOf(false) }
-  var showMonthInline by remember { mutableStateOf(false) }
+  var expanded by remember(defaultView) { mutableStateOf(defaultView != CalendarDefaultView.COLLAPSED) }
+  var showMonthInline by remember(defaultView) { mutableStateOf(defaultView == CalendarDefaultView.MONTH) }
   var inlineMonth by remember { mutableStateOf(YearMonth.now()) }
   var selectedDate by remember { mutableStateOf(LocalDate.now()) }
   var showQuickAdd by remember { mutableStateOf(false) }
@@ -921,6 +924,11 @@ private fun CalendarAgendaWidget(
               }
             }
           } else {
+            Row(modifier = Modifier.fillMaxWidth()) {
+              dayHeaders.forEach { d ->
+                Text(d, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = FrameTextMuted, fontSize = 10.sp)
+              }
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
               weekCells.forEach { cell ->
                 val isSel = cell.date == selectedDate

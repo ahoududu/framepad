@@ -76,6 +76,7 @@ import com.framepad.data.photo.PhotoProtocol
 import com.framepad.data.photo.PhotoScaleMode
 import com.framepad.data.photo.PhotoSortOrder
 import com.framepad.data.photo.PhotoTransitionStyle
+import com.framepad.data.settings.CalendarDefaultView
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
@@ -150,6 +151,7 @@ fun SettingsDialog(
   var photoBgmVolumePct by remember(config) { mutableStateOf(config.photoBgmVolumePct.toString()) }
   var photoSyncServerState by remember(config) { mutableStateOf(config.photoSyncServerState) }
   var icsUrl by remember(config) { mutableStateOf(config.icsUrl) }
+  var calendarDefaultView by remember(config) { mutableStateOf(config.calendarDefaultView) }
   var haosBaseUrl by remember(config) { mutableStateOf(config.haosBaseUrl) }
   var haosToken by remember(config) { mutableStateOf(config.haosToken) }
   var haosEntityIds by remember(config) { mutableStateOf(config.haosEntityIds) }
@@ -341,6 +343,7 @@ fun SettingsDialog(
                   photoBgmVolumePct = (photoBgmVolumePct.toIntOrNull() ?: 30).coerceIn(0, 100),
                   photoSyncServerState = photoSyncServerState,
                   icsUrl = icsUrl.trim(),
+                  calendarDefaultView = calendarDefaultView,
                   haosBaseUrl = haosBaseUrl.trim(),
                   haosToken = haosToken.trim(),
                   haosEntityIds = haosEntityIds.trim(),
@@ -587,6 +590,16 @@ fun SettingsDialog(
               OutlinedTextField(value = photoBgmUrl, onValueChange = { photoBgmUrl = it }, label = { Text("自定义 BGM 音频流 URL（留空自动读取服务端音乐目录）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = photoFilterText, onValueChange = { photoFilterText = it }, label = { Text("相册过滤词（留空显示全部，★ 收藏，on_this_day 那年今日）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               OutlinedTextField(value = icsUrl, onValueChange = { icsUrl = it }, label = { Text("ICS 日程订阅链接（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Text("日历小组件默认视图", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CalendarDefaultView.entries.forEach { view ->
+                  FilterChip(
+                    selected = calendarDefaultView == view,
+                    onClick = { calendarDefaultView = view },
+                    label = { Text(view.label, fontSize = 11.sp) }
+                  )
+                }
+              }
             }
             3 -> {
               OutlinedTextField(value = haosBaseUrl, onValueChange = { haosBaseUrl = it }, label = { Text("HAOS 地址（如 http://10.1.1.21:8123）") }, singleLine = true, modifier = Modifier.fillMaxWidth())

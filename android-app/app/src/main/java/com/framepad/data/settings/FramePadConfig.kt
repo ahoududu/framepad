@@ -48,6 +48,7 @@ data class FramePadConfig(
   val photoBgmVolumePct: Int = 30,
   val photoSyncServerState: Boolean = true,
   val icsUrl: String = "",
+  val calendarDefaultView: CalendarDefaultView = CalendarDefaultView.WEEK,
   val customEventsJson: String = "[]",
   val applianceRulesJson: String = "[]",
   val haosBaseUrl: String = "",

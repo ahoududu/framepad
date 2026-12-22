@@ -1,5 +1,6 @@
 package com.framepad
 
+import com.framepad.data.settings.CalendarDefaultView
 import com.framepad.data.settings.DashboardLayoutMode
 import com.framepad.data.settings.DashboardWidgetType
 import com.framepad.data.settings.FloatingAnchor
@@ -93,5 +94,11 @@ class LayoutConfigTest {
     assertEquals(1.18f, tvLiving.uiScale, 0.001f)
     assertEquals(listOf(DashboardWidgetType.CLOCK_ENV), LayoutConfigHelper.anchorWidgets(tvLiving, FloatingAnchor.TOP_LEFT))
     assertEquals(listOf(DashboardWidgetType.HOME_APPLIANCES), LayoutConfigHelper.anchorWidgets(tvLiving, FloatingAnchor.BOTTOM_LEFT))
+  }
+
+  @Test
+  fun `calendar default view defaults to week view`() {
+    val cfg = FramePadConfig()
+    assertEquals(CalendarDefaultView.WEEK, cfg.calendarDefaultView)
   }
 }

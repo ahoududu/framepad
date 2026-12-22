@@ -60,6 +60,7 @@ ENUM_SETS = {
     "photoScaleMode": {"FIT", "CROP"},
     "layoutMode": {"STACKED", "FLOATING"},
     "stackedFramePosition": {"LEFT", "RIGHT"},
+    "calendarDefaultView": {"WEEK", "COLLAPSED", "MONTH"},
 }
 BOOL_KEYS = {
     "pcAutoDiscover", "pveTrustSelfSigned", "photoIncludeVideos", "photoVideoMuted",
