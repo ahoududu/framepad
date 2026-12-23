@@ -81,15 +81,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Decode optional release keystore
+      - name: Decode release keystore
         id: ks
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ -n "$KS_B64" ]; then
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "$KS_B64" | base64 -d > "${RUNNER_TEMP}/release.keystore"
             echo "path=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_* GitHub Secrets! Refusing to sign official tag release with a random disposable keystore (which breaks in-app OTA upgrades)." >&2
+            exit 1
           else
+            echo "::warning::ANDROID_KEYSTORE_* secrets not set; workflow_dispatch will use a temporary CI keystore (OTA certificate mismatch expected)." >&2
             echo "path=" >> "$GITHUB_OUTPUT"
           fi
 

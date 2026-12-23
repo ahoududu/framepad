@@ -2,6 +2,9 @@ package com.framepad.service
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.os.Build
 import androidx.core.content.FileProvider
 import com.framepad.data.network.HttpClientFactory
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +15,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 data class AppReleaseInfo(
   val tagName: String,
@@ -115,11 +119,69 @@ object AppUpdateHelper {
         throw t
       }
       onProgress(1f)
+      val certMismatch = checkSigningMismatchMessage(context, apkFile)
+      if (certMismatch != null) {
+        error(certMismatch)
+      }
       withContext(Dispatchers.Main) {
         launchApkInstaller(context, apkFile)
       }
       apkFile
     }
+  }
+
+  private fun checkSigningMismatchMessage(context: Context, apkFile: File): String? {
+    val installed = readInstalledSigningDigests(context)
+    val candidate = readArchiveSigningDigests(context, apkFile)
+    if (installed.isEmpty() || candidate.isEmpty()) return null
+    if (signingDigestsMatch(installed, candidate)) return null
+    val localTag = installed.first().take(12)
+    val remoteTag = candidate.first().take(12)
+    return "安装包签名证书不一致（本机 $localTag / 新包 $remoteTag）：请先确认服务端已同步当前配置，卸载本机旧包后再安装统一签名版本"
+  }
+
+  @Suppress("DEPRECATION")
+  private fun readInstalledSigningDigests(context: Context): Set<String> = runCatching {
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+      PackageManager.GET_SIGNATURES
+    }
+    val pkg = pm.getPackageInfo(context.packageName, flags)
+    extractSignatureDigests(pkg)
+  }.getOrDefault(emptySet())
+
+  @Suppress("DEPRECATION")
+  private fun readArchiveSigningDigests(context: Context, apkFile: File): Set<String> = runCatching {
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+      PackageManager.GET_SIGNATURES
+    }
+    val pkg = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return@runCatching emptySet()
+    extractSignatureDigests(pkg)
+  }.getOrDefault(emptySet())
+
+  @Suppress("DEPRECATION")
+  private fun extractSignatureDigests(pkg: android.content.pm.PackageInfo): Set<String> {
+    val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      pkg.signingInfo?.apkContentsSigners ?: pkg.signingInfo?.signingCertificateHistory
+    } else {
+      pkg.signatures
+    }
+    if (sigs.isNullOrEmpty()) return emptySet()
+    return sigs.map { sig ->
+      MessageDigest.getInstance("SHA-256")
+        .digest(sig.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+    }.toSet()
+  }
+
+  internal fun signingDigestsMatch(installedDigests: Set<String>, candidateDigests: Set<String>): Boolean {
+    if (installedDigests.isEmpty() || candidateDigests.isEmpty()) return true
+    return installedDigests.any { it in candidateDigests }
   }
 
   fun launchApkInstaller(context: Context, apkFile: File) {

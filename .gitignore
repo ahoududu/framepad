@@ -18,6 +18,10 @@ captures/
 .cxx/
 *.jks
 *.keystore
+*.b64
+*.b64.txt
+signing.properties
+**/signing.properties
 
 # .NET pc-agent
 pc-agent/bin/
