@@ -2,9 +2,9 @@
 Description=Refresh FramePad Photo Catalog periodically
 
 [Timer]
-OnBootSec=1min
-OnUnitActiveSec=2h
-Persistent=true
+OnStartupSec=1min
+OnCalendar=*-*-* 00/2:05:00
+AccuracySec=1min
 
 [Install]
 WantedBy=timers.target

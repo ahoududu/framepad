@@ -1,7 +1,7 @@
 [Unit]
 Description=FramePad Server Unified Admin Console
-After=network-online.target nginx.service
-Wants=network-online.target
+After=network-online.target remote-fs.target nginx.service
+Wants=network-online.target remote-fs.target
 
 [Service]
 Type=simple

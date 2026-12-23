@@ -537,14 +537,27 @@ location /framepad-admin/ {{
     return warnings
 
 
+def _format_scan_calendar(scan_hours: int) -> str:
+    h = max(1, min(168, int(scan_hours or 2)))
+    if h <= 23:
+        return f"*-*-* 00/{h}:05:00"
+    if h == 24:
+        return "*-*-* 03:05:00"
+    if h >= 168:
+        return "weekly"
+    d = max(2, min(6, round(h / 24)))
+    return f"*-*-01/{d} 03:05:00"
+
+
 def apply_timer_and_glances(old_cfg: dict, new_cfg: dict) -> list[str]:
     warnings = []
     scan_hours = max(1, int(new_cfg["photo"].get("scan_interval_hours", 2) or 2))
     old_hours = int(old_cfg["photo"].get("scan_interval_hours", 2) or 2)
+    cal_spec = _format_scan_calendar(scan_hours)
     if scan_hours != old_hours or not os.path.exists("/etc/systemd/system/framepad-photo-scan.timer.d/override.conf"):
         os.makedirs("/etc/systemd/system/framepad-photo-scan.timer.d", exist_ok=True)
         with open("/etc/systemd/system/framepad-photo-scan.timer.d/override.conf", "w", encoding="utf-8") as f:
-            f.write(f"[Timer]\nOnUnitActiveSec=\nOnUnitActiveSec={scan_hours}h\n")
+            f.write(f"[Timer]\nOnCalendar=\nOnCalendar={cal_spec}\n")
         run_cmd(["systemctl", "daemon-reload"])
         run_cmd(["systemctl", "restart", "framepad-photo-scan.timer"])
 

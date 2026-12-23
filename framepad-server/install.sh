@@ -177,35 +177,74 @@ for tpl in "$INSTALL_DIR/deploy/systemd/"*; do
     "$tpl" > "/etc/systemd/system/$name"
 done
 
-SCAN_HOURS="$("$PYTHON_BIN" -c '
+SCAN_CAL="$("$PYTHON_BIN" -c '
 import json, sys
 try:
     with open(sys.argv[1], "r", encoding="utf-8") as f:
         h = int(json.load(f).get("photo", {}).get("scan_interval_hours", 2) or 2)
-        print(max(1, h))
 except Exception:
-    print(2)
+    h = 2
+h = max(1, min(168, h))
+if h <= 23:
+    print(f"*-*-* 00/{h}:05:00")
+elif h == 24:
+    print("*-*-* 03:05:00")
+elif h >= 168:
+    print("weekly")
+else:
+    d = max(2, min(6, round(h / 24)))
+    print(f"*-*-01/{d} 03:05:00")
 ' "$INSTALL_DIR/config/config.json")"
 
 mkdir -p /etc/systemd/system/framepad-photo-scan.timer.d
 cat > /etc/systemd/system/framepad-photo-scan.timer.d/override.conf <<EOF
 [Timer]
-OnUnitActiveSec=
-OnUnitActiveSec=${SCAN_HOURS}h
+OnCalendar=
+OnCalendar=${SCAN_CAL}
 EOF
 
-# 7. 初始化 Nginx 并启动服务
+# 6.5 LXC 容器下修复 /etc/fstab 中的 x-systemd.automount（容器内 autofs 不受支持会导致远程盘开机未挂载）
+if [[ -f /etc/fstab ]] && grep -Eq '^[^#].*x-systemd\.automount' /etc/fstab; then
+  IS_CONTAINER=0
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
+    IS_CONTAINER=1
+  fi
+  if [[ $IS_CONTAINER -eq 1 ]] || systemctl list-units --type=automount --state=inactive --no-legend 2>/dev/null | grep -q '\.automount'; then
+    FSTAB_BAK="/etc/fstab.framepad.bak.$(date +%Y%m%d%H%M%S)"
+    cp -a /etc/fstab "$FSTAB_BAK"
+    sed -i -E '/^[[:space:]]*#/!{s/,x-systemd\.automount//g; s/x-systemd\.automount,//g; s/x-systemd\.automount/defaults/g}' /etc/fstab
+    log "检测到容器环境不支持 x-systemd.automount，已备份 $FSTAB_BAK 并改为常规开机挂载"
+  fi
+fi
+
+# 7. 挂载远程盘、初始化 Nginx 并设置全部服务开机自启
+systemctl daemon-reload
+systemctl enable remote-fs.target >/dev/null 2>&1 || true
+systemctl start remote-fs.target >/dev/null 2>&1 || true
+mount -a 2>/dev/null || log "[警告] 部分 fstab 挂载未就绪，请检查 /etc/fstab"
+
 if command -v nginx >/dev/null 2>&1; then
-  systemctl enable --now nginx >/dev/null 2>&1 || true
+  systemctl enable --now nginx.service >/dev/null 2>&1 || true
   log "渲染并校验 Nginx 配置"
   FRAMEPAD_HOME="$INSTALL_DIR" "$PYTHON_BIN" "$INSTALL_DIR/services/admin_server.py" --init-nginx || log "[警告] Nginx 配置渲染未成功，请检查已有站点配置后重试"
 else
   log "[警告] 未检测到 nginx，跳过 Nginx 配置生成"
 fi
 
-systemctl daemon-reload
 systemctl enable framepad-nas-snmp.service framepad-photo-index.service framepad-photo-scan.timer framepad-admin.service
 systemctl restart framepad-nas-snmp.service framepad-photo-index.service framepad-photo-scan.timer framepad-admin.service
+
+GLANCES_ENABLED="$("$PYTHON_BIN" -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        print("1" if json.load(f).get("local_glances", {}).get("enabled", False) else "0")
+except Exception:
+    print("0")
+' "$INSTALL_DIR/config/config.json")"
+if [[ "$GLANCES_ENABLED" == "1" ]] && systemctl list-unit-files glances.service --no-legend 2>/dev/null | grep -q glances; then
+  systemctl enable --now glances.service >/dev/null 2>&1 || true
+fi
 
 if [[ $RUN_SCAN -eq 1 ]]; then
   log "执行全量媒体目录扫描..."
@@ -226,11 +265,13 @@ wait_http() {
 }
 
 echo ""
-log "=== 服务运行状态 ==="
-for u in framepad-nas-snmp.service framepad-photo-index.service framepad-photo-scan.timer framepad-admin.service; do
-  st="$(systemctl is-active "$u" || true)"
-  echo "  - $u: $st"
+log "=== 服务运行与自启状态 ==="
+for u in nginx.service framepad-nas-snmp.service framepad-photo-index.service framepad-photo-scan.timer framepad-admin.service; do
+  st="$(systemctl is-active "$u" 2>/dev/null || true)"
+  en="$(systemctl is-enabled "$u" 2>/dev/null || true)"
+  echo "  - $u: active=$st, enabled=$en"
 done
+echo "  - photo-scan next trigger: $(systemctl show framepad-photo-scan.timer --property=NextElapseUSecRealtime --value 2>/dev/null || echo unknown)"
 
 if command -v curl >/dev/null 2>&1; then
   echo ""
