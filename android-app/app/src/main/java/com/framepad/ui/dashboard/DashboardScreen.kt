@@ -192,6 +192,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -441,7 +442,10 @@ fun DashboardScreen(
     }
   }
 
-  CompositionLocalProvider(LocalIndication provides TvFocusHoverIndication) {
+  CompositionLocalProvider(
+    LocalIndication provides TvFocusHoverIndication,
+    LocalDensity provides scaledDensity
+  ) {
   Box(
     modifier = Modifier
       .fillMaxSize()
@@ -535,12 +539,10 @@ fun DashboardScreen(
               enter = fadeIn(tween(220)),
               exit = fadeOut(tween(180))
             ) {
-              CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                FloatingOverlayLayer(
-                  state = state,
-                  callbacks = widgetCallbacks
-                )
-              }
+              FloatingOverlayLayer(
+                state = state,
+                callbacks = widgetCallbacks
+              )
             }
             AnimatedVisibility(
               visible = floatingDockVisible,
@@ -641,15 +643,13 @@ fun DashboardScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             if (frameOnRight) {
-              CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                StackedWidgetColumn(
-                  state = state,
-                  callbacks = widgetCallbacks,
-                  modifier = Modifier
-                    .weight(splitRight)
-                    .fillMaxHeight()
-                )
-              }
+              StackedWidgetColumn(
+                state = state,
+                callbacks = widgetCallbacks,
+                modifier = Modifier
+                  .weight(splitRight)
+                  .fillMaxHeight()
+              )
               PhotoFramePanel(
                 state = state,
                 isFloatingCanvas = false,
@@ -709,20 +709,17 @@ fun DashboardScreen(
                 onClearPinnedPhoto = onClearPinnedPhoto,
                 onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
               )
-              CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                StackedWidgetColumn(
-                  state = state,
-                  callbacks = widgetCallbacks,
-                  modifier = Modifier
-                    .weight(splitRight)
-                    .fillMaxHeight()
-                )
-              }
+              StackedWidgetColumn(
+                state = state,
+                callbacks = widgetCallbacks,
+                modifier = Modifier
+                  .weight(splitRight)
+                  .fillMaxHeight()
+              )
             }
           }
 
-          CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            BottomSmartControlBar(
+          BottomSmartControlBar(
             state = state,
             onRefresh = {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -770,7 +767,6 @@ fun DashboardScreen(
               onToggleHaosEntity(id)
             }
           )
-          }
         }
         }
       }
@@ -3455,7 +3451,7 @@ private fun PcDetailModal(
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
         .fillMaxWidth(0.76f)
-        .heightIn(max = 580.dp)
+        .heightIn(max = rememberViewportMaxHeightDp(0.84f))
     ) {
       Column(
         modifier = Modifier
@@ -3795,8 +3791,8 @@ private fun OmvDetailModal(
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, CardBorder),
       modifier = Modifier
-        .fillMaxWidth(0.84f)
-        .heightIn(max = 660.dp)
+        .fillMaxWidth(0.86f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.88f))
     ) {
       Column(
         modifier = Modifier
@@ -5585,14 +5581,14 @@ private fun WeatherDetailModal(
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .fillMaxHeight(0.86f)
+        .fillMaxWidth(0.94f)
+        .fillMaxHeight(0.88f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         if (detail == null) {
           Text("天气详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5656,18 +5652,18 @@ private fun WeatherDetailModal(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             Column(
               modifier = Modifier
-                .weight(0.38f)
+                .weight(0.36f)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(10.dp)
+              verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
                 Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF131C31), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("✨ 智能出行提醒", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
                     detail.forecastMinutely?.takeIf { it.isNotBlank() }?.let {
                       Text("⏱ $it", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -5683,27 +5679,45 @@ private fun WeatherDetailModal(
               }
 
               Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                   Text("实况气象指标", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                  WeatherMetricCell(Icons.Outlined.WaterDrop, "相对湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.fillMaxWidth())
-                  WeatherMetricCell(Icons.Outlined.Air, "风向风速", detail.windText ?: "--", AccentGreen, Modifier.fillMaxWidth())
-                  WeatherMetricCell(Icons.Outlined.Info, "大气压", detail.pressureText ?: "--", TextMuted, Modifier.fillMaxWidth())
-                  WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.fillMaxWidth())
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeatherMetricCell(Icons.Outlined.WaterDrop, "湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.weight(1f))
+                    WeatherMetricCell(Icons.Outlined.Air, "风况", detail.windText ?: "--", AccentGreen, Modifier.weight(1f))
+                  }
+                  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeatherMetricCell(Icons.Outlined.Info, "气压", detail.pressureText ?: "--", TextMuted, Modifier.weight(1f))
+                    WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.weight(1f))
+                  }
                   if (detail.sunriseText != null || detail.sunsetText != null) {
-                    WeatherMetricCell(Icons.Outlined.WbSunny, "日出时间", detail.sunriseText ?: "--", AccentAmber, Modifier.fillMaxWidth())
-                    WeatherMetricCell(Icons.Outlined.WbTwilight, "日落时间", detail.sunsetText ?: "--", AccentPurple, Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      WeatherMetricCell(Icons.Outlined.WbSunny, "日出", detail.sunriseText ?: "--", AccentAmber, Modifier.weight(1f))
+                      WeatherMetricCell(Icons.Outlined.WbTwilight, "日落", detail.sunsetText ?: "--", AccentPurple, Modifier.weight(1f))
+                    }
                   }
                 }
               }
 
               if (detail.shortIndexes.isNotEmpty()) {
                 Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("生活指数建议", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentGreen)
-                    detail.shortIndexes.forEach { (k, v) ->
-                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(k, fontSize = 11.sp, color = TextMuted)
-                        Text(v, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
+                    detail.shortIndexes.chunked(2).forEach { pair ->
+                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { (k, v) ->
+                          Row(
+                            modifier = Modifier
+                              .weight(1f)
+                              .background(Color(0xFF151F35), RoundedCornerShape(8.dp))
+                              .padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                          ) {
+                            Text(k, fontSize = 11.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(v, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                          }
+                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                       }
                     }
                   }
@@ -5713,24 +5727,25 @@ private fun WeatherDetailModal(
 
             Column(
               modifier = Modifier
-                .weight(0.62f)
+                .weight(0.64f)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(10.dp)
+              verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               if (detail.dailyForecasts.isNotEmpty()) {
                 var selectedDayIdx by remember(detail.dailyForecasts.size) { mutableIntStateOf(0) }
+                val dailyList = detail.dailyForecasts.take(7)
                 Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("未来多日预报（点击日期查看详情）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     Row(
                       modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalWheelScrollRow(),
-                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .then(if (dailyList.size > 7) Modifier.horizontalWheelScrollRow() else Modifier),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                       val todayStr = remember { LocalDate.now().toString() }
-                      detail.dailyForecasts.take(7).forEachIndexed { idx, day ->
+                      dailyList.forEachIndexed { idx, day ->
                         val isToday = day.datetimeIso.startsWith(todayStr)
                         val isSelected = selectedDayIdx == idx
                         val (dayLabel, dateLabel) = remember(day.datetimeIso) { formatForecastDayLabels(day.datetimeIso) }
@@ -5743,40 +5758,43 @@ private fun WeatherDetailModal(
                           },
                           border = BorderStroke(if (isSelected) 1.dp else 0.6.dp, if (isSelected || isToday) AccentBlue else CardBorder),
                           modifier = Modifier
-                            .width(96.dp)
+                            .then(if (dailyList.size <= 7) Modifier.weight(1f) else Modifier.width(84.dp))
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { selectedDayIdx = idx }
                         ) {
                           Column(
-                            modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp),
+                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                           ) {
-                            Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary)
-                            Text(dateLabel, fontSize = 10.sp, color = TextMuted)
+                            Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary, maxLines = 1)
+                            Text(dateLabel, fontSize = 10.sp, color = TextMuted, maxLines = 1)
                             Icon(
                               imageVector = weatherConditionIcon(day.condition),
                               contentDescription = day.condition,
                               tint = weatherConditionTint(day.condition),
-                              modifier = Modifier.size(24.dp)
+                              modifier = Modifier.size(22.dp)
                             )
                             Text(
                               text = day.tempHighC?.let { "${it.roundToInt()}°C" } ?: "--",
-                              fontSize = 14.sp,
+                              fontSize = 13.sp,
                               fontWeight = FontWeight.Bold,
-                              color = AccentAmber
+                              color = AccentAmber,
+                              maxLines = 1
                             )
                             Text(
                               text = day.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--",
-                              fontSize = 12.sp,
-                              color = AccentBlue
+                              fontSize = 11.sp,
+                              color = AccentBlue,
+                              maxLines = 1
                             )
                             Text(
                               text = day.precipitationMm?.let {
                                 if (it == 0.0) "0mm" else String.format(Locale.US, "%.2gmm", it)
                               } ?: "0mm",
                               fontSize = 10.sp,
-                              color = if ((day.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted
+                              color = if ((day.precipitationMm ?: 0.0) > 0.0) AccentBlue else TextMuted,
+                              maxLines = 1
                             )
                           }
                         }
@@ -5798,12 +5816,13 @@ private fun WeatherDetailModal(
               }
 
               if (detail.hourlyForecasts.isNotEmpty()) {
+                val hourlyList = detail.hourlyForecasts.take(24)
                 Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("逐小时趋势预报 (${detail.hourlyForecasts.size.coerceAtMost(24)}h)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                    val hourlyTemps = detail.hourlyForecasts.take(18).mapNotNull { it.tempHighC?.toFloat() }
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("逐小时趋势预报 (${hourlyList.size}h)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    val hourlyTemps = hourlyList.mapNotNull { it.tempHighC?.toFloat() }
                     if (hourlyTemps.size >= 3) {
-                      SparklineChart(values = hourlyTemps, lineColor = AccentAmber, height = 34.dp)
+                      SparklineChart(values = hourlyTemps, lineColor = AccentAmber, height = 44.dp)
                     }
                     Row(
                       modifier = Modifier
@@ -5811,18 +5830,18 @@ private fun WeatherDetailModal(
                         .horizontalWheelScrollRow(),
                       horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                      detail.hourlyForecasts.take(18).forEach { hr ->
+                      hourlyList.forEach { hr ->
                         val hourTxt = remember(hr.datetimeIso) { formatForecastHourLabel(hr.datetimeIso) }
                         Surface(
                           shape = RoundedCornerShape(10.dp),
                           color = Color(0xFF151F35),
                           border = BorderStroke(0.5.dp, CardBorder),
-                          modifier = Modifier.width(72.dp)
+                          modifier = Modifier.width(64.dp)
                         ) {
                           Column(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                           ) {
                             Text(hourTxt, fontSize = 10.sp, color = TextMuted)
                             Icon(
@@ -6269,6 +6288,13 @@ private fun nearestTempAt(points: List<TempPoint>, tsMs: Long): Float? {
 }
 
 @Composable
+private fun rememberViewportMaxHeightDp(fraction: Float): Dp {
+  val density = LocalDensity.current.density.coerceAtLeast(0.5f)
+  val heightPx = LocalContext.current.resources.displayMetrics.heightPixels
+  return (heightPx * fraction / density).dp
+}
+
+@Composable
 private fun WeatherMetricCell(
   icon: ImageVector,
   label: String,
@@ -6279,11 +6305,18 @@ private fun WeatherMetricCell(
   Row(
     modifier = modifier,
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp)
+    horizontalArrangement = Arrangement.spacedBy(4.dp)
   ) {
-    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-    Text("$label：", fontSize = 12.sp, color = TextMuted)
-    Text(value, fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.Medium)
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+    Text("$label：", fontSize = 11.sp, color = TextMuted, maxLines = 1)
+    Text(
+      value,
+      fontSize = 11.sp,
+      color = TextPrimary,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
   }
 }
 
@@ -6618,13 +6651,13 @@ private fun PhotoGridWallDialog(
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .heightIn(max = 700.dp)
+        .fillMaxWidth(0.94f)
+        .fillMaxHeight(0.88f)
     ) {
       Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
+          .fillMaxSize()
+          .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         Row(
@@ -6704,7 +6737,7 @@ private fun PhotoGridWallDialog(
                 columns = GridCells.Adaptive(148.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 260.dp, max = 460.dp)
+                modifier = Modifier.fillMaxWidth().weight(1f)
               ) {
                 items(state.timelineItems, key = { it.url }) { item ->
                   Surface(
@@ -6763,7 +6796,7 @@ private fun PhotoGridWallDialog(
               columns = GridCells.Adaptive(210.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
-              modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 240.dp, max = 500.dp)
+              modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
               items(state.photoStories, key = { it.id }) { st ->
                 Surface(
@@ -6798,7 +6831,7 @@ private fun PhotoGridWallDialog(
             }
           }
           else -> {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("系统自动拦截的非摄影/文档/截屏 (${state.flaggedNonScenic.size})", fontSize = 13.sp, color = AccentAmber)
                 OutlinedButton(onClick = onClearHidden) { Text("恢复所有手动屏蔽照片", fontSize = 11.sp) }
@@ -6872,8 +6905,8 @@ private fun BrightnessControlModal(
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.72f)
-        .heightIn(max = 580.dp)
+        .fillMaxWidth(0.74f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.84f))
     ) {
       Column(
         modifier = Modifier
@@ -7038,7 +7071,7 @@ private fun WebConfigModal(
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
         .fillMaxWidth(0.68f)
-        .heightIn(max = 420.dp)
+        .heightIn(max = rememberViewportMaxHeightDp(0.76f))
     ) {
       Column(
         modifier = Modifier
@@ -9003,7 +9036,7 @@ private fun EditApplianceRuleDialog(
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
         .fillMaxWidth(0.76f)
-        .heightIn(max = 620.dp)
+        .heightIn(max = rememberViewportMaxHeightDp(0.86f))
     ) {
       Column(
         modifier = Modifier

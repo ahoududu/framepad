@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1406,6 +1407,15 @@ private fun HaosEntityPickerDialog(
   }
   val hasUnassigned = remember(candidates) { candidates.any { it.areaName.isNullOrBlank() } }
 
+  val viewportMaxHeightDp = (
+    LocalContext.current.resources.displayMetrics.heightPixels * 0.68f /
+      LocalDensity.current.density.coerceAtLeast(0.5f)
+    ).dp
+  val viewportListMaxHeightDp = (
+    LocalContext.current.resources.displayMetrics.heightPixels * 0.38f /
+      LocalDensity.current.density.coerceAtLeast(0.5f)
+    ).dp
+
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title, fontSize = 16.sp) },
@@ -1413,7 +1423,7 @@ private fun HaosEntityPickerDialog(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .heightIn(max = 420.dp),
+          .heightIn(max = viewportMaxHeightDp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         OutlinedTextField(
@@ -1479,7 +1489,7 @@ private fun HaosEntityPickerDialog(
         Column(
           modifier = Modifier
             .weight(1f, fill = false)
-            .heightIn(max = 240.dp)
+            .heightIn(max = viewportListMaxHeightDp)
             .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
