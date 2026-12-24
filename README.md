@@ -1,36 +1,77 @@
 # FramePad
 
-将闲置安卓平板（实机目标：Samsung Galaxy Tab A 10.1 2019 `SM-T510`，Android 11 / 3GB RAM / 32GB eMMC；亦兼容高分辨率小米平板等横屏设备）改造为集 **NAS 电子相框 + 离线万年历/日程 + 多端状态看板（Win PC / Proxmox VE / OpenMediaVault / 威联通 QTS）+ 米家智能家居中控（Home Assistant）** 于一体的原生桌面信息中心。
+将闲置安卓平板与 Android TV 电视盒子（实机验证：Samsung Galaxy Tab A 10.1 `SM-T510`、Xiaomi Pad 7S Pro、小米盒子 5）打造为集 **NAS 电子相框（照片/视频/BGM/回忆专题）+ 离线万年历与日程 + 多端运维看板（Win PC / Proxmox VE / OpenMediaVault & QNAP NAS）+ 全屋智能家居中控（Home Assistant / 米家）** 于一体的原生家庭信息中心与桌面控制台。
 
 ---
 
-## 界面实拍展示
+## 界面实拍展示（v0.5.7）
 
-> 说明：以下为实机截图（相框照片、内网 IP、主机名、PVE 节点名及硬盘型号等隐私信息已做马赛克/模糊处理）。
+> 说明：以下全部截图均来自 `v0.5.7` 实机运行效果（相框照片、所在城市、内网 IP、主机名、PVE 节点名及房间隐私名称已做脱敏处理）。
 
-### 1. 主看板：电子相框 + 多端实时监控
-![FramePad 主看板实拍](docs/images/dashboard-main.png)
-
-### 2. 日历日程、内置动态画布与 NAS 详情
+### 1. 主看板与高密度全局缩放
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/dashboard-calendar.png" alt="周历与节日倒计时" />
-      <br /><sub><b>周历展开与节日倒计时</b>（农历、节假日倒计时、速记日程）</sub>
+      <img src="docs/images/dashboard-main.png" alt="FramePad 主看板实拍" />
+      <br /><sub><b>主看板实拍</b>（相框 + 周历与节假日倒计时 + Win PC / PVE / NAS + 米家居底部控制条）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/dashboard-month-canvas.png" alt="整月日历与深海极光画布" />
-      <br /><sub><b>整月日历视图 + 内置「深海极光」动态画布</b></sub>
+      <img src="docs/images/brightness-scale.png" alt="屏幕亮度、全局缩放与供电防鼓包策略" />
+      <br /><sub><b>屏幕亮度 · 全局显示缩放（55%~135%）与防鼓包策略</b>（支持夜间待机/擦屏锁/访客锁）</sub>
+    </td>
+  </tr>
+</table>
+
+### 2. 全屋智能家居、3D 控灯与家电精细操控
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/floorplan-3d.png" alt="全屋 3D 立体建筑控灯" />
+      <br /><sub><b>全屋 3D 立体控灯</b>（`picture-elements` YAML 自动挤出墙体/飘窗与动态光晕，支持 360° 旋转/2D 切换）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/haos-console.png" alt="HAOS / 米家全屋控制台" />
+      <br /><sub><b>HAOS / 米家全屋控制台</b>（按房间分区 + 多维筛选 + 灯具调光/空调调温 + 一键固定）</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/nas-detail-dialog.png" alt="存储 NAS 运维详情弹窗" />
-      <br /><sub><b>多 NAS 聚合运维详情</b>（SNMP 汇总 CPU、硬盘温度与实时速率）</sub>
+      <img src="docs/images/appliances-heater.png" alt="燃气热水器等大家电精细操控" />
+      <br /><sub><b>家电精细操控中心</b>（32~60°C 热水器步进调温、洗衣机剩时联动、浴霸、净烟灶、电视、小爱指令与自学习）</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/server-admin.png" alt="FramePad Server Web 管理控制台" />
-      <br /><sub><b>Linux 服务端 Web 控制台</b>（服务启停、NAS SNMP 配置、照片索引与日志）</sub>
+      <img src="docs/images/appliances-climate.png" alt="全屋分房间空调双列总控" />
+      <br /><sub><b>全屋分房间空调双列总控</b>（全屋模式切换、室温对照与一键全关）</sub>
+    </td>
+  </tr>
+</table>
+
+### 3. 能源统计、气象曲线、日程与 Linux 控制中心
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/energy-topology.png" alt="全屋用电统计与防重复拓扑" />
+      <br /><sub><b>全屋用电统计与防重复拓扑</b>（国网峰谷阶梯费用 + 父子插座功耗自动去重统计）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/weather-detail.png" alt="天气预报详情与出行建议" />
+      <br /><sub><b>天气预报详情</b>（彩云分钟级降水、7 日选定预报、24 小时折线趋势与生活指数）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/temp-history.png" alt="室内外温湿度历史曲线" />
+      <br /><sub><b>室内外温湿度变化曲线</b>（`6h / 24h / 48h / 72h` 双曲线与湿度叠加、指尖触摸查值）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/calendar-month.png" alt="整月家庭日程与快捷计时器" />
+      <br /><sub><b>整月家庭日程与快捷计时器</b>（农历、二十四节气、重复日程编辑与桌面番茄/倒计时）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/images/server-admin.png" alt="FramePad Server Linux Web 控制台" width="60%" />
+      <br /><sub><b>FramePad Server Web 控制台</b>（systemd 服务、NAS SNMP 聚合、SQLite 牌堆相册管理、多平板配置托管与在线日志）</sub>
     </td>
   </tr>
 </table>
@@ -39,32 +80,34 @@
 
 ## 模块结构
 
-- `android-app/`：Android 原生客户端（Kotlin `2.3.20` + Jetpack Compose + Material 3 + Coil + OkHttp + DataStore + ZXing）
-- `pc-agent/`：Windows 硬件状态采集与下行控制端（.NET 8 + `LibreHardwareMonitorLib` 托盘应用、零依赖开发桥 `dev-ws-bridge.js` 及一键安装脚本 [install.ps1](pc-agent/install.ps1)，详见 [pc-agent/README.md](pc-agent/README.md)）
-- `framepad-server/`：Linux 服务端一体化部署包（双 NAS SNMP 聚合探针 `:61208` + 照片/视频索引缩略图服务 `:61210` + 统一 Web 控制台 `:61211` + 一键脚本 [install.sh](framepad-server/install.sh)，详见 [framepad-server/README.md](framepad-server/README.md)）
+- `android-app/`：Android 平板 & TV 原生客户端（Kotlin `2.3.20` + Jetpack Compose + Material 3 + Media3 ExoPlayer + Coil + OkHttp + DataStore + ZXing）
+- `pc-agent/`：Windows 硬件遥测与远程控制端（.NET 8 + 安全用户态采集 / `LibreHardwareMonitorLib` 托盘程序、虚拟显示器过滤、Windows Server 2025 防蓝屏护栏及一键安装脚本 [install.ps1](pc-agent/install.ps1)，详见 [pc-agent/README.md](pc-agent/README.md)）
+- `framepad-server/`：Linux 服务端一体化套件（双 NAS SNMPv3 聚合探针 `:61208` + 照片/视频/SQLite 轮播历史/BGM 服务 `:61210` + 多设备同步 Web 控制台 `:61211` + 开机挂载与扫描定时器 [install.sh](framepad-server/install.sh)，详见 [framepad-server/README.md](framepad-server/README.md)）
 - `server-probes/`：OMV `Glances`（`:61208`）Docker Compose 编排与 PVE `PVEAuditor` 只读 Token 创建指南
-- `docs/`：[系统设计文档](docs/DESIGN.md)、[服务端与 WinPC 部署总览](docs/DEPLOY_SERVER_AND_PC.md)、[Android 编译打包与发布规范](docs/ANDROID_BUILD_AND_DEPLOY.md)
+- `docs/`：
+  - [HAOS 能力全景与插件配置指南（脱敏）](docs/HAOS_INTEGRATION_GUIDE.md)
+  - [系统设计文档](docs/DESIGN.md)
+  - [服务端与 WinPC 部署总览](docs/DEPLOY_SERVER_AND_PC.md)
+  - [Android 编译打包与统一签名发布规范](docs/ANDROID_BUILD_AND_DEPLOY.md)
 
 ---
 
-## 核心特性（v0.3.1）
+## 核心特性（截至 v0.5.7）
 
-1. **NAS 与本机多协议电子相框**：支持 WebDAV、Immich API、HTTP 目录/索引及平板本机相册；支持相册照片**拍摄时间与拍摄地点**展示（`framepad-server` `/meta` EXIF/MP4/文件名时间提取 + 中文省市逆地理缓存，实时预取当前与后两张；本机相册同步读取 EXIF GPS 与时间）、内置相册视频混播（扩展虚化衬底 + `mm:ss` 实时进度条 + 静音/有声切换）、★ 收藏与关键词/收藏过滤及单张屏蔽。
-2. **真 3D 立体户型图控灯 + HAOS 全屋智能家居 + 温湿度曲线**：
-   - **真 3D 矢量建筑控灯舞台**：基于 `picture-elements` YAML 自动映射真实 3D 挤出墙体、半透明飘窗玻璃、家居陈设、动态房间地面光照蔓延与体积光锥，支持 360° 方位/俯仰手势拖拽旋转与缩放，并保留 2D 俯视一键切换；
-   - **室内外温湿度历史曲线**：点击时间卡片右上角温湿度标签即可弹出过去 `6h / 24h / 48h / 72h` 室内外双曲线走势图，支持叠加湿度曲线与触摸拖动查看任意时刻精确读数；
-   - **全屋能耗与天气详情**：聚合今日/昨日/本月电量与国网峰谷阶梯估算、全屋实时总功率（W）及 Top16 高耗电设备排行；点击天气可打开未来小时级/每日级预报详情弹框；
-   - **可视化实体选择器 + 一键授权**：设置页内置按房间与设备域可搜索多选实体选择器，并支持 HAOS 账号密码登录换取 10 年 Long-Lived Token；内置**客厅防误触童锁**。
-3. **服务端多平板集中配置下发与远程控制**：[framepad-server](framepad-server/README.md) 管理台支持「全屋公共基础配置模板 + 单设备差异覆盖」分级托管与版本跟踪；平板通过 `device_id` 心跳自动拉取最新配置与远程指令（重装/清空后绑定档案秒恢复），支持浏览器即时直推配置及远程刷新/切图/纯时钟/擦屏锁。
-4. **双布局引擎与浮动微件**：支持**堆叠排布**（可调分栏比例、左右切换、组件排序/轮换）与**浮动排布**（全屏照片底图 + 四角半透明悬浮微件与中央停靠控制台）。
-5. **多端运维看板与远程控制**：
-   - **Win PC**：WebSocket `:19800` + UDP 发现 + USB `adb reverse` 有线直连，支持媒体播放控制、音量调节、一键静音、锁屏及 Wake-on-LAN 远程开机；
-   - **Proxmox VE**：支持单集群多节点自动发现及多独立主机，展示节点运行时长、负载、存储池与 VM/LXC 状态筛选；
-   - **存储 NAS（OMV / QNAP SNMPv3 & Glances）**：支持 [framepad-server](framepad-server/README.md) 聚合双 NAS SNMPv3 采集与管理页状态探测；
-   - **Sparkline 趋势线与自定义告警阈值**：记录最近 30 次采样并在高负载/高温/高磁盘占用时自动告警变色。
-6. **离线万年历、二十四节气与全周期日程**：内置农历、1900–2100 年二十四节气、传统节日倒计时、`.ics` 订阅及自定义日程（一次性/每周/每月/每年重复与在线编辑），支持内嵌周条与整月视图。
-7. **HAOS / 米家联动与屏幕电源保护**：WebSocket `:8123` 实时开关、灯具亮度滑块与空调目标温度步进调节；可自定义分时段自动调光、人体传感器持续无人自动纯时钟待机及 `20%~80%` 智能插座防鼓包闭环。
-8. **免手输网页配参 + QR 扫码 + 一键诊断 + 桌面模式**：内置 `:18080` 网页配参台与二维码，支持 JSON 导入导出、全链路节点连通性诊断及可选独立 Launcher 模式。
+1. **NAS 与本机智能电子相框 · 视频影院**
+   - 支持 WebDAV、Immich API、HTTP 目录（对接 `framepad-server`）及本机相册；服务端内置 **SQLite 持久化洗牌牌堆**，跨批次无缝翻页、防重复轮播。
+   - **Media3 ExoPlayer 流畅视频混播**：支持进度条拖动、快进/快退 10 秒、静音切换、背景音乐（BGM）有声视频自动闪避，以及高帧平滑 Ambient 环境晕染边框。
+   - **照片智能整理**：EXIF/MP4 拍摄时间与中文逆地理解析、竖图双拼同框、小米/安卓动态照片（`MVIMG`）微动播放、净屏拦截（跳过截图/文档翻拍）与连拍折叠、足迹城市墙、回忆专题与「那年今日」、无人 3 分钟自动省电暂停（支持随时手动点击/双击继续恢复）。
+2. **HAOS / 米家全屋中控 · 家电精控 · 自学习引擎**
+   - **真 3D 矢量户型图控灯** + 全屋控制台（按房间与域筛选、调光/温控/风扇无级调节、实体一键固定至底栏）。
+   - **大家电精细面板与小爱联动**：海尔热水器（32~60°C 1°C 步进）、洗衣机（支持如“剩 18 分钟暂停 + 小爱播报加消毒液 + 执行小爱指令”等自由规则编排，并可同步生成 HAOS 服务端 Automation）、浴霸、净烟机与燃气灶、红外电视/机顶盒、3D 打印机、手机通知推送、Assist 中文对话与 12h 流水账。
+   - **插件自发现与跨平台自学习**：实时同步 HAOS Device/Entity/Area Registry 与服务域，换装插件或新家电可直接在平板教导设备归类与角色绑定，免发新版即刻生效。
+   - **能源去重拓扑 & 温湿度走势**：国网峰谷阶梯明细、母子插座电源拓扑去重、6h/24h/48h/72h 室内外温湿度交互曲线及彩云天气 7 日/24 小时预报。
+3. **全球化显示缩放与 Android TV / 遥控鼠标适配**
+   - 全局 `55%~135%` 界面信息密度缩放（同步作用于主屏与所有弹出面板），弹窗内消除 Material3 默认大留白并采用多列紧凑网格；适配 D-Pad 焦点光环、遥控快捷键、鼠标悬停/滚轮滚动及无电池 TV 盒子常供电策略。
+4. **多平板集中托管 & 安全可信升级**
+   - `framepad-server` 支持「公共模板 + 房间差异覆盖」双层托管、Sync Token 鉴权、JSON 快照保护与浏览器扫码配参（`:18080`）。
+   - 统一持久 Release 签名密钥发布到 GitHub Releases，应用内支持一键查新与自动校验 APK 签名指纹防升级失败。
 
 ---
 
@@ -74,19 +117,36 @@
 
 ```powershell
 cd android-app
-.\gradlew.bat testDebugUnitTest --no-daemon --no-configuration-cache --max-workers=1
-.\gradlew.bat lintDebug --no-daemon --no-configuration-cache --max-workers=1
-.\gradlew.bat assembleDebug --no-daemon --no-configuration-cache --max-workers=1
-.\gradlew.bat assembleRelease --no-daemon --no-configuration-cache --max-workers=1
+.\gradlew.bat testDebugUnitTest --no-daemon --no-configuration-cache
+.\gradlew.bat lintDebug --no-daemon --no-configuration-cache
+.\gradlew.bat assembleRelease --no-daemon --no-configuration-cache
 ```
 
 ---
 
 ## 版本记录
 
-- **v0.3.3**（`versionCode = 6`）：完整扩展 1/2/4 大类能力——新增竖图智能双拼同框、小米/安卓动态照片（`MVIMG`）微动播放、足迹城市墙（`/cities` + `&loc=`）与全库关键词/「那年今日」检索、服务端「家庭便签」贴纸同步；新增洗衣机/热水器/拓竹 A1 打印机/pfSense 网关与 UPS 组件及调温/暂停快捷操作、关键事件主动提醒横幅（含小爱播报）、门铃来人 30 秒监控弹屏；新增损坏媒体自动隔离（`bad_media`）与 App 内 GitHub Releases 一键检测下载更新。
-- **v0.3.2**（`versionCode = 5`）：修复 `pc-agent` 在 Windows Server 2025 / 虚拟机环境中因 `LibreHardwareMonitorLib` (`D3DKMT` / `WinRing0`) 引发 `VIDEO_DXGKRNL_FATAL_ERROR (0x113)` 开机蓝屏的问题——自动切换纯用户态安全采集引擎并增加桌面异常熔断锁（Win11 桌面机仍保留完整温度/功耗传感器），统一过滤各类虚拟/远程显示适配器，同时升级 `install.ps1` / `uninstall.ps1` 自动清理遗留驱动服务。
-- **v0.3.1**（`versionCode = 4`）：新增 `framepad-server` 多平板集中管理与双向配置同步（公共模板 + 分房间差异覆盖、`device_id` 心跳自动拉取恢复、即时直推与远程控制指令）及时间卡片室内外 `6h/24h/48h/72h` 温湿度历史曲线弹窗（含触摸查值与湿度叠加）；通过客厅三星 `SM-T510` 与小屋小米平板 `7S Pro` 双机联调实测。
-- **v0.3.0**（`versionCode = 3`）：新增真 3D 矢量建筑挤出户型图交互控灯（支持 360° 旋转/缩放/动态光晕与 2D 切换）、相册轮播拍摄地与拍摄时间实时提取及展示（服务端 `/meta` EXIF+MP4+中文逆地理解析缓存 + 本机 EXIF/Geocoder）、全屋电量/实时功率与高耗电排行弹窗、天气未来预报详情弹框、HAOS 按房间/域可搜索实体选择器、账号密码一键生成长期 Token 及防误触童锁；经 Samsung SM-T510 真机实测验证。
-- **v0.2.0**（`versionCode = 2`）：新增堆叠/浮动双布局与可定制小组件轮换、`framepad-server` 双 NAS SNMPv3 与照片/视频缩略图一体化服务端、`pc-agent` 一键安装脚本、视频混播扩展虚化与实时进度条、相框收藏与过滤、二十四节气、每周/每月/每年日程重复与编辑、WOL 远程开机、Win PC 一键静音、HAOS 灯光亮度/空调温度调节、无人自动待机，以及 CI 16KB 对齐自动签名 APK；通过 Xiaomi Pad 7S Pro（Android 16/HyperOS）与 Samsung Galaxy Tab A（SM-T510）双端真机验收。
-- **v0.1.0**（`versionCode = 1`）：完成 Phase 1~3 核心功能、专业运维视图、可配置告警阈值、多节点 PVE、网页扫码配参与真机（SM-T510）实测验收。
+- **v0.5.7**（`versionCode = 25`）：将 `uiScale` 统一作用于主屏与全部弹出窗口，下限扩展至 `55%`；新增 `DenseModalScope` 消除 Material3 `48dp` 隐性触控留白；将亮度/缩放、电费功率（2 列网格）、全屋空调（2 列卡片）、HAOS 控制台、设置中心、天气详情重构为高密度自适应布局；新增 [HAOS 能力全景与插件配置指南](docs/HAOS_INTEGRATION_GUIDE.md)。
+- **v0.5.6**（`versionCode = 24`）：统一 Android 正式版签名密钥（GitHub Secrets 与本地持久 Keystore 一致），并在应用内 OTA 更新前预校验 APK 签名指纹；清理历史杂乱签名旧 Release。
+- **v0.5.5**（`versionCode = 23`）：日历小组件默认切换为周视图，并在「设置 → 相框/日历」及服务端管理台新增默认视图配置项（`周视图 / 收起摘要 / 整月视图`）。
+- **v0.5.4**（`versionCode = 22`）：修复无人自动暂停进入后无法通过点按/双击恢复播放的问题，增强「已暂停」徽标可见性与交互解除逻辑；服务端完善 LXC NFS 开机延迟挂载（`x-systemd.automount` / `remote-fs.target`）与定时相册扫描。
+- **v0.5.3**（`versionCode = 21`）：将家电精细控制、全屋能耗、天气预报与温湿度曲线重构为宽屏双栏工作台布局。
+- **v0.5.2**（`versionCode = 20`）：统一优化 HAOS 控制台、月历、PC、PVE、照片详情、亮度与设置中心的横屏双栏深色毛玻璃界面排版。
+- **v0.5.1**（`versionCode = 19`）：新增 Android TV 桌面图标（`LEANBACK_LAUNCHER`）、D-Pad 焦点环与遥控快捷键、鼠标悬停/滚轮横向支持与无电池常供电识别。
+- **v0.5.0**（`versionCode = 18`）：相册音视频全面升级——Media3 ExoPlayer 播放器、竖图双拼、动态照片、智能构图/净屏/连拍折叠、时光网格、回忆专题、图文便签与背景音乐。
+- **v0.4.4**（`versionCode = 17`）：新增红外电视/机顶盒与媒体中心、爱快 + pfSense 多网关状态面板、手机通知推送、HAOS Assist 自然语言指令及 12 小时操作流水。
+- **v0.4.3**（`versionCode = 16`）：修复 iKuai 主路由 + pfSense 旁路由组网下的家庭网络误报问题，支持优先按主路由判定并展示多网关实时延迟/丢包。
+- **v0.4.2**（`versionCode = 15`）：新增 HAOS 插件与实体字段自发现引擎及「插件 · 自学习」人工教导归类/角色绑定（跨平板自动同步）。
+- **v0.4.1**（`versionCode = 14`）：升级家电智能规则编排器，支持数值步进、可选暂停/动作、多步串联指令与小爱执行指令、规则在线编辑。
+- **v0.4.0**（`versionCode = 13`）：`framepad-server` 新增 SQLite 持久化洗牌牌堆与多端共享进度，彻底解决相册批次循环重复播放问题。
+- **v0.3.9**（`versionCode = 12`）：修复 HAOS 48h/72h 温湿度历史请求缺少 `end_time` 导致数据截断的问题。
+- **v0.3.8**（`versionCode = 11`）：彻底消除周期性界面闪烁重载（`configChanges`、WebSocket 保活防超时、事件防抖与缓存兜底），并新增可配置母子插座功率去重拓扑。
+- **v0.3.7**（`versionCode = 10`）：新增洗衣机剩 18 分钟自动暂停+小爱播报消毒液规则模板、`oneShot` 与守卫实体引擎、HAOS 自动化持久化同步，以及同步联动浮动模式的一键情景预设。
+- **v0.3.6**（`versionCode = 9`）：大幅扩充家电精细控制（热水器/洗衣机/浴霸/烟灶）与智能联动、可交互视频进度条拖动、平滑环境光晕与全局 `uiScale` 缩放设置。
+- **v0.3.4**（`versionCode = 7`）：全面代码逻辑审计与加固——服务端校验与快照备份、Android 线程安全与离线降级、PC Agent 异常防护及 Windows 安装包 CI 修复。
+- **v0.3.3**（`versionCode = 6`）：新增竖图双拼、动态照片、足迹城市墙、家庭便签、主动事件横幅提醒、门铃来人弹屏、坏媒体隔离与 GitHub Releases 应用内升级。
+- **v0.3.2**（`versionCode = 5`）：修复 `pc-agent` 在 Windows Server 2025 开机因内核级传感器驱动触发 `VIDEO_DXGKRNL_FATAL_ERROR (0x113)` 蓝屏，新增纯用户态安全采集与虚拟显示适配器过滤。
+- **v0.3.1**（`versionCode = 4`）：新增 `framepad-server` 多平板集中配置下发与远程控制、室内外 `6h~72h` 温湿度历史曲线弹窗。
+- **v0.3.0**（`versionCode = 3`）：新增真 3D 矢量建筑控灯、相册拍摄地/时间展示、全屋能耗与天气预报详情、HAOS 可视化实体选择器、账密一键签发长效 Token 及访客锁。
+- **v0.2.0**（`versionCode = 2`）：新增堆叠/浮动双布局引擎、`framepad-server` SNMPv3 与缩略图服务端、二十四节气/周期日程、WOL 远程开机、空调调温及 CI 自动签名。
+- **v0.1.0**（`versionCode = 1`）：完成多端运维看板、照片轮播、日历日程、网页扫码配参与 SM-T510 真机首版验收。
