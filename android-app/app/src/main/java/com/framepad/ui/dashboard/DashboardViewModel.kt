@@ -2088,7 +2088,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun updateUiScale(scale: Float) {
-    val clamped = scale.coerceIn(0.72f, 1.35f)
+    val clamped = scale.coerceIn(0.55f, 1.35f)
     updateConfig(_uiState.value.config.copy(uiScale = clamped))
   }
 

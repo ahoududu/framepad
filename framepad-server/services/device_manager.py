@@ -52,7 +52,7 @@ FLOAT_RANGES = {
     "frameSplitRatio": (0.45, 0.70),
     "floatingBgAlpha": (0.15, 0.80),
     "floatingCardScale": (0.80, 1.30),
-    "uiScale": (0.72, 1.35),
+    "uiScale": (0.55, 1.35),
 }
 ENUM_SETS = {
     "photoProtocol": {"WEBDAV", "IMMICH", "HTTP_INDEX", "LOCAL_DEVICE"},

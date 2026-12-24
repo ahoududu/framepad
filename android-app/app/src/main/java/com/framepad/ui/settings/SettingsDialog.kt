@@ -71,6 +71,7 @@ import com.framepad.data.haos.HaosClient
 import com.framepad.data.haos.HaosOverview
 import com.framepad.data.haos.HaosPickerCategory
 import com.framepad.data.haos.HaosSelectableEntity
+import com.framepad.ui.dashboard.DenseModalScope
 import com.framepad.data.network.ProbeDiagnosticResult
 import com.framepad.data.photo.PhotoFrameStyle
 import com.framepad.data.photo.PhotoProtocol
@@ -267,19 +268,20 @@ fun SettingsDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .fillMaxHeight(0.88f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.94f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         // 顶部栏
         Row(
@@ -388,7 +390,7 @@ fun SettingsDialog(
                   floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
                   floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
                   floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
-                  uiScale = uiScale.coerceIn(0.72f, 1.35f),
+                  uiScale = uiScale.coerceIn(0.55f, 1.35f),
                   floatingAutoRotate = floatingAutoRotate,
                   floatingShowPhotoMeta = floatingShowPhotoMeta,
                   guestLockEnabled = guestLockEnabled,
@@ -411,27 +413,27 @@ fun SettingsDialog(
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = Color(0xFF0F172A),
             border = BorderStroke(0.8.dp, Color(0xFF22304D)),
             modifier = Modifier
-              .weight(0.24f)
+              .weight(0.21f)
               .fillMaxHeight()
           ) {
             Column(
               modifier = Modifier
                 .fillMaxSize()
-                .padding(10.dp)
+                .padding(7.dp)
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(6.dp)
+              verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
               tabs.forEachIndexed { idx, (title, sub) ->
                 val isSel = tab == idx
                 Surface(
-                  shape = RoundedCornerShape(10.dp),
+                  shape = RoundedCornerShape(8.dp),
                   color = if (isSel) Color(0xFF38BDF8).copy(alpha = 0.22f) else Color(0xFF141E33),
                   border = BorderStroke(
                     if (isSel) 1.dp else 0.5.dp,
@@ -439,12 +441,12 @@ fun SettingsDialog(
                   ),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable { tab = idx }
                 ) {
-                  Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, fontSize = 13.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = Color(0xFFF1F5F9))
-                    Text(sub, fontSize = 10.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(title, fontSize = 12.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = Color(0xFFF1F5F9))
+                    Text(sub, fontSize = 9.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                   }
                 }
               }
@@ -452,36 +454,44 @@ fun SettingsDialog(
           }
 
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = Color(0xFF0F172A),
             border = BorderStroke(0.8.dp, Color(0xFF22304D)),
             modifier = Modifier
-              .weight(0.76f)
+              .weight(0.79f)
               .fillMaxHeight()
           ) {
             Column(
               modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp)
+                .padding(11.dp)
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(8.dp)
+              verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
           when (tab) {
             0 -> {
-              OutlinedTextField(value = pcHost, onValueChange = { pcHost = it }, label = { Text("Win PC IP（USB 调试用 127.0.0.1）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = pcPort, onValueChange = { pcPort = it }, label = { Text("Win PC WebSocket 端口") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = pcMacAddress, onValueChange = { pcMacAddress = it }, label = { Text("Win PC 网卡 MAC（用于 WOL 开机，如 AA:BB:CC:DD:EE:FF）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = omvBaseUrl, onValueChange = { omvBaseUrl = it }, label = { Text("NAS 探针地址 (Glances/SNMP)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = omvWorkbenchUrl, onValueChange = { omvWorkbenchUrl = it }, label = { Text("NAS 管理页探测地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = pollIntervalSec, onValueChange = { pollIntervalSec = it }, label = { Text("PVE/NAS 轮询周期（2~60 秒）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = pcHost, onValueChange = { pcHost = it }, label = { Text("Win PC IP（USB 调试 127.0.0.1）") }, singleLine = true, modifier = Modifier.weight(1.4f))
+                OutlinedTextField(value = pcPort, onValueChange = { pcPort = it }, label = { Text("WebSocket 端口") }, singleLine = true, modifier = Modifier.weight(0.8f))
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = pcMacAddress, onValueChange = { pcMacAddress = it }, label = { Text("Win PC MAC（WOL 开机）") }, singleLine = true, modifier = Modifier.weight(1.2f))
+                OutlinedTextField(value = pollIntervalSec, onValueChange = { pollIntervalSec = it }, label = { Text("轮询周期（2~60 秒）") }, singleLine = true, modifier = Modifier.weight(0.8f))
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = omvBaseUrl, onValueChange = { omvBaseUrl = it }, label = { Text("NAS 探针地址 (Glances/SNMP)") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = omvWorkbenchUrl, onValueChange = { omvWorkbenchUrl = it }, label = { Text("NAS 管理页探测地址") }, singleLine = true, modifier = Modifier.weight(1f))
+              }
             }
             1 -> {
-              OutlinedTextField(value = pveBaseUrl, onValueChange = { pveBaseUrl = it }, label = { Text("PVE API 地址（多台独立 PVE 逗号分隔）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-              OutlinedTextField(value = pveNode, onValueChange = { pveNode = it }, label = { Text("PVE 节点名（留空自动发现，多节点逗号分隔）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = pveBaseUrl, onValueChange = { pveBaseUrl = it }, label = { Text("PVE API 地址（多台逗号分隔）") }, singleLine = true, modifier = Modifier.weight(1.4f))
+                OutlinedTextField(value = pveNode, onValueChange = { pveNode = it }, label = { Text("节点名（留空自动发现）") }, singleLine = true, modifier = Modifier.weight(1f))
+              }
               OutlinedTextField(value = pveToken, onValueChange = { pveToken = it }, label = { Text("PVE 只读 Token") }, singleLine = true, modifier = Modifier.fillMaxWidth())
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = pveSelfSigned, onCheckedChange = { pveSelfSigned = it })
-                Text("允许 PVE 自签名 HTTPS 证书", fontSize = 13.sp)
+                Text("允许 PVE 自签名 HTTPS 证书", fontSize = 12.sp)
               }
             }
             2 -> {
@@ -875,27 +885,29 @@ fun SettingsDialog(
 
               Text("全局界面缩放比 / 信息密度：${(uiScale * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
               Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState())
               ) {
                 listOf(
-                  0.78f to "超高密 78%",
-                  0.88f to "紧凑 88%",
-                  1.00f to "标准 100%",
-                  1.15f to "舒展 115%",
-                  1.28f to "大屏 128%"
+                  0.58f to "58% 超密",
+                  0.68f to "68% 高密",
+                  0.78f to "78% 紧凑",
+                  0.88f to "88% 偏紧",
+                  1.00f to "100% 标准",
+                  1.15f to "115% 舒展",
+                  1.28f to "128% 大屏"
                 ).forEach { (presetScale, lbl) ->
                   FilterChip(
                     selected = kotlin.math.abs(uiScale - presetScale) < 0.025f,
                     onClick = { uiScale = presetScale },
-                    label = { Text(lbl, fontSize = 11.sp) }
+                    label = { Text(lbl, fontSize = 10.sp) }
                   )
                 }
               }
               Slider(
                 value = uiScale,
-                onValueChange = { uiScale = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.72f, 1.35f) },
-                valueRange = 0.72f..1.35f
+                onValueChange = { uiScale = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.55f, 1.35f) },
+                valueRange = 0.55f..1.35f
               )
 
               Text("堆叠排布设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF38BDF8))
@@ -1284,6 +1296,7 @@ fun SettingsDialog(
           }
         }
       }
+    }
     }
   }
 

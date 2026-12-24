@@ -132,6 +132,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -379,7 +380,7 @@ fun DashboardScreen(
   val isFrameFocused by frameInteraction.collectIsFocusedAsState()
   var lastWheelStepMs by remember { mutableLongStateOf(0L) }
   val baseDensity = LocalDensity.current
-  val uiScale = state.config.uiScale.coerceIn(0.72f, 1.35f)
+  val uiScale = state.config.uiScale.coerceIn(0.55f, 1.35f)
   val scaledDensity = remember(baseDensity, uiScale) {
     Density(density = baseDensity.density * uiScale, fontScale = baseDensity.fontScale)
   }
@@ -3114,19 +3115,20 @@ private fun CalendarMonthDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .fillMaxHeight(0.86f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.93f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         // 顶部栏
         Row(
@@ -3424,6 +3426,7 @@ private fun CalendarMonthDialog(
         }
       }
     }
+    }
   }
 }
 
@@ -3445,20 +3448,21 @@ private fun PcDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.76f)
-        .heightIn(max = rememberViewportMaxHeightDp(0.84f))
+        .fillMaxWidth(0.88f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.90f))
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(18.dp)
+          .padding(12.dp)
           .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -3580,6 +3584,7 @@ private fun PcDetailModal(
         }
       }
     }
+    }
   }
 }
 
@@ -3599,19 +3604,20 @@ private fun PveDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.90f)
-        .fillMaxHeight(0.86f)
+        .fillMaxWidth(0.95f)
+        .fillMaxHeight(0.92f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -3756,6 +3762,7 @@ private fun PveDetailModal(
         }
       }
     }
+    }
   }
 }
 
@@ -3786,20 +3793,21 @@ private fun OmvDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, CardBorder),
       modifier = Modifier
-        .fillMaxWidth(0.86f)
-        .heightIn(max = rememberViewportMaxHeightDp(0.88f))
+        .fillMaxWidth(0.94f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.92f))
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -3907,6 +3915,7 @@ private fun OmvDetailModal(
         }
       }
     }
+    }
   }
 }
 
@@ -3946,19 +3955,20 @@ private fun HaosDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.94f)
-        .fillMaxHeight(0.90f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.94f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+          .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
       ) {
         // 顶部固定状态与工具栏
         Row(
@@ -4133,22 +4143,22 @@ private fun HaosDetailModal(
               modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(12.dp)
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               // 左侧纯房间导航栏（顶部搜索与筛选移出后可同时显示更多房间）
               Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = Color(0xFF0F172A),
                 border = BorderStroke(0.8.dp, CardBorder),
                 modifier = Modifier
-                  .weight(0.24f)
+                  .weight(0.20f)
                   .fillMaxHeight()
               ) {
                 Column(
                   modifier = Modifier
                     .fillMaxSize()
-                    .padding(10.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(7.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                   Text("房间分区", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
 
@@ -4170,11 +4180,11 @@ private fun HaosDetailModal(
                       .weight(1f)
                       .fillMaxWidth()
                       .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                   ) {
                     val totalActive = d.allControllable.count { it.isActive }
                     Surface(
-                      shape = RoundedCornerShape(10.dp),
+                      shape = RoundedCornerShape(8.dp),
                       color = if (selectedArea == null) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
                       border = BorderStroke(
                         if (selectedArea == null) 1.dp else 0.5.dp,
@@ -4182,17 +4192,17 @@ private fun HaosDetailModal(
                       ),
                       modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { selectedArea = null }
                     ) {
                       Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                       ) {
-                        Text("全部房间", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Text("全部房间", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                         Text(
-                          text = if (totalActive > 0) "亮 $totalActive/${d.allControllable.size}" else "${d.allControllable.size} 台",
+                          text = if (totalActive > 0) "亮$totalActive/${d.allControllable.size}" else "${d.allControllable.size}",
                           fontSize = 10.sp,
                           color = if (totalActive > 0) AccentAmber else TextMuted
                         )
@@ -4202,7 +4212,7 @@ private fun HaosDetailModal(
                     areaStats.forEach { (area, activeCnt, totalCnt) ->
                       val isSel = selectedArea == area
                       Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = if (isSel) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
                         border = BorderStroke(
                           if (isSel) 1.dp else 0.5.dp,
@@ -4210,17 +4220,17 @@ private fun HaosDetailModal(
                         ),
                         modifier = Modifier
                           .fillMaxWidth()
-                          .clip(RoundedCornerShape(10.dp))
+                          .clip(RoundedCornerShape(8.dp))
                           .clickable { selectedArea = if (isSel) null else area }
                       ) {
                         Row(
-                          modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                           horizontalArrangement = Arrangement.SpaceBetween,
                           verticalAlignment = Alignment.CenterVertically
                         ) {
-                          Text(area, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                          Text(area, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                           Text(
-                            text = if (activeCnt > 0) "亮 $activeCnt/$totalCnt" else "$totalCnt",
+                            text = if (activeCnt > 0) "亮$activeCnt/$totalCnt" else "$totalCnt",
                             fontSize = 10.sp,
                             fontWeight = if (activeCnt > 0) FontWeight.Bold else FontWeight.Normal,
                             color = if (activeCnt > 0) AccentAmber else TextMuted
@@ -4434,9 +4444,9 @@ private fun HaosDetailModal(
                   }
                 } else {
                   LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 275.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    columns = GridCells.Adaptive(minSize = 195.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                   ) {
                     groupedSections.forEach { (areaName, areaList) ->
@@ -4502,6 +4512,7 @@ private fun HaosDetailModal(
         }
       }
     }
+    }
   }
 }
 
@@ -4545,7 +4556,7 @@ private fun HaosGridDeviceCard(
   }
 
   Surface(
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(11.dp),
     color = if (ent.isActive) activeTint.copy(alpha = 0.11f) else Color(0xFF121C30),
     border = BorderStroke(
       if (ent.isActive) 1.dp else 0.7.dp,
@@ -4553,12 +4564,12 @@ private fun HaosGridDeviceCard(
     ),
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
+      .clip(RoundedCornerShape(11.dp))
       .clickable(onClick = onToggle)
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
+      modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -4567,19 +4578,19 @@ private fun HaosGridDeviceCard(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(7.dp),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
           modifier = Modifier.weight(1f)
         ) {
           Icon(
             domainIcon,
             contentDescription = null,
             tint = if (ent.isActive) activeTint else TextMuted,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(15.dp)
           )
           Column(modifier = Modifier.weight(1f)) {
             Text(
               text = cleanName,
-              fontSize = 13.sp,
+              fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
               color = TextPrimary,
               maxLines = 1,
@@ -4770,19 +4781,20 @@ private fun FloorplanLightsModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(22.dp),
+      shape = RoundedCornerShape(20.dp),
       color = Color(0xFF070B15),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.28f)),
       modifier = Modifier
-        .fillMaxWidth(0.94f)
-        .fillMaxHeight(0.92f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.94f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         if (parsed == null) {
           Text("全屋 3D 灯光户型图", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5174,6 +5186,7 @@ private fun FloorplanLightsModal(
         }
       }
     }
+    }
   }
 }
 
@@ -5215,19 +5228,20 @@ private fun EnergyDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.35f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .fillMaxHeight(0.88f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.94f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         if (energy == null) {
           Text("全屋用电与实时功率", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5380,152 +5394,156 @@ private fun EnergyDetailModal(
                   modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
-                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                  verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                  shownDevices.forEach { dev ->
-                    val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
-                    val barColor = when {
-                      dev.isExcluded -> TextMuted
-                      dev.powerWatts >= 100.0 -> AccentAmber
-                      dev.powerWatts > 0.0 -> AccentGreen
-                      else -> Color(0xFF334155)
-                    }
-                    val isEditingTopo = editingTopologyEntityId == dev.entityId
-                    val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
-                      val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
-                      allControllable.firstOrNull { ctrl ->
-                        ctrl.domain in setOf("switch", "light", "fan", "climate") && (
-                          (devPrefix.length >= 6 && devPrefix in ctrl.entityId) ||
-                            (dev.name.length >= 2 && dev.name in ctrl.friendlyName)
-                          )
-                      }
-                    }
-                    Surface(
-                      shape = RoundedCornerShape(10.dp),
-                      color = if (isEditingTopo) Color(0xFF15233E) else Color(0xFF111A2E),
-                      border = BorderStroke(if (isEditingTopo) 1.dp else 0.5.dp, if (isEditingTopo) AccentBlue else CardBorder),
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { editingTopologyEntityId = if (isEditingTopo) null else dev.entityId }
+                  shownDevices.chunked(2).forEach { pair ->
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalAlignment = Alignment.Top
                     ) {
-                      Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
-                            Text("$areaTag${dev.name}", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextPrimary)
-                            val topoTag = when {
-                              dev.isExcluded -> "🚫 仅展示数值 · 不计入全屋总功率"
-                              dev.parentName != null -> "↳ 归属「${dev.parentName}」（已去重，不重复累加）"
-                              dev.childrenCount > 0 -> "🧩 总控回路 · 下挂 ${dev.childrenCount} 路 (${dev.childrenWatts}W) · 其余未分项 ${dev.unaccountedWatts ?: 0.0}W"
-                              else -> "点击设置上级供电插座 / 排除规则 ›"
-                            }
-                            Text(
-                              text = topoTag,
-                              fontSize = 10.sp,
-                              color = when {
-                                dev.isExcluded -> TextMuted
-                                dev.parentName != null -> AccentBlue
-                                dev.childrenCount > 0 -> AccentAmber
-                                else -> TextMuted.copy(alpha = 0.72f)
-                              },
-                              maxLines = 1,
-                              overflow = TextOverflow.Ellipsis
-                            )
-                          }
-                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val kwhTxt = listOfNotNull(
-                              dev.todayKwh?.let { "今 ${it}kWh" },
-                              dev.monthKwh?.let { "月 ${it}kWh" }
-                            ).joinToString(" · ")
-                            if (kwhTxt.isNotEmpty()) {
-                              Text(kwhTxt, fontSize = 10.sp, color = TextMuted)
-                            }
-                            Text(
-                              text = "${dev.powerWatts} W",
-                              fontSize = 13.sp,
-                              fontWeight = FontWeight.Bold,
-                              color = if (dev.powerWatts > 0.0) barColor else TextMuted
-                            )
-                            if (matchedCtrl != null) {
-                              Switch(
-                                checked = matchedCtrl.isActive,
-                                onCheckedChange = { onToggleEntity(matchedCtrl.entityId) }
+                      pair.forEach { dev ->
+                        val ratio = (dev.powerWatts / maxW).toFloat().coerceIn(0f, 1f)
+                        val barColor = when {
+                          dev.isExcluded -> TextMuted
+                          dev.powerWatts >= 100.0 -> AccentAmber
+                          dev.powerWatts > 0.0 -> AccentGreen
+                          else -> Color(0xFF334155)
+                        }
+                        val isEditingTopo = editingTopologyEntityId == dev.entityId
+                        val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
+                          val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
+                          allControllable.firstOrNull { ctrl ->
+                            ctrl.domain in setOf("switch", "light", "fan", "climate") && (
+                              (devPrefix.length >= 6 && devPrefix in ctrl.entityId) ||
+                                (dev.name.length >= 2 && dev.name in ctrl.friendlyName)
                               )
-                            }
                           }
                         }
-                        LinearProgressIndicator(
-                          progress = { ratio },
-                          color = barColor,
-                          trackColor = Color(0xFF1E293B),
-                          modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                        )
-                        if (isEditingTopo) {
-                          Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                            Text("设置「${dev.name}」的供电统计归属：", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
-                              FilterChip(
-                                selected = !dev.isExcluded && dev.parentEntityId == null,
-                                onClick = {
-                                  onUpdatePowerTopology(
-                                    topology.copy(
-                                      parents = topology.parents - dev.entityId,
-                                      excluded = topology.excluded - dev.entityId
-                                    )
-                                  )
-                                  editingTopologyEntityId = null
-                                },
-                                label = { Text("🏠 独立计入总功率", fontSize = 11.sp) }
-                              )
-                              FilterChip(
-                                selected = dev.isExcluded,
-                                onClick = {
-                                  onUpdatePowerTopology(
-                                    topology.copy(
-                                      parents = topology.parents - dev.entityId,
-                                      excluded = topology.excluded + dev.entityId
-                                    )
-                                  )
-                                  editingTopologyEntityId = null
-                                },
-                                label = { Text("🚫 仅展示(不计总)", fontSize = 11.sp) }
-                              )
-                            }
-                            val parentCandidates = remember(energy.powerDevices, dev.entityId) {
-                              energy.powerDevices
-                                .filter { cand -> cand.entityId != dev.entityId && cand.parentEntityId != dev.entityId }
-                                .sortedWith(
-                                  compareBy<com.framepad.data.haos.HaosPowerDevice>(
-                                    { if ("供电" in it.name || "总" in it.name || it.childrenCount > 0) 0 else 1 },
-                                    { if (dev.areaName != null && it.areaName == dev.areaName) 0 else 1 },
-                                    { -it.powerWatts }
-                                  )
+                        Surface(
+                          shape = RoundedCornerShape(9.dp),
+                          color = if (isEditingTopo) Color(0xFF15233E) else Color(0xFF111A2E),
+                          border = BorderStroke(if (isEditingTopo) 1.dp else 0.5.dp, if (isEditingTopo) AccentBlue else CardBorder),
+                          modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { editingTopologyEntityId = if (isEditingTopo) null else dev.entityId }
+                        ) {
+                          Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                val areaTag = dev.areaName?.let { "[$it] " }.orEmpty()
+                                Text("$areaTag${dev.name}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val topoTag = when {
+                                  dev.isExcluded -> "🚫 不计总功率"
+                                  dev.parentName != null -> "↳ 归属「${dev.parentName}」"
+                                  dev.childrenCount > 0 -> "🧩 总控 · 下挂${dev.childrenCount}路 (${dev.childrenWatts}W) · 余${dev.unaccountedWatts ?: 0.0}W"
+                                  else -> listOfNotNull(
+                                    dev.todayKwh?.let { "今${it}" },
+                                    dev.monthKwh?.let { "月${it}度" }
+                                  ).joinToString(" · ").ifBlank { "点击设上级/排除 ›" }
+                                }
+                                Text(
+                                  text = topoTag,
+                                  fontSize = 9.sp,
+                                  color = when {
+                                    dev.isExcluded -> TextMuted
+                                    dev.parentName != null -> AccentBlue
+                                    dev.childrenCount > 0 -> AccentAmber
+                                    else -> TextMuted.copy(alpha = 0.78f)
+                                  },
+                                  maxLines = 1,
+                                  overflow = TextOverflow.Ellipsis
                                 )
+                              }
+                              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                  text = "${dev.powerWatts}W",
+                                  fontSize = 12.sp,
+                                  fontWeight = FontWeight.Bold,
+                                  color = if (dev.powerWatts > 0.0) barColor else TextMuted
+                                )
+                                if (matchedCtrl != null) {
+                                  Switch(
+                                    checked = matchedCtrl.isActive,
+                                    onCheckedChange = { onToggleEntity(matchedCtrl.entityId) }
+                                  )
+                                }
+                              }
                             }
-                            if (parentCandidates.isNotEmpty()) {
-                              Text("或归属于以下上级总供电插座（选中后将自动从总功耗中去重）：", fontSize = 10.sp, color = TextMuted)
-                              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalWheelScrollRow()) {
-                                parentCandidates.forEach { cand ->
+                            LinearProgressIndicator(
+                              progress = { ratio },
+                              color = barColor,
+                              trackColor = Color(0xFF1E293B),
+                              modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                            )
+                            if (isEditingTopo) {
+                              Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
+                                Text("供电统计归属：", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalWheelScrollRow()) {
                                   FilterChip(
-                                    selected = dev.parentEntityId == cand.entityId,
+                                    selected = !dev.isExcluded && dev.parentEntityId == null,
                                     onClick = {
                                       onUpdatePowerTopology(
                                         topology.copy(
-                                          parents = topology.parents + (dev.entityId to cand.entityId),
+                                          parents = topology.parents - dev.entityId,
                                           excluded = topology.excluded - dev.entityId
                                         )
                                       )
                                       editingTopologyEntityId = null
                                     },
-                                    label = { Text("🔗 ${cand.name} (${cand.powerWatts.toInt()}W)", fontSize = 11.sp) }
+                                    label = { Text("🏠 独立计总", fontSize = 10.sp) }
                                   )
+                                  FilterChip(
+                                    selected = dev.isExcluded,
+                                    onClick = {
+                                      onUpdatePowerTopology(
+                                        topology.copy(
+                                          parents = topology.parents - dev.entityId,
+                                          excluded = topology.excluded + dev.entityId
+                                        )
+                                      )
+                                      editingTopologyEntityId = null
+                                    },
+                                    label = { Text("🚫 排除", fontSize = 10.sp) }
+                                  )
+                                }
+                                val parentCandidates = remember(energy.powerDevices, dev.entityId) {
+                                  energy.powerDevices
+                                    .filter { cand -> cand.entityId != dev.entityId && cand.parentEntityId != dev.entityId }
+                                    .sortedWith(
+                                      compareBy<com.framepad.data.haos.HaosPowerDevice>(
+                                        { if ("供电" in it.name || "总" in it.name || it.childrenCount > 0) 0 else 1 },
+                                        { if (dev.areaName != null && it.areaName == dev.areaName) 0 else 1 },
+                                        { -it.powerWatts }
+                                      )
+                                    )
+                                }
+                                if (parentCandidates.isNotEmpty()) {
+                                  Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.horizontalWheelScrollRow()) {
+                                    parentCandidates.forEach { cand ->
+                                      FilterChip(
+                                        selected = dev.parentEntityId == cand.entityId,
+                                        onClick = {
+                                          onUpdatePowerTopology(
+                                            topology.copy(
+                                              parents = topology.parents + (dev.entityId to cand.entityId),
+                                              excluded = topology.excluded - dev.entityId
+                                            )
+                                          )
+                                          editingTopologyEntityId = null
+                                        },
+                                        label = { Text("🔗 ${cand.name} (${cand.powerWatts.toInt()}W)", fontSize = 10.sp) }
+                                      )
+                                    }
+                                  }
                                 }
                               }
                             }
                           }
                         }
                       }
+                      if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                   }
                 }
@@ -5534,6 +5552,7 @@ private fun EnergyDetailModal(
           }
         }
       }
+    }
     }
   }
 }
@@ -5547,15 +5566,15 @@ private fun EnergyStatTile(
   modifier: Modifier = Modifier
 ) {
   Surface(
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(10.dp),
     color = accent.copy(alpha = 0.10f),
     border = BorderStroke(0.7.dp, accent.copy(alpha = 0.4f)),
     modifier = modifier
   ) {
-    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-      Text(label, fontSize = 10.sp, color = TextMuted)
-      Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
-      Text(sub, fontSize = 10.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(label, fontSize = 10.sp, color = TextMuted, maxLines = 1)
+      Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+      Text(sub, fontSize = 9.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
   }
 }
@@ -5576,19 +5595,20 @@ private fun WeatherDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.94f)
-        .fillMaxHeight(0.88f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.93f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+          .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
       ) {
         if (detail == null) {
           Text("天气详情", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -5604,23 +5624,23 @@ private fun WeatherDetailModal(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               Icon(
                 imageVector = weatherConditionIcon(detail.condition),
                 contentDescription = detail.conditionDesc,
                 tint = weatherConditionTint(detail.condition),
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(32.dp)
               )
               Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  Text(detail.conditionDesc, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                  Text(detail.temperatureText, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+                  Text(detail.conditionDesc, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                  Text(detail.temperatureText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
                   detail.aqi?.takeIf { it.isNotBlank() }?.let { aqi ->
                     BreathingStatusPill("AQI $aqi", AccentGreen, pulse = false)
                   }
                 }
                 val upd = detail.updatedTime?.let { " · $it 更新" }.orEmpty()
-                Text("${detail.title}$upd", fontSize = 12.sp, color = TextMuted)
+                Text("${detail.title}$upd", fontSize = 11.sp, color = TextMuted)
               }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -5656,10 +5676,10 @@ private fun WeatherDetailModal(
           ) {
             Column(
               modifier = Modifier
-                .weight(0.36f)
+                .weight(0.40f)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(8.dp)
+              verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
               if (!detail.forecastMinutely.isNullOrBlank() || !detail.forecastHourlyTip.isNullOrBlank() || !detail.forecastKeypoint.isNullOrBlank()) {
                 Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF131C31), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -5678,22 +5698,24 @@ private fun WeatherDetailModal(
                 }
               }
 
-              Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  Text("实况气象指标", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+              Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Text("实况气象指标", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                  WeatherMetricCell(Icons.Outlined.Air, "风向风速", detail.windText ?: "--", AccentGreen, Modifier.fillMaxWidth())
                   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     WeatherMetricCell(Icons.Outlined.WaterDrop, "湿度", detail.humidityPct ?: "--", AccentBlue, Modifier.weight(1f))
-                    WeatherMetricCell(Icons.Outlined.Air, "风况", detail.windText ?: "--", AccentGreen, Modifier.weight(1f))
+                    WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.weight(1f))
                   }
                   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     WeatherMetricCell(Icons.Outlined.Info, "气压", detail.pressureText ?: "--", TextMuted, Modifier.weight(1f))
-                    WeatherMetricCell(Icons.Outlined.Visibility, "能见度", detail.visibilityText ?: "--", TextMuted, Modifier.weight(1f))
+                    if (detail.sunriseText != null || detail.sunsetText != null) {
+                      WeatherMetricCell(Icons.Outlined.WbSunny, "日出", detail.sunriseText?.take(5) ?: "--", AccentAmber, Modifier.weight(1f))
+                    } else {
+                      Spacer(Modifier.weight(1f))
+                    }
                   }
                   if (detail.sunriseText != null || detail.sunsetText != null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      WeatherMetricCell(Icons.Outlined.WbSunny, "日出", detail.sunriseText ?: "--", AccentAmber, Modifier.weight(1f))
-                      WeatherMetricCell(Icons.Outlined.WbTwilight, "日落", detail.sunsetText ?: "--", AccentPurple, Modifier.weight(1f))
-                    }
+                    WeatherMetricCell(Icons.Outlined.WbTwilight, "日落时间", detail.sunsetText ?: "--", AccentPurple, Modifier.fillMaxWidth())
                   }
                 }
               }
@@ -5727,10 +5749,10 @@ private fun WeatherDetailModal(
 
             Column(
               modifier = Modifier
-                .weight(0.64f)
+                .weight(0.60f)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(8.dp)
+              verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
               if (detail.dailyForecasts.isNotEmpty()) {
                 var selectedDayIdx by remember(detail.dailyForecasts.size) { mutableIntStateOf(0) }
@@ -5763,9 +5785,9 @@ private fun WeatherDetailModal(
                             .clickable { selectedDayIdx = idx }
                         ) {
                           Column(
-                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                           ) {
                             Text(dayLabel, fontSize = 12.sp, fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium, color = if (isToday) AccentBlue else TextPrimary, maxLines = 1)
                             Text(dateLabel, fontSize = 10.sp, color = TextMuted, maxLines = 1)
@@ -5806,7 +5828,7 @@ private fun WeatherDetailModal(
                       val lo = selDay.tempLowC?.let { "${it.roundToInt()}°C" } ?: "--"
                       val rain = selDay.precipitationMm?.let { if (it > 0.0) " · 降水量 ${String.format(Locale.US, "%.2g", it)}mm（建议带伞）" else " · 无明显降水" }.orEmpty()
                       Text(
-                        text = "📅 $selLbl ($selDate)：${selDay.condition} · 最高 $hi / 最低 $lo$rain",
+                        text = "📅 $selLbl ($selDate)：${weatherConditionLabel(selDay.condition)} · 最高 $hi / 最低 $lo$rain",
                         fontSize = 12.sp,
                         color = AccentBlue
                       )
@@ -5822,7 +5844,7 @@ private fun WeatherDetailModal(
                     Text("逐小时趋势预报 (${hourlyList.size}h)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                     val hourlyTemps = hourlyList.mapNotNull { it.tempHighC?.toFloat() }
                     if (hourlyTemps.size >= 3) {
-                      SparklineChart(values = hourlyTemps, lineColor = AccentAmber, height = 44.dp)
+                      SparklineChart(values = hourlyTemps, lineColor = AccentAmber, height = 34.dp)
                     }
                     Row(
                       modifier = Modifier
@@ -5836,10 +5858,10 @@ private fun WeatherDetailModal(
                           shape = RoundedCornerShape(10.dp),
                           color = Color(0xFF151F35),
                           border = BorderStroke(0.5.dp, CardBorder),
-                          modifier = Modifier.width(64.dp)
+                          modifier = Modifier.width(62.dp)
                         ) {
                           Column(
-                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                           ) {
@@ -5872,6 +5894,7 @@ private fun WeatherDetailModal(
           }
         }
       }
+    }
     }
   }
 }
@@ -5923,19 +5946,20 @@ private fun TempHistoryModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.92f)
-        .fillMaxHeight(0.88f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.93f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -6240,6 +6264,7 @@ private fun TempHistoryModal(
         }
       }
     }
+    }
   }
 }
 
@@ -6288,6 +6313,22 @@ private fun nearestTempAt(points: List<TempPoint>, tsMs: Long): Float? {
 }
 
 @Composable
+internal fun DenseModalScope(
+  scale: Float = 0.86f,
+  content: @Composable () -> Unit
+) {
+  val cur = LocalDensity.current
+  val dense = remember(cur, scale) {
+    Density(density = (cur.density * scale).coerceAtLeast(0.48f), fontScale = cur.fontScale)
+  }
+  CompositionLocalProvider(
+    LocalDensity provides dense,
+    LocalMinimumInteractiveComponentSize provides 24.dp,
+    content = content
+  )
+}
+
+@Composable
 private fun rememberViewportMaxHeightDp(fraction: Float): Dp {
   val density = LocalDensity.current.density.coerceAtLeast(0.5f)
   val heightPx = LocalContext.current.resources.displayMetrics.heightPixels
@@ -6318,6 +6359,21 @@ private fun WeatherMetricCell(
       overflow = TextOverflow.Ellipsis
     )
   }
+}
+
+private fun weatherConditionLabel(condition: String): String = when (condition.lowercase()) {
+  "sunny", "clear-night" -> "晴"
+  "partlycloudy" -> "多云"
+  "cloudy" -> "阴"
+  "rainy" -> "雨"
+  "pouring" -> "暴雨"
+  "lightning-rainy" -> "雷阵雨"
+  "snowy" -> "雪"
+  "snowy-rainy" -> "雨夹雪"
+  "hail" -> "冰雹"
+  "fog" -> "雾"
+  "windy" -> "大风"
+  else -> condition
 }
 
 private fun weatherConditionIcon(condition: String): ImageVector = when (condition.lowercase()) {
@@ -6393,19 +6449,20 @@ private fun PhotoDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.90f)
-        .fillMaxHeight(0.84f)
+        .fillMaxWidth(0.95f)
+        .fillMaxHeight(0.92f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -6619,6 +6676,7 @@ private fun PhotoDetailModal(
         }
       }
     }
+    }
   }
 }
 
@@ -6646,19 +6704,20 @@ private fun PhotoGridWallDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.4f)),
       modifier = Modifier
-        .fillMaxWidth(0.94f)
-        .fillMaxHeight(0.88f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.93f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -6865,6 +6924,7 @@ private fun PhotoGridWallDialog(
         }
       }
     }
+    }
   }
 }
 
@@ -6893,27 +6953,28 @@ private fun BrightnessControlModal(
     )
   }
   var scaleDraft by remember(state.config.uiScale) {
-    mutableFloatStateOf(state.config.uiScale.coerceIn(0.72f, 1.35f))
+    mutableFloatStateOf(state.config.uiScale.coerceIn(0.55f, 1.35f))
   }
 
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.74f)
-        .heightIn(max = rememberViewportMaxHeightDp(0.84f))
+        .fillMaxWidth(0.92f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.93f))
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(18.dp)
+          .padding(12.dp)
           .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -6921,8 +6982,8 @@ private fun BrightnessControlModal(
           horizontalArrangement = Arrangement.SpaceBetween
         ) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.Brightness6, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(22.dp))
-            Text("屏幕亮度 · 显示缩放与供电策略", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Icon(Icons.Outlined.Brightness6, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(20.dp))
+            Text("屏幕亮度 · 显示缩放与供电策略", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!state.config.guestLockEnabled) {
@@ -6938,55 +6999,57 @@ private fun BrightnessControlModal(
           EnergyStatTile("供电 / 电池", battVal, state.battery.guardNote, if (state.battery.hasBattery) AccentGreen else AccentBlue, Modifier.weight(1f))
         }
 
-        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-              Text("跟随分时段自动亮度调度", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-              Switch(
-                checked = isAuto,
-                onCheckedChange = { checked -> onSetManualBrightness(if (checked) null else sliderVal) }
-              )
-            }
-            Text("手动临时亮度：${(sliderVal * 100).toInt()}%", fontSize = 12.sp, color = AccentAmber)
-            Slider(
-              value = sliderVal,
-              onValueChange = {
-                sliderVal = it.coerceIn(0.05f, 1.0f)
-                onSetManualBrightness(sliderVal)
-              },
-              valueRange = 0.05f..1.0f
-            )
-          }
-        }
-
-        Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("界面信息密度与视图缩放：${(scaleDraft * 100).toInt()}%（即调即效）", fontSize = 13.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              modifier = Modifier.horizontalWheelScrollRow()
-            ) {
-              listOf(0.78f to "78% 高密", 0.88f to "88% 紧凑", 1.00f to "100% 标准", 1.15f to "115% 舒展", 1.28f to "128% 大屏").forEach { (preset, lbl) ->
-                FilterChip(
-                  selected = kotlin.math.abs(scaleDraft - preset) < 0.025f,
-                  onClick = {
-                    scaleDraft = preset
-                    onUpdateUiScale(preset)
-                  },
-                  label = { Text(lbl, fontSize = 11.sp) }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                Text("分时段自动亮度", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Switch(
+                  checked = isAuto,
+                  onCheckedChange = { checked -> onSetManualBrightness(if (checked) null else sliderVal) }
                 )
               }
+              Text("手动临时亮度：${(sliderVal * 100).toInt()}%", fontSize = 11.sp, color = AccentAmber)
+              Slider(
+                value = sliderVal,
+                onValueChange = {
+                  sliderVal = it.coerceIn(0.05f, 1.0f)
+                  onSetManualBrightness(sliderVal)
+                },
+                valueRange = 0.05f..1.0f
+              )
             }
-            Slider(
-              value = scaleDraft,
-              onValueChange = { scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.72f, 1.35f) },
-              onValueChangeFinished = { onUpdateUiScale(scaleDraft) },
-              valueRange = 0.72f..1.35f
-            )
+          }
+
+          Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.weight(1.25f)) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text("界面缩放与信息密度：${(scaleDraft * 100).toInt()}%（全局即效）", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.horizontalWheelScrollRow()
+              ) {
+                listOf(0.58f to "58% 超密", 0.68f to "68% 高密", 0.78f to "78% 紧凑", 0.88f to "88%", 1.00f to "100% 标准", 1.15f to "115%", 1.28f to "128%").forEach { (preset, lbl) ->
+                  FilterChip(
+                    selected = kotlin.math.abs(scaleDraft - preset) < 0.025f,
+                    onClick = {
+                      scaleDraft = preset
+                      onUpdateUiScale(preset)
+                    },
+                    label = { Text(lbl, fontSize = 10.sp) }
+                  )
+                }
+              }
+              Slider(
+                value = scaleDraft,
+                onValueChange = { scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.55f, 1.35f) },
+                onValueChangeFinished = { onUpdateUiScale(scaleDraft) },
+                valueRange = 0.55f..1.35f
+              )
+            }
           }
         }
 
@@ -7013,6 +7076,7 @@ private fun BrightnessControlModal(
           }
         }
       }
+    }
     }
   }
 }
@@ -7065,19 +7129,20 @@ private fun WebConfigModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.68f)
-        .heightIn(max = rememberViewportMaxHeightDp(0.76f))
+        .fillMaxWidth(0.78f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.84f))
     ) {
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+          .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text("电脑 / 手机扫码远程配参", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -7108,6 +7173,7 @@ private fun WebConfigModal(
           }
         }
       }
+    }
     }
   }
 }
@@ -7166,19 +7232,20 @@ private fun AppliancesDetailModal(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.94f)
-        .fillMaxHeight(0.90f)
+        .fillMaxWidth(0.96f)
+        .fillMaxHeight(0.94f)
     ) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+          .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         // 顶部状态栏
         Row(
@@ -7226,41 +7293,41 @@ private fun AppliancesDetailModal(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             // 左侧分类侧边栏（避免横向裁切，全类别一目了然）
             Surface(
-              shape = RoundedCornerShape(14.dp),
+              shape = RoundedCornerShape(12.dp),
               color = Color(0xFF0F172A),
               border = BorderStroke(0.8.dp, CardBorder),
               modifier = Modifier
-                .weight(0.24f)
+                .weight(0.21f)
                 .fillMaxHeight()
             ) {
               Column(
                 modifier = Modifier
                   .fillMaxSize()
-                  .padding(8.dp)
+                  .padding(6.dp)
                   .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
               ) {
                 tabs.forEach { (key, label, sub) ->
                   val isSel = selectedTab == key
                   Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = if (isSel) AccentBlue.copy(alpha = 0.22f) else Color(0xFF141E33),
                     border = BorderStroke(if (isSel) 1.dp else 0.5.dp, if (isSel) AccentBlue else CardBorder),
                     modifier = Modifier
                       .fillMaxWidth()
-                      .clip(RoundedCornerShape(10.dp))
+                      .clip(RoundedCornerShape(8.dp))
                       .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedTab = key
                       }
                   ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                      Text(label, fontSize = 12.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = TextPrimary, maxLines = 1)
-                      Text(sub, fontSize = 10.sp, color = if (isSel) AccentBlue else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                      Text(label, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, color = TextPrimary, maxLines = 1)
+                      Text(sub, fontSize = 9.sp, color = if (isSel) AccentBlue else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                   }
                 }
@@ -7270,10 +7337,10 @@ private fun AppliancesDetailModal(
             // 右侧操控工作区
             Column(
               modifier = Modifier
-                .weight(0.76f)
+                .weight(0.79f)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(10.dp)
+              verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
             when (selectedTab) {
               "spaces", "security" -> SpaceAndSecurityTab(
@@ -7400,6 +7467,7 @@ private fun AppliancesDetailModal(
           }
         }
       }
+    }
     }
   }
 }
@@ -8298,79 +8366,90 @@ private fun ClimateGridTab(
   if (climates.isEmpty()) {
     Text("暂未发现空调实体。", color = TextMuted, fontSize = 12.sp)
   } else {
-    climates.forEach { ac ->
-      var draftTemp by remember(ac.entityId, ac.targetTempC) {
-        mutableFloatStateOf((ac.targetTempC ?: 24.0).toFloat().coerceIn(16f, 30f))
-      }
-      Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF121C30),
-        border = BorderStroke(0.9.dp, if (ac.isActive) AccentBlue.copy(alpha = 0.7f) else CardBorder),
-        modifier = Modifier.fillMaxWidth()
-      ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-              Text("${ac.areaName?.let { "[$it] " }.orEmpty()}${ac.friendlyName.replace(" 空调", "").trim()}空调", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-              val roomInfo = listOfNotNull(
-                ac.currentTempC?.let { "室温 ${it}°C" },
-                ac.targetTempC?.let { "目标 ${it.toInt()}°C" },
-                modeNames[ac.state.lowercase()] ?: ac.state
-              ).joinToString(" · ")
-              Text(roomInfo, fontSize = 11.sp, color = if (ac.isActive) AccentBlue else TextMuted)
-            }
-            Switch(checked = ac.isActive, onCheckedChange = { onToggleEntity(ac.entityId) })
+    climates.chunked(2).forEach { pair ->
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+        pair.forEach { ac ->
+          var draftTemp by remember(ac.entityId, ac.targetTempC) {
+            mutableFloatStateOf((ac.targetTempC ?: 24.0).toFloat().coerceIn(16f, 30f))
           }
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = {
-              val next = (draftTemp.roundToInt() - 1).coerceIn(16, 30)
-              draftTemp = next.toFloat()
-              onSetClimateTemp(ac.entityId, next.toDouble())
-            }) { Text("-1°", fontSize = 11.sp) }
-            Slider(
-              value = draftTemp,
-              onValueChange = { draftTemp = it },
-              onValueChangeFinished = { onSetClimateTemp(ac.entityId, draftTemp.roundToInt().coerceIn(16, 30).toDouble()) },
-              valueRange = 16f..30f,
-              steps = 13,
-              modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(onClick = {
-              val next = (draftTemp.roundToInt() + 1).coerceIn(16, 30)
-              draftTemp = next.toFloat()
-              onSetClimateTemp(ac.entityId, next.toDouble())
-            }) { Text("+1°", fontSize = 11.sp) }
-            Text("${draftTemp.roundToInt()}°C", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
-          }
-          if (ac.hvacModes.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-              ac.hvacModes.forEach { m ->
-                FilterChip(
-                  selected = ac.state.equals(m, true),
-                  onClick = { onSetClimateMode(ac.entityId, m) },
-                  label = { Text(modeNames[m.lowercase()] ?: m, fontSize = 11.sp) }
-                )
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF121C30),
+            border = BorderStroke(0.9.dp, if (ac.isActive) AccentBlue.copy(alpha = 0.7f) else CardBorder),
+            modifier = Modifier.weight(1f)
+          ) {
+            Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("${ac.areaName?.let { "[$it] " }.orEmpty()}${ac.friendlyName.replace(" 空调", "").trim()}空调", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  val roomInfo = listOfNotNull(
+                    ac.currentTempC?.let { "室温 ${it}°C" },
+                    ac.targetTempC?.let { "目标 ${it.toInt()}°C" },
+                    modeNames[ac.state.lowercase()] ?: ac.state
+                  ).joinToString(" · ")
+                  Text(roomInfo, fontSize = 10.sp, color = if (ac.isActive) AccentBlue else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Switch(checked = ac.isActive, onCheckedChange = { onToggleEntity(ac.entityId) })
               }
-            }
-          }
-          val prefixToken = ac.entityId.substringAfter('.').substringBefore("_air_conditioner").lowercase()
-          val matchedSwitches = featureSwitches.filter { prefixToken.isNotBlank() && prefixToken in it.entityId.lowercase() }
-          if (matchedSwitches.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-              matchedSwitches.forEach { fsw ->
-                val isOn = fsw.state.equals("on", true)
-                val shortLbl = fsw.friendlyName
-                  .replace("小米", "").replace("空调", "").replace("客厅", "").replace("主卧", "").replace("小屋", "").replace("奶奶屋", "")
-                  .trim().ifBlank { fsw.friendlyName }
-                FilterChip(
-                  selected = isOn,
-                  onClick = { onSetEntitySwitch(fsw.entityId, !isOn, fsw.friendlyName) },
-                  label = { Text(shortLbl, fontSize = 11.sp) }
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                  onClick = {
+                    val next = (draftTemp.roundToInt() - 1).coerceIn(16, 30)
+                    draftTemp = next.toFloat()
+                    onSetClimateTemp(ac.entityId, next.toDouble())
+                  },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("-1°", fontSize = 10.sp) }
+                Slider(
+                  value = draftTemp,
+                  onValueChange = { draftTemp = it },
+                  onValueChangeFinished = { onSetClimateTemp(ac.entityId, draftTemp.roundToInt().coerceIn(16, 30).toDouble()) },
+                  valueRange = 16f..30f,
+                  steps = 13,
+                  modifier = Modifier.weight(1f)
                 )
+                OutlinedButton(
+                  onClick = {
+                    val next = (draftTemp.roundToInt() + 1).coerceIn(16, 30)
+                    draftTemp = next.toFloat()
+                    onSetClimateTemp(ac.entityId, next.toDouble())
+                  },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) { Text("+1°", fontSize = 10.sp) }
+                Text("${draftTemp.roundToInt()}°C", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+              }
+              if (ac.hvacModes.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                  ac.hvacModes.forEach { m ->
+                    FilterChip(
+                      selected = ac.state.equals(m, true),
+                      onClick = { onSetClimateMode(ac.entityId, m) },
+                      label = { Text(modeNames[m.lowercase()] ?: m, fontSize = 10.sp) }
+                    )
+                  }
+                }
+              }
+              val prefixToken = ac.entityId.substringAfter('.').substringBefore("_air_conditioner").lowercase()
+              val matchedSwitches = featureSwitches.filter { prefixToken.isNotBlank() && prefixToken in it.entityId.lowercase() }
+              if (matchedSwitches.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                  matchedSwitches.forEach { fsw ->
+                    val isOn = fsw.state.equals("on", true)
+                    val shortLbl = fsw.friendlyName
+                      .replace("小米", "").replace("空调", "").replace("客厅", "").replace("主卧", "").replace("小屋", "").replace("奶奶屋", "")
+                      .trim().ifBlank { fsw.friendlyName }
+                    FilterChip(
+                      selected = isOn,
+                      onClick = { onSetEntitySwitch(fsw.entityId, !isOn, fsw.friendlyName) },
+                      label = { Text(shortLbl, fontSize = 10.sp) }
+                    )
+                  }
+                }
               }
             }
           }
         }
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
       }
     }
   }
@@ -9030,13 +9109,14 @@ private fun EditApplianceRuleDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
   ) {
+    DenseModalScope {
     Surface(
-      shape = RoundedCornerShape(20.dp),
+      shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
       border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.42f)),
       modifier = Modifier
-        .fillMaxWidth(0.76f)
-        .heightIn(max = rememberViewportMaxHeightDp(0.86f))
+        .fillMaxWidth(0.88f)
+        .heightIn(max = rememberViewportMaxHeightDp(0.92f))
     ) {
       Column(
         modifier = Modifier
@@ -9162,6 +9242,7 @@ private fun EditApplianceRuleDialog(
           }
         }
       }
+    }
     }
   }
 }

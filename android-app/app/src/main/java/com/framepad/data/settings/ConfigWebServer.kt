@@ -561,7 +561,7 @@ class ConfigWebServer(
           </div>
           <div class='row'><div><label>浮动背景透明度 (0.15~0.80)</label><input type='text' name='floatingBgAlpha' value='${cfg.floatingBgAlpha}'></div>
           <div><label>浮动卡片尺寸缩放 (0.80~1.30)</label><input type='text' name='floatingCardScale' value='${cfg.floatingCardScale}'></div>
-          <div><label>全局信息密度缩放 (0.72~1.35)</label><input type='text' name='uiScale' value='${cfg.uiScale}'></div></div>
+          <div><label>全局信息密度缩放 (0.55~1.35)</label><input type='text' name='uiScale' value='${cfg.uiScale}'></div></div>
           <label><input type='checkbox' name='floatingAutoRotate' $floatRotChecked> 浮动多组件角落自动轮换</label>
           <label><input type='checkbox' name='floatingShowPhotoMeta' $floatMetaChecked> 浮动模式显示照片标题与进度</label>
           <label><input type='checkbox' name='guestLockEnabled' $guestChecked> 壁挂访客只读锁（防误删与误改设置）</label>
