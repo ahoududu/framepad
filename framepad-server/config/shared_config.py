@@ -93,8 +93,9 @@ def ensure_config() -> dict:
             if not isinstance(raw, dict):
                 raise ValueError("config root must be JSON object")
             return deep_merge(DEFAULT_CONFIG, raw)
-        except Exception:
-            return copy.deepcopy(DEFAULT_CONFIG)
+        except Exception as exc:
+            # Fail-safe: do not silently drop admin auth when config.json is unreadable/corrupted
+            raise RuntimeError(f"配置文件解析失败 ({CONFIG_PATH}): {exc}") from exc
 
 
 def save_config_unlocked(cfg: dict) -> None:
@@ -175,7 +176,22 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
         for k in (photo.get("non_scenic_keywords") or [])
         if str(k).strip()
     ]
-    photo["upload_subdir"] = str(photo.get("upload_subdir") or "家庭快传").replace("/", "").replace("\\", "").strip() or "家庭快传"
+    photo["skip_dirs"] = [
+        str(s).strip() for s in (photo.get("skip_dirs") or []) if str(s).strip()
+    ]
+    photo["allowed_exts"] = [
+        (("." + str(e).strip().lstrip(".")) if not str(e).strip().startswith(".") else str(e).strip()).lower()
+        for e in (photo.get("allowed_exts") or [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"])
+        if str(e).strip()
+    ] or [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"]
+    photo["video_exts"] = [
+        (("." + str(e).strip().lstrip(".")) if not str(e).strip().startswith(".") else str(e).strip()).lower()
+        for e in (photo.get("video_exts") or [".mp4", ".mov", ".m4v", ".webm"])
+        if str(e).strip()
+    ] or [".mp4", ".mov", ".m4v", ".webm"]
+    raw_subdir = str(photo.get("upload_subdir") or "家庭快传").replace("/", "").replace("\\", "").strip()
+    raw_subdir = raw_subdir.lstrip(".")
+    photo["upload_subdir"] = "家庭快传" if raw_subdir in ("", ".", "..") or ".." in raw_subdir else raw_subdir
     if snmp["listen_port"] in (61210, 61211):
         warnings.append(f"snmp.listen_port ({snmp['listen_port']}) 与内部服务端口冲突，已回退 61208")
         snmp["listen_port"] = 61208
@@ -185,7 +201,9 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
         photo["listen_port"] = fallback_photo
 
     def _safe_nginx_token(s: str) -> str:
-        return str(s or "").replace("\r", "").replace("\n", "").replace(";", "").replace("{", "").replace("}", "").strip()
+        t = str(s or "").replace("\r", "").replace("\n", "").replace(";", "").replace("{", "").replace("}", "")
+        t = t.replace("#", "").replace('"', "").replace("'", "").strip()
+        return t
 
     wp = _safe_nginx_token(photo.get("web_prefix", "/framepad-photos")) or "/framepad-photos"
     if not wp.startswith("/"):

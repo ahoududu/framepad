@@ -209,7 +209,7 @@ if [[ -f /etc/fstab ]] && grep -Eq '^[^#].*x-systemd\.automount' /etc/fstab; the
   if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --container --quiet 2>/dev/null; then
     IS_CONTAINER=1
   fi
-  if [[ $IS_CONTAINER -eq 1 ]] || systemctl list-units --type=automount --state=inactive --no-legend 2>/dev/null | grep -q '\.automount'; then
+  if [[ $IS_CONTAINER -eq 1 ]]; then
     FSTAB_BAK="/etc/fstab.framepad.bak.$(date +%Y%m%d%H%M%S)"
     cp -a /etc/fstab "$FSTAB_BAK"
     sed -i -E '/^[[:space:]]*#/!{s/,x-systemd\.automount//g; s/x-systemd\.automount,//g; s/x-systemd\.automount/defaults/g}' /etc/fstab
@@ -243,6 +243,24 @@ except Exception:
     print("0")
 ' "$INSTALL_DIR/config/config.json")"
 if [[ "$GLANCES_ENABLED" == "1" ]] && systemctl list-unit-files glances.service --no-legend 2>/dev/null | grep -q glances; then
+  GLANCES_PORT="$("$PYTHON_BIN" -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        lg = json.load(f).get("local_glances", {})
+        print(int(lg.get("port", 61212) or 61212))
+except Exception:
+    print(61212)
+' "$INSTALL_DIR/config/config.json")"
+  mkdir -p /etc/systemd/system/glances.service.d
+  cat > /etc/systemd/system/glances.service.d/override.conf <<EOF
+[Service]
+ExecStart=
+ExecStart=/usr/bin/glances -w --disable-webui -B 0.0.0.0 -p ${GLANCES_PORT}
+Restart=always
+RestartSec=3
+EOF
+  systemctl daemon-reload
   systemctl enable --now glances.service >/dev/null 2>&1 || true
 fi
 
@@ -277,7 +295,15 @@ if command -v curl >/dev/null 2>&1; then
   echo ""
   log "=== 本机端口探活 ==="
   wait_http http://127.0.0.1:61210/health && echo "  - Photo Index (:61210): OK" || echo "  - Photo Index (:61210): FAIL"
-  wait_http http://127.0.0.1:61208/health && echo "  - NAS SNMP    (:61208): OK" || echo "  - NAS SNMP    (:61208): FAIL"
+  SNMP_PORT="$("$PYTHON_BIN" -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        print(int(json.load(f).get("snmp", {}).get("listen_port", 61208) or 61208))
+except Exception:
+    print(61208)
+' "$INSTALL_DIR/config/config.json")"
+  wait_http "http://127.0.0.1:${SNMP_PORT}/health" && echo "  - NAS SNMP    (:${SNMP_PORT}): OK" || echo "  - NAS SNMP    (:${SNMP_PORT}): FAIL"
   wait_admin() {
     local i code
     for i in $(seq 1 20); do

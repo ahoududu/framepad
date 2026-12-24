@@ -79,6 +79,9 @@ private class TvFocusHoverNode(
   private var pressCount = 0
 
   override fun onAttach() {
+    focusCount = 0
+    hoverCount = 0
+    pressCount = 0
     coroutineScope.launch {
       interactionSource.interactions.collect { interaction ->
         when (interaction) {
@@ -92,6 +95,20 @@ private class TvFocusHoverNode(
         invalidateDraw()
       }
     }
+  }
+
+  override fun onReset() {
+    focusCount = 0
+    hoverCount = 0
+    pressCount = 0
+    super.onReset()
+  }
+
+  override fun onDetach() {
+    focusCount = 0
+    hoverCount = 0
+    pressCount = 0
+    super.onDetach()
   }
 
   override fun ContentDrawScope.draw() {
@@ -124,7 +141,7 @@ fun Modifier.horizontalWheelScroll(scrollState: ScrollState): Modifier =
     awaitPointerEventScope {
       while (true) {
         val event = awaitPointerEvent()
-        if (event.type == PointerEventType.Scroll) {
+        if (event.type == PointerEventType.Scroll && scrollState.maxValue > 0) {
           val change = event.changes.firstOrNull() ?: continue
           val delta = change.scrollDelta.x + change.scrollDelta.y
           if (delta != 0f) {

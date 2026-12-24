@@ -48,43 +48,46 @@ _WARM_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
 def _geo_db() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(GEO_DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(GEO_DB_PATH, timeout=5)
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS geo_cache (grid_key TEXT PRIMARY KEY, location_name TEXT, updated_at REAL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS file_meta_cache (file_key TEXT PRIMARY KEY, meta_json TEXT, updated_at REAL, rel_path TEXT DEFAULT '', location_name TEXT DEFAULT '')"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS bad_media (rel_path TEXT PRIMARY KEY, reason TEXT, updated_at REAL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS deck_state (deck_key TEXT PRIMARY KEY, seed INTEGER, cursor INTEGER, total INTEGER, updated_at REAL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS shared_photo_state (rel_key TEXT PRIMARY KEY, is_favorite INTEGER DEFAULT 0, is_hidden INTEGER DEFAULT 0, allow_scenic INTEGER DEFAULT 0, caption TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at REAL)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS pinned_frame (target_client TEXT PRIMARY KEY, media_rel TEXT, media_url TEXT, caption TEXT, sender TEXT, expires_at REAL)"
-    )
-    for col in (
-        "rel_path TEXT DEFAULT ''",
-        "location_name TEXT DEFAULT ''",
-        "width INTEGER DEFAULT 0",
-        "height INTEGER DEFAULT 0",
-        "is_portrait INTEGER DEFAULT 0",
-        "focus_x REAL DEFAULT 0.5",
-        "focus_y REAL DEFAULT 0.42",
-        "dhash TEXT DEFAULT ''",
-        "non_scenic INTEGER DEFAULT 0",
-        "non_scenic_reason TEXT DEFAULT ''",
-        "ym TEXT DEFAULT ''",
-        "mmdd TEXT DEFAULT ''",
-    ):
-        try:
-            conn.execute(f"ALTER TABLE file_meta_cache ADD COLUMN {col}")
-        except sqlite3.OperationalError:
-            pass
+    conn = sqlite3.connect(GEO_DB_PATH, timeout=10)
+    if not getattr(_geo_db, "_schema_ready", False):
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS geo_cache (grid_key TEXT PRIMARY KEY, location_name TEXT, updated_at REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS file_meta_cache (file_key TEXT PRIMARY KEY, meta_json TEXT, updated_at REAL, rel_path TEXT DEFAULT '', location_name TEXT DEFAULT '')"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS bad_media (rel_path TEXT PRIMARY KEY, reason TEXT, updated_at REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS deck_state (deck_key TEXT PRIMARY KEY, seed INTEGER, cursor INTEGER, total INTEGER, updated_at REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS shared_photo_state (rel_key TEXT PRIMARY KEY, is_favorite INTEGER DEFAULT 0, is_hidden INTEGER DEFAULT 0, allow_scenic INTEGER DEFAULT 0, caption TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS pinned_frame (target_client TEXT PRIMARY KEY, media_rel TEXT, media_url TEXT, caption TEXT, sender TEXT, expires_at REAL)"
+        )
+        for col in (
+            "rel_path TEXT DEFAULT ''",
+            "location_name TEXT DEFAULT ''",
+            "width INTEGER DEFAULT 0",
+            "height INTEGER DEFAULT 0",
+            "is_portrait INTEGER DEFAULT 0",
+            "focus_x REAL DEFAULT 0.5",
+            "focus_y REAL DEFAULT 0.42",
+            "dhash TEXT DEFAULT ''",
+            "non_scenic INTEGER DEFAULT 0",
+            "non_scenic_reason TEXT DEFAULT ''",
+            "ym TEXT DEFAULT ''",
+            "mmdd TEXT DEFAULT ''",
+        ):
+            try:
+                conn.execute(f"ALTER TABLE file_meta_cache ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
+        _geo_db._schema_ready = True
     return conn
 
 
@@ -110,7 +113,7 @@ def _dms_to_deg(dms, ref: str | None) -> float | None:
 
 def _parse_filename_time(name: str) -> str:
     # IMG_20221001_103442 or MVIMG_20231203_090551 or VID_20210726_131730
-    m = re.search(r"(20\d{2})[-_]?(\d{2})[-_]?(\d{2})[_-](\d{2})(\d{2})(\d{2})?", name)
+    m = re.search(r"(19\d{2}|20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])[_-]([01]\d|2[0-3])([0-5]\d)(\d{2})?", name)
     if m:
         return f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}"
     # mmexport1688274497710.jpg -> epoch ms
@@ -123,9 +126,9 @@ def _parse_filename_time(name: str) -> str:
         except Exception:
             pass
     # P40927-114827.jpg -> 2014-09-27 11:48
-    m_p = re.match(r"P(\d)(\d{2})(\d{2})-(\d{2})(\d{2})", name)
+    m_p = re.match(r"P(\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])-([01]\d|2[0-3])([0-5]\d)", name)
     if m_p:
-        return f"201{m_p.group(1)}-{m_p.group(2)}-{m_p.group(3)} {m_p.group(4)}:{m_p.group(5)}"
+        return f"201{m_p.group(1)}-{m.group(2)}-{m_p.group(3)} {m_p.group(4)}:{m_p.group(5)}"
     return ""
 
 
@@ -215,7 +218,19 @@ def _reverse_geocode(lat: float, lon: float) -> str:
         pass
 
     if not location_name:
-        location_name = f"{lat:.2f}°N, {lon:.2f}°E"
+        ns = "N" if lat >= 0 else "S"
+        ew = "E" if lon >= 0 else "W"
+        location_name = f"{abs(lat):.2f}°{ns}, {abs(lon):.2f}°{ew}"
+        with _GEO_LOCK:
+            try:
+                with closing(_geo_db()) as conn:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO geo_cache(grid_key, location_name, updated_at) VALUES (?, ?, ?)",
+                        (grid_key, location_name, time.time()),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
     else:
         with _GEO_LOCK:
             try:
@@ -260,6 +275,14 @@ def resolve_any_media_file(rel_or_url: str, pcfg: dict) -> tuple[str | None, boo
         return None, is_video
     root_real = os.path.realpath(roots[idx])
     sub_rel = unquote(sub_encoded).lstrip("/")
+    skip_dirs = {str(x) for x in pcfg.get("skip_dirs", [])}
+    rel_parts = [p for p in sub_rel.replace("\\", "/").split("/") if p]
+    if any(p.startswith(".") or p in skip_dirs for p in rel_parts):
+        return None, is_video
+    allowed_cfg = pcfg.get("video_exts", [".mp4", ".mov", ".m4v", ".webm"]) if is_video else pcfg.get("allowed_exts", [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"])
+    allowed_exts = {("." + str(e).strip().lstrip(".")).lower() for e in allowed_cfg if str(e).strip()}
+    if os.path.splitext(sub_rel)[1].lower() not in allowed_exts:
+        return None, is_video
     cand_real = os.path.realpath(os.path.join(root_real, sub_rel))
     if not cand_real.startswith(root_real + os.sep) or not os.path.isfile(cand_real):
         return None, is_video
@@ -498,10 +521,13 @@ def extract_media_metadata(rel_or_url: str, pcfg: dict) -> dict | None:
         try:
             with Image.open(src) as raw_img:
                 ex = raw_img.getexif()
-                raw_dt = ex.get(36867) or ex.get(36868) or ex.get(306)
                 exif_ifd = ex.get_ifd(34665) if 34665 in ex else None
-                if not raw_dt and exif_ifd:
-                    raw_dt = exif_ifd.get(36867) or exif_ifd.get(36868)
+                raw_dt = (
+                    (exif_ifd.get(36867) or exif_ifd.get(36868) if exif_ifd else None)
+                    or ex.get(36867)
+                    or ex.get(36868)
+                    or ex.get(306)
+                )
                 if raw_dt:
                     dt_str = str(raw_dt).strip().replace("\x00", "")
                     if len(dt_str) >= 16:
@@ -586,12 +612,13 @@ def lookup_paths_by_location(loc_query: str) -> set[str]:
     q = (loc_query or "").strip()
     if not q:
         return set()
+    q_esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     with _GEO_LOCK:
         try:
             with closing(_geo_db()) as conn:
                 rows = conn.execute(
-                    "SELECT rel_path FROM file_meta_cache WHERE location_name LIKE ? AND rel_path != ''",
-                    (f"%{q}%",),
+                    "SELECT rel_path FROM file_meta_cache WHERE location_name LIKE ? ESCAPE '\\' AND rel_path != ''",
+                    (f"%{q_esc}%",),
                 ).fetchall()
                 return {str(r[0]) for r in rows if r[0]}
         except Exception:
@@ -607,38 +634,43 @@ def deal_shuffle_deck(entries: list[str], count: int, deck_key: str) -> tuple[li
     with _DECK_LOCK:
         state = _DECK_CACHE.get(deck_key)
         if state is None:
-            try:
-                with closing(_geo_db()) as conn:
-                    row = conn.execute(
-                        "SELECT seed, cursor, total FROM deck_state WHERE deck_key = ?",
-                        (deck_key,),
-                    ).fetchone()
-                    if row:
-                        state = (int(row[0]), int(row[1]), int(row[2]))
-            except Exception:
-                state = None
+            with _GEO_LOCK:
+                try:
+                    with closing(_geo_db()) as conn:
+                        row = conn.execute(
+                            "SELECT seed, cursor, total FROM deck_state WHERE deck_key = ?",
+                            (deck_key,),
+                        ).fetchone()
+                        if row:
+                            state = (int(row[0]), int(row[1]), int(row[2]))
+                except Exception:
+                    state = None
 
         seed, cursor, prev_total = state if state else (0, 0, 0)
-        if seed <= 0 or prev_total != total or cursor >= total:
+        if seed <= 0 or cursor >= total:
             seed = random.SystemRandom().randint(1, 2_147_483_647)
             cursor = 0
+        elif prev_total != total:
+            cursor = min(cursor, max(0, total - 1))
 
         idx_list = list(range(total))
         random.Random(seed).shuffle(idx_list)
         chosen_idx = idx_list[cursor : cursor + take_n]
         next_cursor = cursor + len(chosen_idx)
 
-        # If reaching the end cleanly and total > take_n, persist next_cursor >= total so next call reshuffles
+        if len(_DECK_CACHE) > 256:
+            _DECK_CACHE.clear()
         _DECK_CACHE[deck_key] = (seed, next_cursor, total)
-        try:
-            with closing(_geo_db()) as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO deck_state(deck_key, seed, cursor, total, updated_at) VALUES (?, ?, ?, ?, ?)",
-                    (deck_key, seed, next_cursor, total, time.time()),
-                )
-                conn.commit()
-        except Exception:
-            pass
+        with _GEO_LOCK:
+            try:
+                with closing(_geo_db()) as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO deck_state(deck_key, seed, cursor, total, updated_at) VALUES (?, ?, ?, ?, ?)",
+                        (deck_key, seed, next_cursor, total, time.time()),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
 
         return [entries[i] for i in chosen_idx], next_cursor, total
 
@@ -816,7 +848,7 @@ def resolve_media_file(rel_encoded: str, pcfg: dict) -> str | None:
     rel_parts = [p for p in sub_rel.replace("\\", "/").split("/") if p]
     if any(p.startswith(".") or p in skip_dirs for p in rel_parts):
         return None
-    allowed_exts = {str(e).lower() for e in pcfg.get("allowed_exts", [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"])}
+    allowed_exts = {("." + str(e).strip().lstrip(".")).lower() for e in pcfg.get("allowed_exts", [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic"]) if str(e).strip()}
     ext = os.path.splitext(sub_rel)[1].lower()
     if ext not in allowed_exts:
         return None
@@ -874,19 +906,37 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
                 with _GEO_LOCK:
                     try:
                         with closing(_geo_db()) as conn:
-                            conn.execute(
-                                "UPDATE file_meta_cache SET non_scenic = 1, non_scenic_reason = ?, width = ?, height = ?, is_portrait = ?, focus_x = ?, focus_y = ?, dhash = ? WHERE rel_path = ?",
-                                (
-                                    vis.get("nonScenicReason") or "",
-                                    int(vis.get("width") or 0),
-                                    int(vis.get("height") or 0),
-                                    1 if vis.get("isPortrait") else 0,
-                                    float(vis.get("focusX") or 0.5),
-                                    float(vis.get("focusY") or 0.42),
-                                    str(vis.get("dhash") or ""),
-                                    rel_n,
-                                ),
-                            )
+                            rows = conn.execute(
+                                "SELECT file_key, meta_json FROM file_meta_cache WHERE rel_path = ? ORDER BY updated_at DESC LIMIT 1",
+                                (rel_n,),
+                            ).fetchall()
+                            if rows:
+                                fk, mj = rows[0]
+                                meta_obj = json.loads(mj) if mj else {}
+                                meta_obj.update({
+                                    "nonScenic": True,
+                                    "nonScenicReason": vis.get("nonScenicReason") or "",
+                                    "width": int(vis.get("width") or 0),
+                                    "height": int(vis.get("height") or 0),
+                                    "isPortrait": bool(vis.get("isPortrait")),
+                                    "focusX": float(vis.get("focusX") or 0.5),
+                                    "focusY": float(vis.get("focusY") or 0.42),
+                                    "dhash": str(vis.get("dhash") or ""),
+                                })
+                                conn.execute(
+                                    "UPDATE file_meta_cache SET meta_json = ?, non_scenic = 1, non_scenic_reason = ?, width = ?, height = ?, is_portrait = ?, focus_x = ?, focus_y = ?, dhash = ? WHERE file_key = ?",
+                                    (
+                                        json.dumps(meta_obj, ensure_ascii=False),
+                                        vis.get("nonScenicReason") or "",
+                                        int(vis.get("width") or 0),
+                                        int(vis.get("height") or 0),
+                                        1 if vis.get("isPortrait") else 0,
+                                        float(vis.get("focusX") or 0.5),
+                                        float(vis.get("focusY") or 0.42),
+                                        str(vis.get("dhash") or ""),
+                                        fk,
+                                    ),
+                                )
                             conn.commit()
                     except Exception:
                         pass
@@ -1011,7 +1061,7 @@ def _load_meta_map_by_rel(rels: list[str]) -> dict[str, dict]:
                     chunk = norms[idx:idx + 400]
                     qmarks = ",".join("?" for _ in chunk)
                     rows = conn.execute(
-                        f"SELECT rel_path, meta_json FROM file_meta_cache WHERE rel_path IN ({qmarks})",
+                        f"SELECT rel_path, meta_json FROM file_meta_cache WHERE rel_path IN ({qmarks}) ORDER BY updated_at ASC",
                         chunk,
                     ).fetchall()
                     for rp, mj in rows:
@@ -1106,16 +1156,23 @@ def _list_bgm_tracks(pcfg: dict) -> list[dict]:
     roots = [str(r).rstrip("/") for r in (pcfg.get("bgm_roots") or []) if str(r).strip()]
     local_bgm = os.path.join(CACHE_DIR, "bgm")
     all_roots = roots + ([local_bgm] if os.path.isdir(local_bgm) else [])
+    skip_dirs = {str(x) for x in pcfg.get("skip_dirs", [])}
     exts = {".mp3", ".m4a", ".ogg", ".wav", ".flac", ".aac"}
     tracks = []
     for r_idx, root in enumerate(all_roots):
         if not os.path.isdir(root):
             continue
-        for dp, _, fns in os.walk(root):
+        root_real = os.path.realpath(root)
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if not d.startswith(".") and d not in skip_dirs]
             for fn in sorted(fns):
-                if os.path.splitext(fn)[1].lower() in exts:
-                    rel = os.path.relpath(os.path.join(dp, fn), root).replace(os.sep, "/")
-                    tracks.append({"name": os.path.splitext(fn)[0], "rel": f"{r_idx}/{quote(rel, safe='/')}", "path": os.path.join(dp, fn)})
+                if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in exts:
+                    continue
+                full_p = os.path.realpath(os.path.join(dp, fn))
+                if not full_p.startswith(root_real + os.sep):
+                    continue
+                rel = os.path.relpath(full_p, root_real).replace(os.sep, "/")
+                tracks.append({"name": os.path.splitext(fn)[0], "rel": f"{r_idx}/{quote(rel, safe='/')}", "path": full_p})
     return tracks[:200]
 
 
@@ -1212,6 +1269,7 @@ def filter_catalog_entries(
     non_scenic_set: set[str] | None = None,
     non_scenic_keywords: list[str] | None = None,
     fav_only_set: set[str] | None = None,
+    allow_scenic_set: set[str] | None = None,
 ) -> list[str]:
     out = entries
     if bad_set:
@@ -1219,10 +1277,14 @@ def filter_catalog_entries(
     if non_scenic_set is not None or non_scenic_keywords:
         kws = [k.lower() for k in (non_scenic_keywords or []) if k]
         ns = non_scenic_set or set()
+        allowed = allow_scenic_set or set()
         out = [
             rel for rel in out
-            if (unquote(rel).lstrip("/") not in ns)
-            and (not kws or not any(kw in unquote(rel).lower() for kw in kws))
+            if (unquote(rel).lstrip("/") in allowed)
+            or (
+                (unquote(rel).lstrip("/") not in ns)
+                and (not kws or not any(kw in unquote(rel).lower() for kw in kws))
+            )
         ]
     if fav_only_set is not None:
         out = [rel for rel in out if unquote(rel).lstrip("/") in fav_only_set]
@@ -1268,11 +1330,43 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def _read_json(self, max_bytes: int = 40 * 1024 * 1024) -> dict:
-        ln = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            ln = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError as exc:
+            raise ValueError("invalid Content-Length") from exc
         if ln <= 0 or ln > max_bytes:
-            return {}
+            raise ValueError("request body empty or exceeds limit")
         raw = self.rfile.read(ln)
         return json.loads(raw.decode("utf-8"))
+
+    def _send_range_bytes(self, data: bytes, content_type: str, cache_header: str) -> None:
+        total = len(data)
+        range_hdr = (self.headers.get("Range") or "").strip()
+        if range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",", 1)[0].strip()
+            if "-" in spec:
+                s_str, e_str = spec.split("-", 1)
+                start = int(s_str) if s_str else max(0, total - int(e_str or 0))
+                end = int(e_str) if (s_str and e_str) else total - 1
+                end = min(end, total - 1)
+                if 0 <= start <= end < total:
+                    chunk = data[start:end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.send_header("Cache-Control", cache_header)
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                    return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(total))
+        self.send_header("Cache-Control", cache_header)
+        self.end_headers()
+        self.wfile.write(data)
 
     def _base_prefix(self) -> tuple[str, str, str]:
         host = (
@@ -1360,7 +1454,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         include_non_scenic = qs.get("include_non_scenic", ["0"])[0] == "1"
         filter_ns = bool(pcfg.get("filter_non_scenic", True)) and not include_non_scenic
         collapse_b = bool(pcfg.get("collapse_bursts", True)) and qs.get("collapse_bursts", ["1"])[0] != "0"
-        win_days = int(qs.get("window", [str(pcfg.get("on_this_day_window_days", 3) or 3)])[0] or 3)
+        try:
+            win_days = max(0, min(15, int(qs.get("window", [str(pcfg.get("on_this_day_window_days", 3) or 3)])[0] or 3)))
+        except ValueError:
+            win_days = 3
         client_id = (
             qs.get("client", [None])[0]
             or self.headers.get("X-FramePad-Client")
@@ -1387,6 +1484,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             non_scenic_set=ns_set,
             non_scenic_keywords=ns_kws,
             fav_only_set=fav_set if fav_only else None,
+            allow_scenic_set=allow_scenic,
         )
         filtered_videos = filter_catalog_entries(
             videos,
@@ -1408,7 +1506,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             sampled_v = filtered_videos[:v_target]
             p_progress = f"{len(sampled_p)}/{len(filtered_items)}"
         else:
-            filt_sig = f"{q_filter}|{mmdd_filter}|{loc_filter}|{ym_filter}|{'fav' if fav_only else 'all'}|{'ns0' if filter_ns else 'ns1'}"
+            filt_sig = f"{q_filter}|{mmdd_filter}|{loc_filter}|{ym_filter}|{'fav' if fav_only else 'all'}|{'ns0' if filter_ns else 'ns1'}|{'hid1' if include_hidden else 'hid0'}|{'cb1' if collapse_b else 'cb0'}"
             sampled_p, p_cursor, p_total = deal_shuffle_deck(filtered_items, p_target, f"{client_id}|p|{filt_sig}")
             sampled_v, _, _ = deal_shuffle_deck(filtered_videos, v_target, f"{client_id}|v|{filt_sig}")
             if p_total > 0:
@@ -1539,8 +1637,14 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             loc_q = qs.get("loc", [""])[0]
             q_q = qs.get("q", [""])[0]
             fav_q = qs.get("fav", ["0"])[0] == "1"
-            offset = max(0, int(qs.get("offset", ["0"])[0] or 0))
-            lim = max(1, min(120, int(qs.get("limit", ["60"])[0] or 60)))
+            try:
+                offset = max(0, int(qs.get("offset", ["0"])[0] or 0))
+            except ValueError:
+                offset = 0
+            try:
+                lim = max(1, min(120, int(qs.get("limit", ["60"])[0] or 60)))
+            except ValueError:
+                lim = 60
             fav_set, hidden_set, allow_scenic, captions = _load_shared_state_maps()
             ns_set = _load_non_scenic_set(allow_scenic) if bool(pcfg.get("filter_non_scenic", True)) else None
             ns_kws = (pcfg.get("non_scenic_keywords") or []) if ns_set is not None else []
@@ -1553,6 +1657,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 non_scenic_set=ns_set,
                 non_scenic_keywords=ns_kws,
                 fav_only_set=fav_set if fav_q else None,
+                allow_scenic_set=allow_scenic,
             )
             page_rels = filtered[offset:offset + lim]
             norm_page = [rel if rel.startswith("media") else "media/" + rel.lstrip("/") for rel in page_rels]
@@ -1574,11 +1679,13 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 try:
                     with closing(_geo_db()) as conn:
                         rows = conn.execute(
-                            "SELECT rel_path, non_scenic_reason FROM file_meta_cache WHERE non_scenic = 1 AND rel_path != '' ORDER BY updated_at DESC LIMIT 80"
+                            "SELECT rel_path, non_scenic_reason FROM file_meta_cache WHERE non_scenic = 1 AND rel_path != '' ORDER BY updated_at DESC LIMIT 400"
                         ).fetchall()
                         for rp, rsn in rows:
                             if rp not in allow_scenic:
                                 flagged.append({"rel": rp, "reason": rsn or "非摄影图"})
+                                if len(flagged) >= 80:
+                                    break
                 except Exception:
                     pass
             proto, host, prefix = self._base_prefix()
@@ -1586,6 +1693,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 r = rn if (rn.startswith("media") or rn.startswith("video")) else "media/" + rn.lstrip("/")
                 return f"{proto}://{host}{prefix}/thumb/{quote(r, safe='/')}"
             pin = _get_active_pin(client_id)
+            if pin and not pin.get("mediaUrl") and pin.get("mediaRel"):
+                use_t = bool(pcfg.get("thumb_enabled", True))
+                rn = pin["mediaRel"].lstrip("/")
+                pin["mediaUrl"] = f"{proto}://{host}{prefix}{'/thumb/' if use_t else '/'}{quote(rn, safe='/')}"
             self._send_json({
                 "ok": True,
                 "favorites": sorted(fav_set),
@@ -1611,9 +1722,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         elif path.startswith(f"{web_prefix}/bgm/"):
             bgm_rel = path[len(f"{web_prefix}/bgm/"):]
         if bgm_rel is not None:
-            parts = bgm_rel.split("/", 1)
             tracks = _list_bgm_tracks(pcfg)
-            matched = next((t for t in tracks if t["rel"] == bgm_rel), None)
+            norm_req = unquote(bgm_rel).lstrip("/")
+            matched = next((t for t in tracks if t["rel"] == bgm_rel or unquote(t["rel"]).lstrip("/") == norm_req), None)
             if not matched or not os.path.isfile(matched["path"]):
                 self.send_response(404)
                 self.end_headers()
@@ -1621,12 +1732,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             ctype, _ = mimetypes.guess_type(matched["path"])
             with open(matched["path"], "rb") as f:
                 data = f.read()
-            self.send_response(200)
-            self.send_header("Content-Type", ctype or "audio/mpeg")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_range_bytes(data, ctype or "audio/mpeg", "public, max-age=86400")
             return
 
         motion_rel = None
@@ -1641,12 +1747,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 self.send_response(404)
                 self.end_headers()
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(len(mp4_bytes)))
-            self.send_header("Cache-Control", "public, max-age=604800")
-            self.end_headers()
-            self.wfile.write(mp4_bytes)
+            self._send_range_bytes(mp4_bytes, "video/mp4", "public, max-age=604800")
             return
 
         if path in ("/feed", f"{web_prefix}/feed"):
@@ -1746,20 +1847,33 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     ext = ".jpg"
                 stem = re.sub(r"[^A-Za-z0-9_\u4e00-\u9fff-]", "_", os.path.splitext(orig_name)[0])[:48] or "photo"
                 roots = [str(r).rstrip("/") for r in pcfg.get("roots", ["/media/photo"]) if str(r).strip()]
-                root0 = roots[0] if roots else "/media/photo"
-                subdir = str(pcfg.get("upload_subdir") or "家庭快传").strip("/")
+                root0 = os.path.realpath(roots[0] if roots else "/media/photo")
+                raw_sub = str(pcfg.get("upload_subdir") or "家庭快传").replace("/", "").replace("\\", "").strip().lstrip(".")
+                subdir = "家庭快传" if raw_sub in ("", ".", "..") or ".." in raw_sub else raw_sub
                 ym_dir = datetime.datetime.now().strftime("%Y-%m")
-                dst_dir = os.path.join(root0, subdir, ym_dir)
+                dst_dir = os.path.realpath(os.path.join(root0, subdir, ym_dir))
+                if not dst_dir.startswith(root0 + os.sep):
+                    raise ValueError("非法上传子目录")
                 os.makedirs(dst_dir, exist_ok=True)
                 fname = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{stem}{ext}"
                 dst_path = os.path.join(dst_dir, fname)
                 with open(dst_path, "wb") as f:
                     f.write(img_bytes)
+                try:
+                    with Image.open(dst_path) as chk_img:
+                        chk_img.verify()
+                except Exception as img_exc:
+                    try:
+                        os.remove(dst_path)
+                    except OSError:
+                        pass
+                    raise ValueError(f"上传文件不是有效图片: {img_exc}") from img_exc
 
                 rel_posix = os.path.relpath(dst_path, root0).replace(os.sep, "/")
                 rel_entry = f"media/{quote(rel_posix, safe='/')}"
-                with open(CATALOG_PATH, "a", encoding="utf-8") as cf:
-                    cf.write(rel_entry + "\n")
+                with _GEO_LOCK:
+                    with open(CATALOG_PATH, "a", encoding="utf-8") as cf:
+                        cf.write(rel_entry + "\n")
                 extract_media_metadata(rel_entry, pcfg)
                 get_or_build_thumb(rel_entry, pcfg)
 
@@ -1771,11 +1885,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 rn = unquote(rel_entry).lstrip("/")
                 with _GEO_LOCK:
                     with closing(_geo_db()) as conn:
-                        if cap:
-                            conn.execute(
-                                "INSERT OR REPLACE INTO shared_photo_state(rel_key, is_favorite, is_hidden, allow_scenic, caption, updated_by, updated_at) VALUES (?, 1, 0, 1, ?, ?, ?)",
-                                (rn, cap, sender, now),
-                            )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO shared_photo_state(rel_key, is_favorite, is_hidden, allow_scenic, caption, updated_by, updated_at) VALUES (?, ?, 0, 1, ?, ?, ?)",
+                            (rn, 1 if cap else 0, cap, sender, now),
+                        )
                         if pin_to and pin_to != "none":
                             conn.execute(
                                 "INSERT OR REPLACE INTO pinned_frame(target_client, media_rel, media_url, caption, sender, expires_at) VALUES (?, ?, '', ?, ?, ?)",

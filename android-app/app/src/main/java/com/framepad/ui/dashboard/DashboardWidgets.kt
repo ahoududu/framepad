@@ -249,8 +249,8 @@ internal fun FloatingOverlayLayer(
       .fillMaxSize()
       .padding(horizontal = 16.dp, vertical = 14.dp)
   ) {
-    val maxCornerWidth = (maxWidth * 0.38f * cardScale).coerceIn(170.dp, (maxWidth * 0.47f).coerceAtLeast(170.dp))
-    val maxCornerHeight = (maxHeight * 0.46f * cardScale).coerceIn(140.dp, (maxHeight * 0.48f).coerceAtLeast(140.dp))
+    val maxCornerWidth = (maxWidth * 0.38f * cardScale).coerceIn(140.dp, (maxWidth * 0.45f).coerceAtLeast(140.dp))
+    val maxCornerHeight = (maxHeight * 0.42f * cardScale).coerceIn(120.dp, (maxHeight * 0.44f).coerceAtLeast(120.dp))
 
     FloatingAnchorSlot(
       anchor = FloatingAnchor.TOP_LEFT,
@@ -1048,11 +1048,21 @@ private fun CalendarAgendaWidget(
                   }
                 }
                 TextButton(onClick = {
+                  val cleanTitle = quickTitle.trim()
+                  if (cleanTitle.isEmpty()) {
+                    val targetId = editingEventId
+                    if (targetId != null) {
+                      onEditEvent(targetId, "", selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
+                    } else {
+                      onAddEvent("", selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
+                    }
+                    return@TextButton
+                  }
                   val targetId = editingEventId
                   if (targetId != null) {
-                    onEditEvent(targetId, quickTitle, selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
+                    onEditEvent(targetId, cleanTitle, selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
                   } else {
-                    onAddEvent(quickTitle, selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
+                    onAddEvent(cleanTitle, selectedDate.toString(), quickTime.ifBlank { "全天" }, quickRepeatRule)
                   }
                   editingEventId = null
                   quickTitle = ""

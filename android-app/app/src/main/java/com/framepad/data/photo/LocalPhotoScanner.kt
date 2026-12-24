@@ -126,7 +126,11 @@ object LocalPhotoScanner {
       listOfNotNull(city.takeIf { it.isNotBlank() }, district.takeIf { it.isNotBlank() && it != city })
         .joinToString(" · ")
     }.getOrDefault("")
-    if (resolved.isNotBlank()) geoCache[key] = resolved
+    if (resolved.isNotBlank() || !Geocoder.isPresent()) {
+      geoCache[key] = resolved
+    } else {
+      geoCache.putIfAbsent(key, "")
+    }
     return resolved.ifBlank { null }
   }
 }

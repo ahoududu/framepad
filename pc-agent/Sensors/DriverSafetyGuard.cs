@@ -14,8 +14,9 @@ public static class DriverSafetyGuard
     private static readonly string[] VmKeywords =
     {
         "qemu", "kvm", "red hat", "vmware", "virtualbox", "vbox",
-        "innotek", "bochs", "xen", "parallels", "virtual machine", "hvm domu",
-        "amazon", "ec2", "google", "alibaba", "tencent", "nutanix", "bhyve", "openstack", "hyper-v"
+        "innotek", "bochs", "xen hvm", "xenhvm", "hvm domu", "parallels",
+        "virtual machine", "amazon ec2", "ec2", "google compute", "alibaba cloud",
+        "tencent cloud", "nutanix", "bhyve", "openstack", "hyper-v"
     };
 
     private static string StateDir
@@ -161,11 +162,16 @@ public static class DriverSafetyGuard
         };
         try
         {
-            RtlGetVersion(ref info);
+            var status = RtlGetVersion(ref info);
+            if (status != 0 || info.wProductType == 0)
+            {
+                // Fail-closed to Server safe mode when OS product type cannot be positively identified
+                info.wProductType = 3;
+            }
         }
         catch
         {
-            info.wProductType = 1;
+            info.wProductType = 3;
         }
         return info;
     }

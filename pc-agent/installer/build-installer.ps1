@@ -13,7 +13,8 @@ $DistDir = Join-Path $PcAgentDir "dist\win-x64"
 $IssPath = Join-Path $InstallerDir "FramePad-PcAgent.iss"
 
 $cleanVer = ($Version -replace '^v', '') -replace '[^0-9\.].*$', ''
-if (-not $cleanVer) { $cleanVer = "1.0.0" }
+$cleanVer = $cleanVer.Trim('.')
+if (-not ($cleanVer -match '^\d+(?:\.\d+){0,3}$')) { $cleanVer = "1.0.0" }
 
 $fvParts = @($cleanVer.Split('.') | Where-Object { $_ -ne '' })
 while ($fvParts.Count -lt 4) { $fvParts += "0" }
@@ -55,7 +56,10 @@ function Test-IsccCompatible([string]$ExePath) {
     if ($ExePath -like "*\.tools\Tools.InnoSetup\*") { return $true }
     try {
         $verRaw = ((Get-Item $ExePath).VersionInfo.ProductVersion -replace '[^0-9\.].*$', '').Trim('.')
-        if ($verRaw -and $verRaw -ne "0.0.0.0" -and ([version]$verRaw -lt [version]"6.3")) { return $false }
+        if ($verRaw -and $verRaw -ne "0.0.0.0") {
+            $parsedVer = if ($verRaw -notmatch '\.') { [version]"$verRaw.0" } else { [version]$verRaw }
+            if ($parsedVer -lt [version]"6.3") { return $false }
+        }
     } catch {}
     return $true
 }
@@ -81,8 +85,9 @@ $iscc = Find-Iscc
 if (-not $iscc) {
     Write-Host "[framepad-installer] 未检测到本地 Inno Setup，正在从 NuGet 获取 Tools.InnoSetup..."
     $toolRoot = Join-Path $InstallerDir ".tools\Tools.InnoSetup"
+    $nupkg = Join-Path $env:TEMP "tools.innosetup.7.1.1.$PID.zip"
+    if (Test-Path $toolRoot) { Remove-Item $toolRoot -Recurse -Force -ErrorAction SilentlyContinue }
     New-Item -ItemType Directory -Force -Path $toolRoot | Out-Null
-    $nupkg = Join-Path $env:TEMP "tools.innosetup.7.1.1.zip"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/tools.innosetup/7.1.1/tools.innosetup.7.1.1.nupkg" -OutFile $nupkg -UseBasicParsing
     Expand-Archive -Path $nupkg -DestinationPath $toolRoot -Force

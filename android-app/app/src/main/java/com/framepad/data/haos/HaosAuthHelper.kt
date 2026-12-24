@@ -26,7 +26,12 @@ object HaosAuthHelper {
   fun normalizeHttpBase(rawUrl: String): String {
     val clean = rawUrl.trim().trimEnd('/')
     if (clean.isEmpty()) return ""
-    return if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) clean else "http://$clean"
+    return when {
+      clean.startsWith("http://", true) || clean.startsWith("https://", true) -> clean
+      clean.startsWith("ws://", true) -> "http://${clean.drop(5)}"
+      clean.startsWith("wss://", true) -> "https://${clean.drop(6)}"
+      else -> "http://$clean"
+    }
   }
 
   /**
@@ -96,9 +101,10 @@ object HaosAuthHelper {
       }
 
       // 4. Mint long-lived access token via WebSocket
-      val wsUrl = base
+      val wsBase = base
         .replaceFirst("https://", "wss://", ignoreCase = true)
-        .replaceFirst("http://", "ws://", ignoreCase = true) + "/api/websocket"
+        .replaceFirst("http://", "ws://", ignoreCase = true)
+      val wsUrl = if (wsBase.endsWith("/api/websocket")) wsBase else "$wsBase/api/websocket"
       val deferred = CompletableDeferred<String>()
       val safeClientName = json.encodeToString("${clientName.trim()}-${System.currentTimeMillis() % 10000}")
       val ws = client.newWebSocket(

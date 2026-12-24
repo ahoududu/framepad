@@ -215,11 +215,17 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private var lastRainWinAlertMs: Long = 0L
   private var doorbellAutoCloseJob: Job? = null
   private var ruleCountdownJob: Job? = null
+  private var timelineJob: Job? = null
   private val prevWatchedEntityStates = ConcurrentHashMap<String, String>()
   private val lastRuleFiredMs = ConcurrentHashMap<String, Long>()
   private var bgmMediaPlayer: MediaPlayer? = null
   private var activeBgmUrl: String = ""
   private var bgmTracksLoadedForSource: String = ""
+  private var bgmLastAttemptMs: Long = 0L
+  private var failedBgmUrl: String = ""
+  private var failedBgmAtMs: Long = 0L
+  private var lastServerFavs: Set<String>? = null
+  private var lastServerHidden: Set<String>? = null
   private val photoOccupancyTracker = PhotoOccupancyPauseTracker()
   private var lastWelcomeOnThisDayDate: String = ""
   private var lastSeenPinKey: String = ""
@@ -687,14 +693,26 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         if (elapsedMs >= limitMs) {
           elapsedMs = 0L
           val total = cur.photoLibrary.items.size
-          val nextIdx = (cur.photoIndex + 1) % total
-          if (nextIdx == 0 && total >= 20 && cfg.photoSortOrder == PhotoSortOrder.SHUFFLE &&
+          val curItem = cur.currentPhoto
+          val next1 = cur.photoLibrary.items.getOrNull((cur.photoIndex + 1) % total)
+          val next2 = cur.photoLibrary.items.getOrNull((cur.photoIndex + 2) % total)
+          val isDual = cfg.photoAutoCollage && total > 2 &&
+            curItem?.mediaType == MediaType.IMAGE && curItem.isPortrait &&
+            next1?.mediaType == MediaType.IMAGE && next1.isPortrait
+          val isTriple = isDual && total > 3 &&
+            next2?.mediaType == MediaType.IMAGE && next2.isPortrait &&
+            curItem != null && curItem.capturedAt.length >= 10 && next2.capturedAt.startsWith(curItem.capturedAt.take(10))
+          val step = if (isTriple) 3 else if (isDual) 2 else 1
+          val nextRaw = cur.photoIndex + step
+          val nextIdx = nextRaw % total
+          if (nextRaw >= total && total >= 20 && cfg.photoSortOrder == PhotoSortOrder.SHUFFLE &&
             cfg.photoProtocol in setOf(PhotoProtocol.HTTP_INDEX, PhotoProtocol.IMMICH)
           ) {
             loadNextPhotoBatch(silent = true)
           } else {
             _uiState.update { it.copy(photoIndex = nextIdx) }
             recordPhotoShown(_uiState.value.currentPhoto?.url)
+            scheduleMetaPrefetch()
             evaluateBgmPlayback()
           }
         }
@@ -739,11 +757,20 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           }
           recordPhotoShown(_uiState.value.currentPhoto?.url)
           scheduleMetaPrefetch()
+          evaluateBgmPlayback()
           if (!silent) {
             showFeedback("🎲 已切至全新一批媒体（${enrichedLib.items.size} 项）")
           }
-        } else if (!silent) {
-          showFeedback("未能获取下一批媒体，将继续当前轮播")
+        } else {
+          if (silent) {
+            _uiState.update { cur ->
+              if (cur.photoLibrary.items.isEmpty()) cur else cur.copy(photoIndex = 0)
+            }
+            recordPhotoShown(_uiState.value.currentPhoto?.url)
+            evaluateBgmPlayback()
+          } else {
+            showFeedback("未能获取下一批媒体，将继续当前轮播")
+          }
         }
       } finally {
         isRollingNextBatch = false
@@ -785,11 +812,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val nowMs = System.currentTimeMillis()
     if (nowMs - lastBatteryActionMs < 60_000L) return
 
-    val switchOn = haos.chargerSwitchState?.equals("on", ignoreCase = true)
-    if (pct <= cfg.batteryMinPct && switchOn == false) {
+    val rawSw = haos.chargerSwitchState?.trim()?.lowercase() ?: return
+    if (rawSw == "unavailable" || rawSw == "unknown") return
+    val switchOn = rawSw == "on"
+    if (pct <= cfg.batteryMinPct && !switchOn) {
       haosClient.callService(cfg.haosChargerSwitchId, "switch", "turn_on")
       lastBatteryActionMs = nowMs
-    } else if (pct >= cfg.batteryMaxPct && switchOn == true) {
+    } else if (pct >= cfg.batteryMaxPct && switchOn) {
       haosClient.callService(cfg.haosChargerSwitchId, "switch", "turn_off")
       lastBatteryActionMs = nowMs
     }
@@ -1079,6 +1108,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         val body = """{"rel":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cur.url)},"hidden":true,"client":${kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.serializer<String>(), cid)}}"""
         photoClient.postSharedState(st.config.photoSourceUrl, body, buildPhotoAuthHeaders(st.config))
       }
+      evaluateBgmPlayback()
       showFeedback("已屏蔽：${cur.title}（共屏蔽 $count 项）")
     }
   }
@@ -1615,8 +1645,12 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   fun loadBgmPlaylist() {
     val cfg = _uiState.value.config
     if (cfg.photoSourceUrl.isBlank()) return
+    bgmLastAttemptMs = System.currentTimeMillis()
     viewModelScope.launch {
       val tracks = photoClient.fetchBgmTracks(cfg.photoSourceUrl, buildPhotoAuthHeaders(cfg))
+      if (tracks.isNotEmpty()) {
+        bgmTracksLoadedForSource = cfg.photoSourceUrl
+      }
       _uiState.update { it.copy(bgmTracks = tracks) }
       evaluateBgmPlayback()
     }
@@ -1632,7 +1666,8 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     val cfg = _uiState.value.config
     if (cfg.photoSourceUrl.isBlank() || cfg.photoProtocol != PhotoProtocol.HTTP_INDEX) return
     val headers = buildPhotoAuthHeaders(cfg)
-    viewModelScope.launch {
+    timelineJob?.cancel()
+    timelineJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoadingTimeline = true) }
       val storiesDef = async { photoClient.fetchStories(cfg.photoSourceUrl, headers) }
       val tlDef = async { photoClient.fetchTimeline(cfg.photoSourceUrl, ym, q, loc, favOnly, offset, 60, headers) }
@@ -1731,13 +1766,32 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   private suspend fun syncPhotoSharedStateFromServer(cfg: FramePadConfig) {
     val shared = photoClient.fetchSharedState(cfg.photoSourceUrl, resolvePhotoClientId(cfg), buildPhotoAuthHeaders(cfg)) ?: return
     val serverFavs = shared.favoriteUrls.toSet()
-    val mergedFavs = decodeUrlSet(cfg.photoFavoritesJson) + serverFavs
-    val mergedHidden = decodeUrlSet(cfg.photoHiddenUrlsJson) + shared.hiddenUrls.toSet()
-    if (mergedFavs.size != decodeUrlSet(cfg.photoFavoritesJson).size || mergedHidden.size != decodeUrlSet(cfg.photoHiddenUrlsJson).size) {
+    val serverHidden = shared.hiddenUrls.toSet()
+    val localFavs = decodeUrlSet(cfg.photoFavoritesJson)
+    val localHidden = decodeUrlSet(cfg.photoHiddenUrlsJson)
+    val prevServerFavs = lastServerFavs
+    val prevServerHidden = lastServerHidden
+    val mergedFavs = if (prevServerFavs == null) {
+      localFavs + serverFavs
+    } else {
+      (localFavs - (prevServerFavs - serverFavs)) + (serverFavs - prevServerFavs)
+    }
+    val mergedHidden = if (prevServerHidden == null) {
+      localHidden + serverHidden
+    } else {
+      (localHidden - (prevServerHidden - serverHidden)) + (serverHidden - prevServerHidden)
+    }
+    lastServerFavs = serverFavs
+    lastServerHidden = serverHidden
+    if (mergedFavs != localFavs || mergedHidden != localHidden) {
       settingsRepo.updateConfig { latest ->
+        val curFavs = decodeUrlSet(latest.photoFavoritesJson)
+        val curHidden = decodeUrlSet(latest.photoHiddenUrlsJson)
+        val nextFavs = if (prevServerFavs == null) curFavs + serverFavs else (curFavs - (prevServerFavs - serverFavs)) + (serverFavs - prevServerFavs)
+        val nextHidden = if (prevServerHidden == null) curHidden + serverHidden else (curHidden - (prevServerHidden - serverHidden)) + (serverHidden - prevServerHidden)
         latest.copy(
-          photoFavoritesJson = json.encodeToString(mergedFavs.toList()),
-          photoHiddenUrlsJson = json.encodeToString(mergedHidden.toList())
+          photoFavoritesJson = json.encodeToString(nextFavs.toList()),
+          photoHiddenUrlsJson = json.encodeToString(nextHidden.toList())
         )
       }
     }
@@ -1780,8 +1834,10 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       return
     }
     if (targetUrl.isBlank()) {
-      if (cfg.photoSourceUrl.isNotBlank() && bgmTracksLoadedForSource != cfg.photoSourceUrl) {
-        bgmTracksLoadedForSource = cfg.photoSourceUrl
+      val nowMs = System.currentTimeMillis()
+      if (cfg.photoSourceUrl.isNotBlank() &&
+        (bgmTracksLoadedForSource != cfg.photoSourceUrl && nowMs - bgmLastAttemptMs >= 30_000L)
+      ) {
         loadBgmPlaylist()
       }
       return
@@ -1801,27 +1857,50 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       return
     }
     if (shouldDuckOrPause) return
+    val nowMs = System.currentTimeMillis()
+    if (targetUrl == failedBgmUrl && nowMs - failedBgmAtMs < 60_000L) return
     stopBgmPlayer()
     activeBgmUrl = targetUrl
     runCatching {
       val mp = MediaPlayer().apply {
         isLooping = true
-        setDataSource(targetUrl)
+        val headers = st.bgmTracks.firstOrNull { it.url == targetUrl }?.headers
+          ?: buildPhotoAuthHeaders(cfg)
+        if (headers.isNotEmpty() && targetUrl.startsWith("http", ignoreCase = true)) {
+          setDataSource(getApplication(), android.net.Uri.parse(targetUrl), headers)
+        } else {
+          setDataSource(targetUrl)
+        }
         setOnPreparedListener { ready ->
           if (bgmMediaPlayer === ready) {
-            ready.setVolume(vol, vol)
-            ready.start()
+            val latestSt = _uiState.value
+            val latestCfg = latestSt.config
+            val latestMuteOrPause = !latestCfg.photoBgmEnabled ||
+              latestSt.nightClockMode ||
+              latestSt.isPhotoEffectivelyPaused ||
+              (latestSt.currentPhoto?.mediaType == MediaType.VIDEO && !latestCfg.photoVideoMuted)
+            val latestVol = if (latestMuteOrPause) 0f else (latestCfg.photoBgmVolumePct.coerceIn(0, 100) / 100f)
+            ready.setVolume(latestVol, latestVol)
+            if (!latestMuteOrPause) {
+              ready.start()
+            }
           } else {
             runCatching { ready.release() }
           }
         }
         setOnErrorListener { _, _, _ ->
+          failedBgmUrl = targetUrl
+          failedBgmAtMs = System.currentTimeMillis()
           stopBgmPlayer()
           true
         }
         prepareAsync()
       }
       bgmMediaPlayer = mp
+    }.onFailure {
+      failedBgmUrl = targetUrl
+      failedBgmAtMs = System.currentTimeMillis()
+      stopBgmPlayer()
     }
   }
 
@@ -1867,75 +1946,79 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       prevDoorbellTriggered = doorNow
     }
 
-    if (!cfg.haosProactiveAlerts) return
-    val aps = d.appliances ?: return
-    val items = aps.items
+    if (cfg.haosProactiveAlerts) {
+      d.appliances?.let { aps ->
+        val items = aps.items
 
-    // Washer finished
-    val washer = items.firstOrNull { it.category == "washer" }
-    if (washer != null) {
-      val curW = washer.rawState
-      val prevW = prevWasherState
-      prevWasherState = curW
-      val runningSet = setOf("washing", "rinsing", "spinning", "drying", "busy", "running")
-      val doneSet = setOf("idle", "standby", "off", "finish", "finished")
-      if (prevW in runningSet && curW in doneSet) {
-        triggerHomeAlert(
-          title = "🧺 洗衣机已洗涤完成",
-          detail = "请及时晾晒衣物",
-          severity = "info",
-          speakWith = d.speakers.take(1).map { it.entityId }
-        )
+        // Washer finished
+        val washer = items.firstOrNull { it.category == "washer" }
+        if (washer != null) {
+          val curW = washer.rawState
+          val prevW = prevWasherState
+          prevWasherState = curW
+          val runningSet = setOf("washing", "rinsing", "spinning", "drying", "busy", "running")
+          val doneSet = setOf("idle", "standby", "off", "finish", "finished")
+          if (prevW in runningSet && curW in doneSet) {
+            triggerHomeAlert(
+              title = "🧺 洗衣机已洗涤完成",
+              detail = "请及时晾晒衣物",
+              severity = "info",
+              speakWith = d.speakers.take(1).map { it.entityId }
+            )
+          }
+        }
+
+        // Bambu A1 Printer finished
+        val printer = items.firstOrNull { it.category == "printer" }
+        if (printer != null) {
+          val curP = printer.rawState
+          val prevP = prevPrinterState
+          prevPrinterState = curP
+          if (prevP in setOf("running", "printing") && curP in setOf("finish", "finished", "idle")) {
+            triggerHomeAlert(
+              title = "🖨 拓竹 A1 3D 打印已完成",
+              detail = printer.detailText.ifBlank { "请取下模型件" },
+              severity = "info",
+              speakWith = d.speakers.take(1).map { it.entityId }
+            )
+          }
+        }
+
+        // UPS switched to battery
+        val ups = items.firstOrNull { it.category == "ups" }
+        if (ups != null) {
+          val curU = ups.rawState
+          val prevU = prevUpsState
+          prevUpsState = curU
+          if (prevU == "online" && curU == "on_battery") {
+            triggerHomeAlert(
+              title = "⚡ 停电告警：NAS UPS 电池供电中",
+              detail = ups.detailText,
+              severity = "urgent",
+              speakWith = emptyList()
+            )
+          }
+        }
+
+        // Rain + Open Window cross-check (cooldown 10 min)
+        if (aps.rainDetected && aps.openWindowsCount > 0) {
+          val now = System.currentTimeMillis()
+          if (now - lastRainWinAlertMs >= 600_000L) {
+            lastRainWinAlertMs = now
+            triggerHomeAlert(
+              title = "🌧 户外下雨且有 ${aps.openWindowsCount} 扇窗户未关",
+              detail = "请及时关闭阳台或房间窗户防止潲雨",
+              severity = "warn",
+              speakWith = d.speakers.take(1).map { it.entityId }
+            )
+          }
+        }
       }
     }
 
-    // Bambu A1 Printer finished
-    val printer = items.firstOrNull { it.category == "printer" }
-    if (printer != null) {
-      val curP = printer.rawState
-      val prevP = prevPrinterState
-      prevPrinterState = curP
-      if (prevP in setOf("running", "printing") && curP in setOf("finish", "finished", "idle")) {
-        triggerHomeAlert(
-          title = "🖨 拓竹 A1 3D 打印已完成",
-          detail = printer.detailText.ifBlank { "请取下模型件" },
-          severity = "info",
-          speakWith = d.speakers.take(1).map { it.entityId }
-        )
-      }
-    }
-
-    // UPS switched to battery
-    val ups = items.firstOrNull { it.category == "ups" }
-    if (ups != null) {
-      val curU = ups.rawState
-      val prevU = prevUpsState
-      prevUpsState = curU
-      if (prevU == "online" && curU == "on_battery") {
-        triggerHomeAlert(
-          title = "⚡ 停电告警：NAS UPS 电池供电中",
-          detail = ups.detailText,
-          severity = "urgent",
-          speakWith = emptyList()
-        )
-      }
-    }
-
-    // Rain + Open Window cross-check (cooldown 10 min)
-    if (aps.rainDetected && aps.openWindowsCount > 0) {
-      val now = System.currentTimeMillis()
-      if (now - lastRainWinAlertMs >= 600_000L) {
-        lastRainWinAlertMs = now
-        triggerHomeAlert(
-          title = "🌧 户外下雨且有 ${aps.openWindowsCount} 扇窗户未关",
-          detail = "请及时关闭阳台或房间窗户防止潲雨",
-          severity = "warn",
-          speakWith = d.speakers.take(1).map { it.entityId }
-        )
-      }
-    }
-
-    if (d.waterLeakAlerts.isNotEmpty()) {
+    if (d.waterLeakAlerts.isEmpty()) {
+      prevWatchedEntityStates.remove("_water_leak_hash")
+    } else {
       val now = System.currentTimeMillis()
       val prevLeak = prevWatchedEntityStates["_water_leak_hash"]
       val curHash = d.waterLeakAlerts.joinToString(",")
@@ -1992,28 +2075,27 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   internal fun evaluateRuleCondition(rule: ApplianceAutomationRule, prevVal: String?, curVal: String): Boolean {
-    if (curVal == prevVal) return false
+    if (prevVal == null || curVal == prevVal) return false
     return when (rule.triggerType) {
       "state_match" -> {
         val target = rule.triggerValue.trim()
         val hit = target.isBlank() || curVal.equals(target, ignoreCase = true)
-        hit && (prevVal == null || !prevVal.equals(target, ignoreCase = true))
+        hit && !prevVal.equals(target, ignoreCase = true)
       }
       "state_become_idle" -> {
-        if (prevVal == null) return false
         val runSet = setOf("on", "washing", "rinsing", "rinse", "spinning", "spin", "drying", "busy", "running", "cooking")
         val idleSet = setOf("off", "idle", "standby", "finish", "finished", "close")
         prevVal.lowercase() in runSet && curVal.lowercase() in idleSet
       }
       "numeric_gte" -> {
         val thresh = rule.triggerValue.toDoubleOrNull()
-        val prevNum = prevVal?.toDoubleOrNull()
+        val prevNum = prevVal.toDoubleOrNull()
         val curNum = curVal.toDoubleOrNull()
         thresh != null && curNum != null && curNum >= thresh && (prevNum == null || prevNum < thresh)
       }
       "numeric_lte" -> {
         val thresh = rule.triggerValue.toDoubleOrNull()
-        val prevNum = prevVal?.toDoubleOrNull()
+        val prevNum = prevVal.toDoubleOrNull()
         val curNum = curVal.toDoubleOrNull()
         val positiveOk = !rule.requirePositive || (curNum != null && curNum > 0.0)
         positiveOk && thresh != null && curNum != null && curNum <= thresh && (prevNum == null || prevNum > thresh)
@@ -2083,13 +2165,13 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
   }
 
   fun toggleGuestLock(enabled: Boolean) {
-    updateConfig(_uiState.value.config.copy(guestLockEnabled = enabled))
+    mutateConfig { latest -> latest.copy(guestLockEnabled = enabled) }
     showFeedback(if (enabled) "已开启壁挂访客只读锁（隐藏高级设置与删除操作）" else "已解除壁挂访客只读锁")
   }
 
   fun updateUiScale(scale: Float) {
-    val clamped = scale.coerceIn(0.55f, 1.35f)
-    updateConfig(_uiState.value.config.copy(uiScale = clamped))
+    val clamped = if (scale.isFinite()) scale.coerceIn(0.55f, 1.35f) else 1.0f
+    mutateConfig { latest -> latest.copy(uiScale = clamped) }
   }
 
   fun startQuickTimer(minutes: Int, label: String) {
@@ -2256,9 +2338,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
           photoHiddenUrlsJson = latest.photoHiddenUrlsJson,
           photoFavoritesJson = latest.photoFavoritesJson,
           customEventsJson = latest.customEventsJson,
-          applianceRulesJson = updated.applianceRulesJson.ifBlank { latest.applianceRulesJson },
-          powerTopologyJson = updated.powerTopologyJson.ifBlank { latest.powerTopologyJson },
-          haosLearnedSchemaJson = updated.haosLearnedSchemaJson.ifBlank { latest.haosLearnedSchemaJson },
+          applianceRulesJson = latest.applianceRulesJson.ifBlank { updated.applianceRulesJson },
+          powerTopologyJson = latest.powerTopologyJson.ifBlank { updated.powerTopologyJson },
+          haosLearnedSchemaJson = latest.haosLearnedSchemaJson.ifBlank { updated.haosLearnedSchemaJson },
           configRevision = maxOf(latest.configRevision, updated.configRevision)
         )
       }
@@ -2297,7 +2379,11 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
       _uiState.update { it.copy(configServerUrl = null) }
     } else {
       val url = configWebServer.start(viewModelScope)
-      _uiState.update { it.copy(configServerUrl = url) }
+      if (url.isNotBlank()) {
+        _uiState.update { it.copy(configServerUrl = url) }
+      } else {
+        showFeedback("启动网页配参服务失败（18080 端口可能被占用）")
+      }
     }
   }
 
@@ -2386,10 +2472,14 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
               executeRemoteCommand(cmd.command)
             }
             resp.configUpdate?.let { remoteCfg ->
-              if (resp.serverRevision > curCfg.configRevision) {
-                settingsRepo.updateConfig { latest ->
+              var appliedNew = false
+              settingsRepo.updateConfig { latest ->
+                if (resp.serverRevision > latest.configRevision) {
+                  appliedNew = true
                   ServerSyncClient.mergeSyncedConfig(latest, remoteCfg, resp.serverRevision)
-                }
+                } else latest
+              }
+              if (appliedNew) {
                 showFeedback("已自动应用服务端下发的新配置 (v${resp.serverRevision})")
               }
             }
@@ -2443,6 +2533,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
     icsJob?.cancel()
     widgetRotateJob?.cancel()
     serverSyncJob?.cancel()
+    doorbellAutoCloseJob?.cancel()
+    ruleCountdownJob?.cancel()
+    timelineJob?.cancel()
     pcClient.stop()
     haosClient.stop()
     configWebServer.stop()

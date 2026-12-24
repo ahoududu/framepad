@@ -41,11 +41,14 @@ object BrightnessScheduler {
     val inEvening = hour in eveningStart until nightStart
     val inNight = !inDay && !inEvening
 
+    val dayPct = config.dayBrightnessPct.coerceIn(10, 100)
+    val evPct = config.eveningBrightnessPct.coerceIn(5, 80)
+    val nightPct = config.nightBrightnessPct.coerceIn(3, 50)
     val (fraction, label) = when {
       !autoScheduleEnabled -> -1f to "系统亮度"
-      inDay -> (config.dayBrightnessPct.coerceIn(10, 100) / 100f) to "日间 ${config.dayBrightnessPct}%"
-      inEvening -> (config.eveningBrightnessPct.coerceIn(5, 80) / 100f) to "护眼 ${config.eveningBrightnessPct}%"
-      else -> (config.nightBrightnessPct.coerceIn(3, 50) / 100f) to "夜间 ${config.nightBrightnessPct}%"
+      inDay -> (dayPct / 100f) to "日间 ${dayPct}%"
+      inEvening -> (evPct / 100f) to "护眼 ${evPct}%"
+      else -> (nightPct / 100f) to "夜间 ${nightPct}%"
     }
 
     val nightOrClockKeepAwake = config.autoNightClockMode || config.autoNightUnoccupiedMinutes > 0

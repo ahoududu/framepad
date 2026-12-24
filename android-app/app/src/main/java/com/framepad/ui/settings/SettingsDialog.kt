@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -115,57 +116,67 @@ fun SettingsDialog(
   onSave: (FramePadConfig) -> Unit,
   onDismiss: () -> Unit
 ) {
+  val formConfig = remember(config) {
+    config.copy(
+      photoHiddenUrlsJson = "",
+      photoFavoritesJson = "",
+      customEventsJson = "",
+      applianceRulesJson = "",
+      powerTopologyJson = "",
+      haosLearnedSchemaJson = ""
+    )
+  }
   var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
-  var pcHost by remember(config) { mutableStateOf(config.pcHost) }
-  var pcPort by remember(config) { mutableStateOf(config.pcPort.toString()) }
-  var pcMacAddress by remember(config) { mutableStateOf(config.pcMacAddress) }
-  var omvBaseUrl by remember(config) { mutableStateOf(config.omvBaseUrl) }
-  var omvWorkbenchUrl by remember(config) { mutableStateOf(config.omvWorkbenchUrl) }
-  var pollIntervalSec by remember(config) { mutableStateOf(config.pollIntervalSec.toString()) }
-  var pveBaseUrl by remember(config) { mutableStateOf(config.pveBaseUrl) }
-  var pveNode by remember(config) { mutableStateOf(config.pveNode) }
-  var pveToken by remember(config) { mutableStateOf(config.pveToken) }
-  var pveSelfSigned by remember(config) { mutableStateOf(config.pveTrustSelfSigned) }
-  var photoProtocol by remember(config) { mutableStateOf(config.photoProtocol) }
-  var photoSortOrder by remember(config) { mutableStateOf(config.photoSortOrder) }
-  var photoScaleMode by remember(config) { mutableStateOf(config.photoScaleMode) }
-  var photoSourceUrl by remember(config) { mutableStateOf(config.photoSourceUrl) }
-  var photoUsername by remember(config) { mutableStateOf(config.photoUsername) }
-  var photoPassword by remember(config) { mutableStateOf(config.photoPassword) }
-  var photoIntervalSec by remember(config) { mutableStateOf(config.photoIntervalSec.toString()) }
-  var photoIncludeVideos by remember(config) { mutableStateOf(config.photoIncludeVideos) }
-  var photoVideoMuted by remember(config) { mutableStateOf(config.photoVideoMuted) }
-  var photoVideoMaxSec by remember(config) { mutableStateOf(config.photoVideoMaxSec.toString()) }
-  var photoFilterText by remember(config) { mutableStateOf(config.photoFilterText) }
-  var photoAutoCollage by remember(config) { mutableStateOf(config.photoAutoCollage) }
-  var photoPlayMotion by remember(config) { mutableStateOf(config.photoPlayMotion) }
-  var photoTransitionStyle by remember(config) { mutableStateOf(config.photoTransitionStyle) }
-  var photoFrameStyle by remember(config) { mutableStateOf(config.photoFrameStyle) }
-  var photoAmbientPalette by remember(config) { mutableStateOf(config.photoAmbientPalette) }
-  var photoFilterNonScenic by remember(config) { mutableStateOf(config.photoFilterNonScenic) }
-  var photoCollapseBursts by remember(config) { mutableStateOf(config.photoCollapseBursts) }
-  var photoOnThisDayWindowDays by remember(config) { mutableStateOf(config.photoOnThisDayWindowDays.toString()) }
-  var photoGuestSafeMode by remember(config) { mutableStateOf(config.photoGuestSafeMode) }
-  var photoPauseWhenUnoccupied by remember(config) { mutableStateOf(config.photoPauseWhenUnoccupied) }
-  var photoWelcomeOnThisDay by remember(config) { mutableStateOf(config.photoWelcomeOnThisDay) }
-  var photoBgmEnabled by remember(config) { mutableStateOf(config.photoBgmEnabled) }
-  var photoBgmUrl by remember(config) { mutableStateOf(config.photoBgmUrl) }
-  var photoBgmVolumePct by remember(config) { mutableStateOf(config.photoBgmVolumePct.toString()) }
-  var photoSyncServerState by remember(config) { mutableStateOf(config.photoSyncServerState) }
-  var icsUrl by remember(config) { mutableStateOf(config.icsUrl) }
-  var calendarDefaultView by remember(config) { mutableStateOf(config.calendarDefaultView) }
-  var haosBaseUrl by remember(config) { mutableStateOf(config.haosBaseUrl) }
-  var haosToken by remember(config) { mutableStateOf(config.haosToken) }
-  var haosEntityIds by remember(config) { mutableStateOf(config.haosEntityIds) }
-  var haosTempEntityId by remember(config) { mutableStateOf(config.haosTempEntityId) }
-  var haosHumidityEntityId by remember(config) { mutableStateOf(config.haosHumidityEntityId) }
-  var haosOutdoorTempEntityId by remember(config) { mutableStateOf(config.haosOutdoorTempEntityId) }
-  var haosWeatherEntityId by remember(config) { mutableStateOf(config.haosWeatherEntityId) }
-  var haosOccupancyEntityId by remember(config) { mutableStateOf(config.haosOccupancyEntityId) }
-  var haosDoorbellEntityId by remember(config) { mutableStateOf(config.haosDoorbellEntityId) }
-  var haosProactiveAlerts by remember(config) { mutableStateOf(config.haosProactiveAlerts) }
-  var haosChargerSwitchId by remember(config) { mutableStateOf(config.haosChargerSwitchId) }
-  var haosFloorplanYaml by remember(config) { mutableStateOf(config.haosFloorplanYaml) }
+  var pcHost by remember(formConfig) { mutableStateOf(config.pcHost) }
+  var pcPort by remember(formConfig) { mutableStateOf(config.pcPort.toString()) }
+  var pcMacAddress by remember(formConfig) { mutableStateOf(config.pcMacAddress) }
+  var omvBaseUrl by remember(formConfig) { mutableStateOf(config.omvBaseUrl) }
+  var omvWorkbenchUrl by remember(formConfig) { mutableStateOf(config.omvWorkbenchUrl) }
+  var pollIntervalSec by remember(formConfig) { mutableStateOf(config.pollIntervalSec.toString()) }
+  var pveBaseUrl by remember(formConfig) { mutableStateOf(config.pveBaseUrl) }
+  var pveNode by remember(formConfig) { mutableStateOf(config.pveNode) }
+  var pveToken by remember(formConfig) { mutableStateOf(config.pveToken) }
+  var pveSelfSigned by remember(formConfig) { mutableStateOf(config.pveTrustSelfSigned) }
+  var photoProtocol by remember(formConfig) { mutableStateOf(config.photoProtocol) }
+  var photoSortOrder by remember(formConfig) { mutableStateOf(config.photoSortOrder) }
+  var photoScaleMode by remember(formConfig) { mutableStateOf(config.photoScaleMode) }
+  var photoSourceUrl by remember(formConfig) { mutableStateOf(config.photoSourceUrl) }
+  var photoUsername by remember(formConfig) { mutableStateOf(config.photoUsername) }
+  var photoPassword by remember(formConfig) { mutableStateOf(config.photoPassword) }
+  var photoIntervalSec by remember(formConfig) { mutableStateOf(config.photoIntervalSec.toString()) }
+  var photoIncludeVideos by remember(formConfig) { mutableStateOf(config.photoIncludeVideos) }
+  var photoVideoMuted by remember(formConfig) { mutableStateOf(config.photoVideoMuted) }
+  var photoVideoMaxSec by remember(formConfig) { mutableStateOf(config.photoVideoMaxSec.toString()) }
+  var photoFilterText by remember(formConfig) { mutableStateOf(config.photoFilterText) }
+  var photoAutoCollage by remember(formConfig) { mutableStateOf(config.photoAutoCollage) }
+  var photoPlayMotion by remember(formConfig) { mutableStateOf(config.photoPlayMotion) }
+  var photoTransitionStyle by remember(formConfig) { mutableStateOf(config.photoTransitionStyle) }
+  var photoFrameStyle by remember(formConfig) { mutableStateOf(config.photoFrameStyle) }
+  var photoAmbientPalette by remember(formConfig) { mutableStateOf(config.photoAmbientPalette) }
+  var photoFilterNonScenic by remember(formConfig) { mutableStateOf(config.photoFilterNonScenic) }
+  var photoCollapseBursts by remember(formConfig) { mutableStateOf(config.photoCollapseBursts) }
+  var photoOnThisDayWindowDays by remember(formConfig) { mutableStateOf(config.photoOnThisDayWindowDays.toString()) }
+  var photoGuestSafeMode by remember(formConfig) { mutableStateOf(config.photoGuestSafeMode) }
+  var photoPauseWhenUnoccupied by remember(formConfig) { mutableStateOf(config.photoPauseWhenUnoccupied) }
+  var photoWelcomeOnThisDay by remember(formConfig) { mutableStateOf(config.photoWelcomeOnThisDay) }
+  var photoBgmEnabled by remember(formConfig) { mutableStateOf(config.photoBgmEnabled) }
+  var photoBgmUrl by remember(formConfig) { mutableStateOf(config.photoBgmUrl) }
+  var photoBgmVolumePct by remember(formConfig) { mutableStateOf(config.photoBgmVolumePct.toString()) }
+  var photoSyncServerState by remember(formConfig) { mutableStateOf(config.photoSyncServerState) }
+  var icsUrl by remember(formConfig) { mutableStateOf(config.icsUrl) }
+  var calendarDefaultView by remember(formConfig) { mutableStateOf(config.calendarDefaultView) }
+  var haosBaseUrl by remember(formConfig) { mutableStateOf(config.haosBaseUrl) }
+  var haosToken by remember(formConfig) { mutableStateOf(config.haosToken) }
+  var haosEntityIds by remember(formConfig) { mutableStateOf(config.haosEntityIds) }
+  var haosTempEntityId by remember(formConfig) { mutableStateOf(config.haosTempEntityId) }
+  var haosHumidityEntityId by remember(formConfig) { mutableStateOf(config.haosHumidityEntityId) }
+  var haosOutdoorTempEntityId by remember(formConfig) { mutableStateOf(config.haosOutdoorTempEntityId) }
+  var haosWeatherEntityId by remember(formConfig) { mutableStateOf(config.haosWeatherEntityId) }
+  var haosOccupancyEntityId by remember(formConfig) { mutableStateOf(config.haosOccupancyEntityId) }
+  var haosDoorbellEntityId by remember(formConfig) { mutableStateOf(config.haosDoorbellEntityId) }
+  var haosProactiveAlerts by remember(formConfig) { mutableStateOf(config.haosProactiveAlerts) }
+  var haosChargerSwitchId by remember(formConfig) { mutableStateOf(config.haosChargerSwitchId) }
+  var haosFloorplanYaml by remember(formConfig) { mutableStateOf(config.haosFloorplanYaml) }
   var liveHaosOverview by remember { mutableStateOf(haosOverview) }
   androidx.compose.runtime.LaunchedEffect(haosOverview) {
     if (haosOverview != null) liveHaosOverview = haosOverview
@@ -177,58 +188,58 @@ fun SettingsDialog(
   var haosFetching by remember { mutableStateOf(false) }
   var haosFetchMsg by remember { mutableStateOf<String?>(null) }
   val uiScope = rememberCoroutineScope()
-  var autoBrightness by remember(config) { mutableStateOf(config.autoBrightnessSchedule) }
-  var autoNightClockMode by remember(config) { mutableStateOf(config.autoNightClockMode) }
-  var autoNightUnoccupiedMinutes by remember(config) { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
-  var dayStartHour by remember(config) { mutableStateOf(config.dayStartHour.toString()) }
-  var dayBrightnessPct by remember(config) { mutableStateOf(config.dayBrightnessPct.toString()) }
-  var eveningStartHour by remember(config) { mutableStateOf(config.eveningStartHour.toString()) }
-  var eveningBrightnessPct by remember(config) { mutableStateOf(config.eveningBrightnessPct.toString()) }
-  var nightStartHour by remember(config) { mutableStateOf(config.nightStartHour.toString()) }
-  var nightBrightnessPct by remember(config) { mutableStateOf(config.nightBrightnessPct.toString()) }
-  var batteryProtection by remember(config) { mutableStateOf(config.batteryProtectionEnabled) }
-  var batteryMinPct by remember(config) { mutableStateOf(config.batteryMinPct.toString()) }
-  var batteryMaxPct by remember(config) { mutableStateOf(config.batteryMaxPct.toString()) }
-  var keepScreenOn by remember(config) { mutableStateOf(config.keepScreenOn) }
-  var frameSplitRatio by remember(config) { mutableFloatStateOf(config.frameSplitRatio) }
-  var showCalendarCard by remember(config) { mutableStateOf(config.showCalendarCard) }
-  var showPcCard by remember(config) { mutableStateOf(config.showPcCard) }
-  var showPveCard by remember(config) { mutableStateOf(config.showPveCard) }
-  var showOmvCard by remember(config) { mutableStateOf(config.showOmvCard) }
-  var showSparklines by remember(config) { mutableStateOf(config.showSparklines) }
-  var cpuAlertThresholdPct by remember(config) { mutableStateOf(config.cpuAlertThresholdPct.toString()) }
-  var tempAlertThresholdC by remember(config) { mutableStateOf(config.tempAlertThresholdC.toString()) }
-  var diskAlertThresholdPct by remember(config) { mutableStateOf(config.diskAlertThresholdPct.toString()) }
+  var autoBrightness by remember(formConfig) { mutableStateOf(config.autoBrightnessSchedule) }
+  var autoNightClockMode by remember(formConfig) { mutableStateOf(config.autoNightClockMode) }
+  var autoNightUnoccupiedMinutes by remember(formConfig) { mutableStateOf(config.autoNightUnoccupiedMinutes.toString()) }
+  var dayStartHour by remember(formConfig) { mutableStateOf(config.dayStartHour.toString()) }
+  var dayBrightnessPct by remember(formConfig) { mutableStateOf(config.dayBrightnessPct.toString()) }
+  var eveningStartHour by remember(formConfig) { mutableStateOf(config.eveningStartHour.toString()) }
+  var eveningBrightnessPct by remember(formConfig) { mutableStateOf(config.eveningBrightnessPct.toString()) }
+  var nightStartHour by remember(formConfig) { mutableStateOf(config.nightStartHour.toString()) }
+  var nightBrightnessPct by remember(formConfig) { mutableStateOf(config.nightBrightnessPct.toString()) }
+  var batteryProtection by remember(formConfig) { mutableStateOf(config.batteryProtectionEnabled) }
+  var batteryMinPct by remember(formConfig) { mutableStateOf(config.batteryMinPct.toString()) }
+  var batteryMaxPct by remember(formConfig) { mutableStateOf(config.batteryMaxPct.toString()) }
+  var keepScreenOn by remember(formConfig) { mutableStateOf(config.keepScreenOn) }
+  var frameSplitRatio by remember(formConfig) { mutableFloatStateOf(config.frameSplitRatio) }
+  var showCalendarCard by remember(formConfig) { mutableStateOf(config.showCalendarCard) }
+  var showPcCard by remember(formConfig) { mutableStateOf(config.showPcCard) }
+  var showPveCard by remember(formConfig) { mutableStateOf(config.showPveCard) }
+  var showOmvCard by remember(formConfig) { mutableStateOf(config.showOmvCard) }
+  var showSparklines by remember(formConfig) { mutableStateOf(config.showSparklines) }
+  var cpuAlertThresholdPct by remember(formConfig) { mutableStateOf(config.cpuAlertThresholdPct.toString()) }
+  var tempAlertThresholdC by remember(formConfig) { mutableStateOf(config.tempAlertThresholdC.toString()) }
+  var diskAlertThresholdPct by remember(formConfig) { mutableStateOf(config.diskAlertThresholdPct.toString()) }
 
-  var layoutMode by remember(config) { mutableStateOf(config.layoutMode) }
-  var stackedFramePosition by remember(config) { mutableStateOf(config.stackedFramePosition) }
-  val initialActiveStacked = remember {
+  var layoutMode by remember(formConfig) { mutableStateOf(config.layoutMode) }
+  var stackedFramePosition by remember(formConfig) { mutableStateOf(config.stackedFramePosition) }
+  val initialActiveStacked = remember(formConfig) {
     LayoutConfigHelper.resolveStackedWidgets(config)
   }
-  var stackedAllOrder by remember {
+  var stackedAllOrder by remember(formConfig) {
     mutableStateOf(initialActiveStacked + DashboardWidgetType.entries.filter { it !in initialActiveStacked })
   }
-  var stackedEnabledSet by remember {
+  var stackedEnabledSet by remember(formConfig) {
     mutableStateOf(initialActiveStacked.toSet())
   }
-  var stackedAutoRotateEnabled by remember(config) { mutableStateOf(config.stackedAutoRotateEnabled) }
-  var stackedPinnedCount by remember(config) { mutableStateOf(config.stackedPinnedCount.toString()) }
-  var stackedRotatePageSize by remember(config) { mutableStateOf(config.stackedRotatePageSize.toString()) }
-  var widgetRotateIntervalSec by remember(config) { mutableStateOf(config.widgetRotateIntervalSec.toString()) }
-  var floatingTopLeft by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopLeftCsv)) }
-  var floatingTopRight by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopRightCsv)) }
-  var floatingBottomLeft by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomLeftCsv)) }
-  var floatingBottomRight by remember(config) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
-  var floatingBgAlpha by remember(config) { mutableFloatStateOf(config.floatingBgAlpha) }
-  var floatingCardScale by remember(config) { mutableFloatStateOf(config.floatingCardScale) }
-  var uiScale by remember(config) { mutableFloatStateOf(config.uiScale) }
-  var floatingAutoRotate by remember(config) { mutableStateOf(config.floatingAutoRotate) }
-  var floatingShowPhotoMeta by remember(config) { mutableStateOf(config.floatingShowPhotoMeta) }
-  var guestLockEnabled by remember(config) { mutableStateOf(config.guestLockEnabled) }
-  var serverSyncEnabled by remember(config) { mutableStateOf(config.serverSyncEnabled) }
-  var serverSyncUrl by remember { mutableStateOf(config.serverSyncUrl) }
-  var serverDeviceId by remember(config) { mutableStateOf(config.serverDeviceId) }
-  var serverSyncToken by remember(config) { mutableStateOf(config.serverSyncToken) }
+  var stackedAutoRotateEnabled by remember(formConfig) { mutableStateOf(config.stackedAutoRotateEnabled) }
+  var stackedPinnedCount by remember(formConfig) { mutableStateOf(config.stackedPinnedCount.toString()) }
+  var stackedRotatePageSize by remember(formConfig) { mutableStateOf(config.stackedRotatePageSize.toString()) }
+  var widgetRotateIntervalSec by remember(formConfig) { mutableStateOf(config.widgetRotateIntervalSec.toString()) }
+  var floatingTopLeft by remember(formConfig) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopLeftCsv)) }
+  var floatingTopRight by remember(formConfig) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingTopRightCsv)) }
+  var floatingBottomLeft by remember(formConfig) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomLeftCsv)) }
+  var floatingBottomRight by remember(formConfig) { mutableStateOf(LayoutConfigHelper.parseWidgetList(config.floatingBottomRightCsv)) }
+  var floatingBgAlpha by remember(formConfig) { mutableFloatStateOf(config.floatingBgAlpha) }
+  var floatingCardScale by remember(formConfig) { mutableFloatStateOf(config.floatingCardScale) }
+  var uiScale by remember(formConfig) { mutableFloatStateOf(config.uiScale) }
+  var floatingAutoRotate by remember(formConfig) { mutableStateOf(config.floatingAutoRotate) }
+  var floatingShowPhotoMeta by remember(formConfig) { mutableStateOf(config.floatingShowPhotoMeta) }
+  var guestLockEnabled by remember(formConfig) { mutableStateOf(config.guestLockEnabled) }
+  var serverSyncEnabled by remember(formConfig) { mutableStateOf(config.serverSyncEnabled) }
+  var serverSyncUrl by remember(formConfig) { mutableStateOf(config.serverSyncUrl) }
+  var serverDeviceId by remember(formConfig) { mutableStateOf(config.serverDeviceId) }
+  var serverSyncToken by remember(formConfig) { mutableStateOf(config.serverSyncToken) }
   var serverDeviceRoom by remember { mutableStateOf("") }
   var serverProfiles by remember { mutableStateOf<List<ServerDeviceProfile>>(emptyList()) }
   var syncBusy by remember { mutableStateOf(false) }
@@ -305,8 +316,8 @@ fun SettingsDialog(
             Button(onClick = {
               val evStart = (eveningStartHour.toIntOrNull() ?: 20).coerceIn(16, 22)
               val ngStart = (nightStartHour.toIntOrNull() ?: 23).coerceIn((evStart + 1).coerceAtMost(23), 23)
-              val bMin = (batteryMinPct.toIntOrNull() ?: 20).coerceIn(5, 60)
-              val bMax = (batteryMaxPct.toIntOrNull() ?: 80).coerceIn((bMin + 10).coerceAtMost(98), 99)
+              val bMin = (batteryMinPct.toIntOrNull() ?: 20).coerceIn(5, 85)
+              val bMax = (batteryMaxPct.toIntOrNull() ?: 80).coerceIn((bMin + 5).coerceAtMost(99), 99)
               onSave(
                 config.copy(
                   pcHost = pcHost.trim(),
@@ -388,7 +399,7 @@ fun SettingsDialog(
                   floatingTopRightCsv = LayoutConfigHelper.encodeWidgetList(floatingTopRight),
                   floatingBottomLeftCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomLeft),
                   floatingBottomRightCsv = LayoutConfigHelper.encodeWidgetList(floatingBottomRight),
-                  floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.85f),
+                  floatingBgAlpha = floatingBgAlpha.coerceIn(0.15f, 0.80f),
                   floatingCardScale = floatingCardScale.coerceIn(0.80f, 1.30f),
                   uiScale = uiScale.coerceIn(0.55f, 1.35f),
                   floatingAutoRotate = floatingAutoRotate,
@@ -1425,12 +1436,16 @@ private fun HaosEntityPickerDialog(
       LocalDensity.current.density.coerceAtLeast(0.5f)
     ).dp
   val viewportListMaxHeightDp = (
-    LocalContext.current.resources.displayMetrics.heightPixels * 0.38f /
+    LocalContext.current.resources.displayMetrics.heightPixels * 0.34f /
       LocalDensity.current.density.coerceAtLeast(0.5f)
     ).dp
 
   AlertDialog(
     onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+    modifier = Modifier
+      .fillMaxWidth(0.86f)
+      .imePadding(),
     title = { Text(title, fontSize = 16.sp) },
     text = {
       Column(

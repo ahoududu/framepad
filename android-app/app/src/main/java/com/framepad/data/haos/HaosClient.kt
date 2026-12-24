@@ -78,10 +78,14 @@ class HaosClient(
   @Volatile
   private var activeSocket: WebSocket? = null
   private var loopJob: Job? = null
+  @Volatile
   private var eventPublishJob: Job? = null
+  @Volatile
   private var wsScope: CoroutineScope? = null
   @Volatile
   private var currentConfig: HaosWatchConfig? = null
+  @Volatile
+  private var authInvalidated = false
 
   fun start(scope: CoroutineScope, config: HaosWatchConfig) {
     stop()
@@ -106,9 +110,9 @@ class HaosClient(
 
     val wsUrl = toWsUrl(cleanBase)
     loopJob = scope.launch(Dispatchers.IO) {
-      var backoffMs = 1500L
-      var lastAuthFailed = false
+      val backoffMs = java.util.concurrent.atomic.AtomicLong(1500L)
       while (isActive) {
+        authInvalidated = false
         val existingData = (_state.value as? SourceState.Online)?.data
           ?: (_state.value as? SourceState.Offline)?.lastData
         if (existingData == null) {
@@ -127,31 +131,40 @@ class HaosClient(
           object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
               if (webSocket !== activeSocket) return
-              handleIncoming(webSocket, text, config) {
-                backoffMs = 1500L
-                lastAuthFailed = false
+              handleIncoming(webSocket, text, currentConfig ?: config) {
+                backoffMs.set(1500L)
+                authInvalidated = false
               }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-              if (reason == "invalid token") lastAuthFailed = true
-              closed.complete(if (reason == "invalid token") "HAOS Token 无效" else reason.ifBlank { "HAOS 连接关闭 ($code)" })
+              if (webSocket !== activeSocket) return
+              val msg = if (authInvalidated || reason == "invalid token") {
+                authInvalidated = true
+                "HAOS Token 无效"
+              } else {
+                reason.ifBlank { "HAOS 连接关闭 ($code)" }
+              }
+              closed.complete(msg)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-              closed.complete(t.message ?: "无法连接 HAOS")
+              if (webSocket !== activeSocket) return
+              closed.complete(if (authInvalidated) "HAOS Token 无效" else (t.message ?: "无法连接 HAOS"))
             }
           }
         )
         activeSocket = ws
         val reason = closed.await()
+        if (!isActive) break
         if (activeSocket === ws) activeSocket = null
 
         val prev = (_state.value as? SourceState.Online)?.data ?: (_state.value as? SourceState.Offline)?.lastData
         val prevAt = (_state.value as? SourceState.Online)?.updatedAtMs ?: (_state.value as? SourceState.Offline)?.lastUpdatedAtMs
         _state.value = SourceState.Offline(reason, prev, prevAt)
-        delay(if (lastAuthFailed) 30_000L else backoffMs)
-        backoffMs = (backoffMs * 2).coerceAtMost(15_000L)
+        delay(if (authInvalidated) 30_000L else backoffMs.get())
+        val nextBackoff = (backoffMs.get() * 2L).coerceAtMost(15_000L)
+        backoffMs.set(nextBackoff)
       }
     }
   }
@@ -220,13 +233,26 @@ class HaosClient(
     return sent
   }
 
+  private fun resolveDirectiveEntityId(speakerEntityId: String): String? {
+    if ("execute_text_directive" in speakerEntityId) return speakerEntityId
+    val prefix = speakerEntityId.substringBefore("_play_text").substringBeforeLast('_')
+    val discovered = stateMap.keys.firstOrNull {
+      it.startsWith("text.") && it.startsWith(prefix) && "execute_text_directive" in it
+    }
+    if (discovered != null) return discovered
+    if ("play_text" in speakerEntityId) {
+      return speakerEntityId.replace("play_text", "execute_text_directive")
+    }
+    return null
+  }
+
   fun executeTextDirective(entityIds: List<String>, directive: String): Int {
     val clean = directive.trim()
     if (clean.isEmpty() || entityIds.isEmpty()) return 0
     val escaped = json.encodeToString(clean)
     var sent = 0
     entityIds.distinct().forEach { id ->
-      val directiveId = id.replace("play_text", "execute_text_directive")
+      val directiveId = resolveDirectiveEntityId(id) ?: return@forEach
       val ws = activeSocket ?: return sent
       val msgId = cmdId.incrementAndGet()
       ws.send(buildCallServicePayload(msgId, directiveId, "text", "set_value", """{"value":$escaped}"""))
@@ -239,7 +265,7 @@ class HaosClient(
     var sent = 0
     entityIds.distinct().forEach { id ->
       val domain = id.substringBefore('.', "")
-      if (domain in setOf("light", "switch", "climate", "fan")) {
+      if (domain in setOf("light", "switch", "climate", "fan") && activeSocket != null) {
         callService(id, domain, "turn_off")
         sent++
       }
@@ -455,7 +481,7 @@ class HaosClient(
       return@withContext Result.success("本地倒计时智能任务已激活 (${rule.delayMinutes} 分钟后执行)")
     }
     runCatching {
-      val autoId = "framepad_${rule.id.replace(Regex("[^a-zA-Z0-9_]"), "").take(16)}"
+      val autoId = "framepad_${rule.id.replace(Regex("[^a-zA-Z0-9_]"), "").take(28)}"
       val payloadJson = buildAutomationConfigPayload(autoId, rule)
 
       val client = HttpClientFactory.createClient(trustSelfSigned = true)
@@ -524,7 +550,7 @@ class HaosClient(
         }
         "xiaoai_directive" -> if (extra.value.isNotBlank() && rule.speakerEntityIds.isNotEmpty()) {
           rule.speakerEntityIds.distinct().forEach { sp ->
-            val dirEntity = sp.replace("play_text", "execute_text_directive")
+            val dirEntity = resolveDirectiveEntityId(sp) ?: return@forEach
             actions.add(
               buildJsonObject {
                 put("service", "text.set_value")
@@ -636,6 +662,7 @@ class HaosClient(
           webSocket.send("""{"id":6,"type":"get_services"}""")
         }
         "auth_invalid" -> {
+          authInvalidated = true
           _state.value = SourceState.Offline("HAOS Token 无效")
           webSocket.close(1000, "invalid token")
         }
@@ -644,21 +671,22 @@ class HaosClient(
           if (msg.success != true || msg.result == null) {
             if (reqId != null) forecastRequestMap.remove(reqId)
           } else {
+            val activeCfg = currentConfig ?: config
             when (reqId) {
               1 -> {
                 val states = json.decodeFromJsonElement<List<HaosStateDto>>(msg.result)
                 stateMap.clear()
                 states.forEach { stateMap[it.entityId] = it }
                 registrySyncDone.add(1)
-                publishSnapshot(config)
-                resolveTargetWeatherEntityId(config)?.let { requestWeatherForecasts(it) }
+                publishSnapshot(activeCfg)
+                resolveTargetWeatherEntityId(activeCfg)?.let { requestWeatherForecasts(it) }
               }
               3 -> {
                 val areas = json.decodeFromJsonElement<List<HaosAreaDto>>(msg.result)
                 areaNameMap.clear()
                 areas.forEach { if (it.areaId.isNotBlank() && it.name.isNotBlank()) areaNameMap[it.areaId] = it.name.trim() }
                 registrySyncDone.add(3)
-                if (stateMap.isNotEmpty()) publishSnapshot(config)
+                if (stateMap.isNotEmpty()) publishSnapshot(activeCfg)
               }
               4 -> {
                 val devs = json.decodeFromJsonElement<List<HaosDeviceDto>>(msg.result)
@@ -668,8 +696,13 @@ class HaosClient(
                   if (d.id.isNotBlank()) deviceRegistryMap[d.id] = d
                   d.areaId?.takeIf { it.isNotBlank() }?.let { deviceAreaMap[d.id] = it }
                 }
+                // Backfill entityAreaMap for entities whose registry entry arrived before device_registry
+                entityRegMap.values.forEach { r ->
+                  val aid = r.areaId?.takeIf { it.isNotBlank() } ?: r.deviceId?.let { deviceAreaMap[it] }
+                  if (aid != null) entityAreaMap[r.entityId] = aid
+                }
                 registrySyncDone.add(4)
-                if (stateMap.isNotEmpty()) publishSnapshot(config)
+                if (stateMap.isNotEmpty()) publishSnapshot(activeCfg)
               }
               5 -> {
                 val regs = json.decodeFromJsonElement<List<HaosEntityRegistryDto>>(msg.result)
@@ -681,7 +714,7 @@ class HaosClient(
                   if (aid != null) entityAreaMap[r.entityId] = aid
                 }
                 registrySyncDone.add(5)
-                if (stateMap.isNotEmpty()) publishSnapshot(config)
+                if (stateMap.isNotEmpty()) publishSnapshot(activeCfg)
               }
               6 -> {
                 val obj = runCatching { msg.result.jsonObject }.getOrNull()
@@ -691,7 +724,7 @@ class HaosClient(
                     val svcNames = runCatching { elem.jsonObject.keys.sorted() }.getOrDefault(emptyList())
                     if (svcNames.isNotEmpty()) serviceDomainsMap[dom] = svcNames
                   }
-                  if (stateMap.isNotEmpty()) publishSnapshot(config)
+                  if (stateMap.isNotEmpty()) publishSnapshot(activeCfg)
                 }
               }
               else -> {
@@ -702,7 +735,7 @@ class HaosClient(
                   if (list.isNotEmpty()) {
                     if (fType == "hourly") hourlyForecastCache[wEntityId] = list
                     else dailyForecastCache[wEntityId] = list
-                    publishSnapshot(config)
+                    publishSnapshot(activeCfg)
                   }
                 }
               }
@@ -1044,7 +1077,7 @@ class HaosClient(
       }
       .sortedWith(compareBy<HaosStateDto>({ if ("_cn_" in it.entityId) 0 else 1 }, { it.entityId }))
       .distinctBy { dto ->
-        (dto.attributes.str("friendly_name") ?: dto.entityId).substringBefore(' ').trim()
+        (dto.attributes.str("friendly_name") ?: dto.entityId).trim()
       }
       .map { dto -> toControlEntity(dto) }
 
@@ -1155,10 +1188,13 @@ class HaosClient(
     return "${dto.state}$unit"
   }
 
-  private fun resolveAreaName(entityId: String): String? =
-    entityAreaMap[entityId]?.let { areaNameMap[it] }
+  private fun resolveAreaName(entityId: String): String? {
+    val aid = entityAreaMap[entityId]
+      ?: entityRegMap[entityId]?.let { it.areaId?.takeIf { a -> a.isNotBlank() } ?: it.deviceId?.let { d -> deviceAreaMap[d] } }
+    return aid?.let { areaNameMap[it] }
       ?.removePrefix("四季经典 ")
       ?.trim()
+  }
 
   private fun toSelectableSensorOrWeather(dto: HaosStateDto): HaosSelectableEntity? {
     if (dto.state == "unavailable" || dto.state == "unknown") return null
@@ -1400,9 +1436,9 @@ class HaosClient(
     val monthKwhMap = mutableMapOf<String, Double>()
     stateMap.values.forEach { dto ->
       if (!dto.entityId.startsWith("sensor.")) return@forEach
-      val valNum = dto.state.toDoubleOrNull() ?: return@forEach
+      val valNum = dto.state.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@forEach
       val fn = dto.attributes.str("friendly_name") ?: return@forEach
-      if (dto.entityId.endsWith("_power_cost_today") || "日电量" in fn) {
+      if (dto.entityId.endsWith("_power_cost_today") || ("日电量" in fn && "昨日" !in fn)) {
         val key = normalizePowerDeviceName(fn)
         todayKwhMap.putIfAbsent(key, valNum)
       } else if (dto.entityId.endsWith("_power_cost_month") || "月电量" in fn) {
@@ -1430,7 +1466,7 @@ class HaosClient(
       )
 
     for (dto in candidates) {
-      val watts = dto.state.toDoubleOrNull() ?: continue
+      val watts = dto.state.toDoubleOrNull()?.takeIf { it.isFinite() } ?: continue
       val unit = dto.attributes.str("unit_of_measurement") ?: "W"
       val normalizedWatts = if (unit.equals("kW", true)) watts * 1000.0 else watts
       val rawName = dto.attributes.str("friendly_name") ?: dto.entityId.substringAfter('.')
@@ -1452,23 +1488,29 @@ class HaosClient(
     }
     val validIds = baseItems.map { it.second }.toSet()
     val idToName = baseItems.associate { it.second to it.first }
+    val excludedSet = topology.excluded.filter { it in validIds }.toSet()
 
     fun resolveDirectParent(childId: String): String? {
-      val rawParent = topology.parents[childId]?.trim()?.takeIf { it.isNotEmpty() && it != childId && it in validIds }
+      if (childId in excludedSet) return null
+      // Walk up past any excluded parent so non-excluded children don't silently vanish from totalPowerWatts
+      var cand = topology.parents[childId]?.trim()?.takeIf { it.isNotEmpty() && it != childId && it in validIds }
         ?: return null
-      // Guard against cycles in user-configured hierarchy
       val visited = hashSetOf(childId)
-      var cur: String? = rawParent
-      var hops = 0
-      while (cur != null && hops < 12) {
-        if (!visited.add(cur)) return null
-        cur = topology.parents[cur]?.trim()?.takeIf { it in validIds }
-        hops++
+      while (cand in excludedSet) {
+        if (!visited.add(cand)) return null
+        cand = topology.parents[cand]?.trim()?.takeIf { it.isNotEmpty() && it != cand && it in validIds }
+          ?: return null
       }
-      return rawParent
+      // Guard against cycles across the entire ancestor chain
+      val chainSeen = HashSet(visited).apply { add(cand) }
+      var cur: String? = topology.parents[cand]?.trim()?.takeIf { it in validIds }
+      while (cur != null) {
+        if (!chainSeen.add(cur)) return null
+        cur = topology.parents[cur]?.trim()?.takeIf { it in validIds }
+      }
+      return cand
     }
 
-    val excludedSet = topology.excluded.filter { it in validIds }.toSet()
     val directParentMap = baseItems.associate { (_, eid, _) -> eid to resolveDirectParent(eid) }
     val childrenByParent = mutableMapOf<String, MutableList<Pair<String, Double>>>()
     baseItems.forEach { (_, eid, watts) ->
@@ -1623,8 +1665,11 @@ class HaosClient(
     val heaterTarget = heaterTargetNum?.state
     val heaterFlame = validRoleOrSuffix("heater.flame", "_flamestatus")?.state?.equals("on", true) == true
     val heaterFlow = validRoleOrSuffix("heater.flow", "_flowstatus")?.state?.equals("on", true) == true
-    val heaterSwitch = resolvedRoles["heater.power"]?.let { stateMap[it] }
-      ?: stateMap.values.firstOrNull { "haier_" in it.entityId && it.entityId.endsWith("_onoffstatus") }
+    val heaterSwitch = resolvedRoles["heater.power"]?.let { validState(it) }
+      ?: stateMap.values.firstOrNull {
+        "haier_" in it.entityId && it.entityId.endsWith("_onoffstatus") &&
+          it.state != "unavailable" && it.state != "unknown"
+      }
     if (heaterOut != null || heaterTarget != null || heaterSwitch != null) {
       val statusTxt = when {
         heaterSwitch?.state.equals("off", true) -> "已关机"

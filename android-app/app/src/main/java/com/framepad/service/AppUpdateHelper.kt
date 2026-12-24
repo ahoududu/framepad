@@ -133,10 +133,15 @@ object AppUpdateHelper {
   private fun checkSigningMismatchMessage(context: Context, apkFile: File): String? {
     val installed = readInstalledSigningDigests(context)
     val candidate = readArchiveSigningDigests(context, apkFile)
-    if (installed.isEmpty() || candidate.isEmpty()) return null
+    if (candidate.isEmpty()) {
+      runCatching { apkFile.delete() }
+      return "无法解析新安装包签名证书（文件可能下载不完整或已损坏）"
+    }
+    if (installed.isEmpty()) return null
     if (signingDigestsMatch(installed, candidate)) return null
     val localTag = installed.first().take(12)
     val remoteTag = candidate.first().take(12)
+    runCatching { apkFile.delete() }
     return "安装包签名证书不一致（本机 $localTag / 新包 $remoteTag）：请先确认服务端已同步当前配置，卸载本机旧包后再安装统一签名版本"
   }
 
@@ -194,8 +199,8 @@ object AppUpdateHelper {
   }
 
   internal fun compareSemVer(remote: String, local: String): Int {
-    val cleanR = remote.trim().removePrefix("v").removePrefix("V")
-    val cleanL = local.trim().removePrefix("v").removePrefix("V")
+    val cleanR = remote.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+    val cleanL = local.trim().removePrefix("v").removePrefix("V").substringBefore('+')
     val rMain = cleanR.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     val lMain = cleanL.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     val maxLen = maxOf(rMain.size, lMain.size)
@@ -208,6 +213,22 @@ object AppUpdateHelper {
     val lPre = cleanL.substringAfter('-', "")
     if (rPre.isEmpty() && lPre.isNotEmpty()) return 1
     if (rPre.isNotEmpty() && lPre.isEmpty()) return -1
-    return rPre.compareTo(lPre)
+    if (rPre == lPre) return 0
+    val rParts = rPre.split('.')
+    val lParts = lPre.split('.')
+    for (i in 0 until maxOf(rParts.size, lParts.size)) {
+      val rp = rParts.getOrNull(i) ?: return -1
+      val lp = lParts.getOrNull(i) ?: return 1
+      val ri = rp.toIntOrNull()
+      val li = lp.toIntOrNull()
+      val cmp = when {
+        ri != null && li != null -> ri.compareTo(li)
+        ri != null -> -1
+        li != null -> 1
+        else -> rp.compareTo(lp)
+      }
+      if (cmp != 0) return cmp
+    }
+    return 0
   }
 }

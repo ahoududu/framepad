@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -31,7 +32,6 @@ public sealed class DiscoveryAndAdbService : IDisposable
     private async Task BroadcastLoopAsync(CancellationToken ct)
     {
         using var udp = new UdpClient { EnableBroadcast = true };
-        var endpoint = new IPEndPoint(IPAddress.Broadcast, _wsPort);
         var json = JsonSerializer.Serialize(new UdpDiscoveryAnnouncement("framepad-pc", _wsPort, Environment.MachineName));
         var bytes = Encoding.UTF8.GetBytes(json);
 
@@ -39,36 +39,68 @@ public sealed class DiscoveryAndAdbService : IDisposable
         {
             try
             {
-                await udp.SendAsync(bytes, bytes.Length, endpoint);
+                var targets = GetSubnetBroadcastEndpoints(_wsPort);
+                foreach (var ep in targets)
+                {
+                    await udp.SendAsync(bytes, bytes.Length, ep);
+                }
             }
             catch
             {
                 // Ignore transient network errors
             }
-            await Task.Delay(5000, ct);
+            try { await Task.Delay(5000, ct); } catch (OperationCanceledException) { break; }
         }
+    }
+
+    private static List<IPEndPoint> GetSubnetBroadcastEndpoints(int port)
+    {
+        var list = new List<IPEndPoint>();
+        var seen = new HashSet<IPAddress>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                foreach (var ua in nic.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask is null) continue;
+                    var ipBytes = ua.Address.GetAddressBytes();
+                    var maskBytes = ua.IPv4Mask.GetAddressBytes();
+                    var bcastBytes = new byte[4];
+                    for (var i = 0; i < 4; i++) bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+                    var bcastIp = new IPAddress(bcastBytes);
+                    if (seen.Add(bcastIp)) list.Add(new IPEndPoint(bcastIp, port));
+                }
+            }
+        }
+        catch { }
+        if (seen.Add(IPAddress.Broadcast)) list.Add(new IPEndPoint(IPAddress.Broadcast, port));
+        return list;
     }
 
     private async Task AdbReverseLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            var adbExe = ResolveExistingExecutable(_adbPath);
+            var adbExe = ResolveExistingExecutable(_adbPath) ?? ResolveExistingExecutable(ResolveAdbPath());
             if (adbExe is null)
             {
                 LastAdbStatus = "未安装 ADB（仅走局域网 Wi-Fi）";
-                await Task.Delay(60_000, ct);
+                try { await Task.Delay(60_000, ct); } catch (OperationCanceledException) { break; }
                 continue;
             }
 
             try
             {
-                var (exitDev, devicesOut) = await RunProcessAsync(adbExe, "devices", ct);
+                var (exitDev, devicesOut) = await RunProcessAsync(adbExe, new[] { "devices" }, ct);
                 var onlineSerials = exitDev == 0 ? devicesOut
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Select(l => l.Trim().Split('\t'))
-                    .Where(parts => parts.Length == 2 && parts[1].Equals("device", StringComparison.OrdinalIgnoreCase))
-                    .Select(parts => parts[0])
+                    .Where(parts => parts.Length == 2 && parts[1].Trim().Equals("device", StringComparison.OrdinalIgnoreCase))
+                    .Select(parts => parts[0].Trim())
+                    .Where(s => s.Length > 0)
                     .ToList() : new List<string>();
 
                 if (onlineSerials.Count == 0)
@@ -80,7 +112,7 @@ public sealed class DiscoveryAndAdbService : IDisposable
                     var revOk = 0;
                     foreach (var serial in onlineSerials)
                     {
-                        var (rc, _) = await RunProcessAsync(adbExe, $"-s {serial} reverse tcp:{_wsPort} tcp:{_wsPort}", ct);
+                        var (rc, _) = await RunProcessAsync(adbExe, new[] { "-s", serial, "reverse", $"tcp:{_wsPort}", $"tcp:{_wsPort}" }, ct);
                         if (rc == 0) revOk++;
                     }
                     LastAdbStatus = revOk > 0
@@ -88,42 +120,52 @@ public sealed class DiscoveryAndAdbService : IDisposable
                         : "ADB 设备在线但 reverse 通道创建失败";
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
             {
                 LastAdbStatus = $"ADB 守护异常: {ex.Message}";
             }
 
-            await Task.Delay(5000, ct);
+            try { await Task.Delay(5000, ct); } catch (OperationCanceledException) { break; }
         }
     }
 
-    private static async Task<(int exitCode, string stdout)> RunProcessAsync(string fileName, string args, CancellationToken ct)
+    private static async Task<(int exitCode, string stdout)> RunProcessAsync(string fileName, string[] args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
-            Arguments = args,
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
+        foreach (var a in args) psi.ArgumentList.Add(a);
         using var proc = Process.Start(psi);
         if (proc is null) return (-1, string.Empty);
         using var cmdCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cmdCts.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            var outTask = proc.StandardOutput.ReadToEndAsync(cmdCts.Token);
-            var errTask = proc.StandardError.ReadToEndAsync(cmdCts.Token);
             await proc.WaitForExitAsync(cmdCts.Token);
-            var output = await outTask;
-            _ = await errTask;
+            // Only drain stdout/stderr after adb.exe exits, preventing hangs when adb.exe cold-spawns the detached adb daemon inheriting pipes
+            using var drainCts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            var output = await proc.StandardOutput.ReadToEndAsync(drainCts.Token);
             return (proc.ExitCode, output);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            try { proc.Kill(entireProcessTree: false); } catch { }
+            throw;
         }
         catch
         {
-            try { proc.Kill(entireProcessTree: true); } catch { }
+            try { proc.Kill(entireProcessTree: false); } catch { }
             return (-1, string.Empty);
         }
     }
@@ -171,6 +213,5 @@ public sealed class DiscoveryAndAdbService : IDisposable
     public void Dispose()
     {
         _cts?.Cancel();
-        _cts?.Dispose();
     }
 }

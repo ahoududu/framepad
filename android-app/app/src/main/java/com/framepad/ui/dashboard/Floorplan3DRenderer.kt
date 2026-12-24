@@ -122,10 +122,8 @@ internal fun True3DFloorplanStage(
         when (ev.key) {
           Key.DirectionLeft -> { latestOrbitDrag(24f, 0f); true }
           Key.DirectionRight -> { latestOrbitDrag(-24f, 0f); true }
-          Key.DirectionUp -> { latestOrbitDrag(0f, -20f); true }
-          Key.DirectionDown -> { latestOrbitDrag(0f, 20f); true }
-          Key.Plus, Key.Equals -> { latestWheelZoom(0.12f); true }
-          Key.Minus -> { latestWheelZoom(-0.12f); true }
+          Key.Plus, Key.Equals, Key.ZoomIn -> { latestWheelZoom(0.12f); true }
+          Key.Minus, Key.ZoomOut -> { latestWheelZoom(-0.12f); true }
           else -> false
         }
       }

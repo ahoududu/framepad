@@ -59,7 +59,9 @@ for u in "${UNITS[@]}"; do
   systemctl disable --now "$u" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$u"
 done
-rm -rf /etc/systemd/system/framepad-photo-scan.timer.d /etc/systemd/system/glances.service.d
+rm -f /etc/systemd/system/glances.service.d/override.conf
+rmdir /etc/systemd/system/glances.service.d 2>/dev/null || true
+rm -rf /etc/systemd/system/framepad-photo-scan.timer.d
 systemctl daemon-reload
 
 rm -f /etc/nginx/conf.d/framepad-photo.conf /etc/nginx/snippets/framepad-photo-locations.conf
@@ -71,12 +73,13 @@ if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
 fi
 
 if [[ $PURGE -eq 1 ]]; then
-  if [[ -z "${INSTALL_DIR:-}" || "$INSTALL_DIR" == "/" || "$INSTALL_DIR" == "/opt" || "$INSTALL_DIR" == "/etc" ]]; then
+  CLEAN_DIR="${INSTALL_DIR%/}"
+  if [[ -z "${CLEAN_DIR:-}" || "$CLEAN_DIR" == "/" || "$CLEAN_DIR" == "/opt" || "$CLEAN_DIR" == "/etc" || "$CLEAN_DIR" == "/usr" || "$CLEAN_DIR" == "/var" || "$CLEAN_DIR" == "/home" || "$CLEAN_DIR" == "/root" || "$CLEAN_DIR" == *".."* ]]; then
     echo "[错误] 拒绝删除高危路径: ${INSTALL_DIR:-<empty>}" >&2
     exit 1
   fi
-  log "清理安装目录与缓存: $INSTALL_DIR"
-  rm -rf "$INSTALL_DIR"
+  log "清理安装目录与缓存: $CLEAN_DIR"
+  rm -rf "$CLEAN_DIR"
 else
   log "已卸载系统服务与 Nginx 配置，保留目录与配置: $INSTALL_DIR"
 fi

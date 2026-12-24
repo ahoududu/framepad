@@ -38,7 +38,7 @@ MANAGED_UNITS = [
     "nginx.service",
 ]
 
-SCAN_LOCK = threading.Lock()
+CONFIG_OP_LOCK = threading.Lock()
 SCAN_STATE = {"running": False, "last_error": ""}
 
 _snmp_spec = importlib.util.spec_from_file_location("framepad_nas_snmp", SNMP_SCRIPT)
@@ -115,7 +115,7 @@ def get_host_stats(cfg: dict | None = None) -> dict:
     seen_mounts = set()
     if rc_df == 0:
         for line in df_out.splitlines()[1:]:
-            parts = line.split()
+            parts = line.split(None, 5)
             if len(parts) >= 6:
                 mnt = parts[5]
                 if mnt in seen_mounts:
@@ -152,9 +152,12 @@ def get_photo_meta() -> dict:
         except Exception:
             pass
     elif os.path.exists(PHOTO_CATALOG):
-        with open(PHOTO_CATALOG, "r", encoding="utf-8") as f:
-            meta["total_count"] = sum(1 for line in f if line.strip())
-        meta["catalog_bytes"] = os.path.getsize(PHOTO_CATALOG)
+        try:
+            with open(PHOTO_CATALOG, "r", encoding="utf-8") as f:
+                meta["total_count"] = sum(1 for line in f if line.strip())
+            meta["catalog_bytes"] = os.path.getsize(PHOTO_CATALOG)
+        except OSError:
+            pass
     meta["scanning"] = SCAN_STATE["running"]
     meta["scan_error"] = SCAN_STATE["last_error"]
     t_cnt = 0
@@ -243,14 +246,23 @@ def render_nginx_files(cfg: dict) -> list[str]:
         if not os.path.isdir(vr):
             warnings.append(f"视频目录不存在：{vr}")
         seg = "video" if idx == 0 else f"video-{idx}"
+        v_cache_p = (
+            f'    expires {max_age}s;\n    add_header Cache-Control "public, max-age={max_age}";'
+            if max_age > 0
+            else '    add_header Cache-Control "no-cache";'
+        )
+        v_cache_r = (
+            f'        expires {max_age}s;\n        add_header Cache-Control "public, max-age={max_age}";'
+            if max_age > 0
+            else '        add_header Cache-Control "no-cache";'
+        )
         media_blocks_prefixed.append(
             f"location {web_prefix}/{seg}/ {{\n"
             f"    alias {vr}/;\n"
             f"    autoindex off;\n"
             f"    sendfile on;\n"
             f"    tcp_nopush on;\n"
-            f"    expires 7d;\n"
-            f'    add_header Cache-Control "public, max-age=604800";\n'
+            f"{v_cache_p}\n"
             f"}}"
         )
         media_blocks_root.append(
@@ -259,8 +271,7 @@ def render_nginx_files(cfg: dict) -> list[str]:
             f"        autoindex off;\n"
             f"        sendfile on;\n"
             f"        tcp_nopush on;\n"
-            f"        expires 7d;\n"
-            f'        add_header Cache-Control "public, max-age=604800";\n'
+            f"{v_cache_r}\n"
             f"    }}"
         )
 
@@ -533,7 +544,9 @@ location /framepad-admin/ {{
         if old_kb is not None:
             open(kodbox_path, "wb").write(old_kb)
         raise RuntimeError(f"nginx 配置校验失败，已回滚：{err}")
-    run_cmd(["systemctl", "reload", "nginx"])
+    rc_rel, _, err_rel = run_cmd(["systemctl", "reload", "nginx"])
+    if rc_rel != 0:
+        warnings.append(f"nginx reload 失败: {err_rel}")
     return warnings
 
 
@@ -581,9 +594,18 @@ def apply_timer_and_glances(old_cfg: dict, new_cfg: dict) -> list[str]:
         return warnings
 
     if os.path.exists("/etc/glances/glances.conf"):
-        allow_fs = str(lg.get("allow_fs", "nfs,nfs4,cifs") or "nfs,nfs4,cifs").strip()
+        raw_allow = str(lg.get("allow_fs", "nfs,nfs4,cifs") or "nfs,nfs4,cifs")
+        allow_fs = raw_allow.replace("\r", "").replace("\n", "").strip()
         gconf = open("/etc/glances/glances.conf", "r", encoding="utf-8").read()
-        gconf2 = re.sub(r"(?m)^allow=.*$", lambda _: f"allow={allow_fs}", gconf)
+        # Restrict allow= replacement to the [fs] section when present
+        def _replace_fs_allow(text: str) -> str:
+            sec_m = re.search(r"(?ms)(^\[fs\][^\[]*)", text)
+            if sec_m:
+                sec = sec_m.group(1)
+                sec2 = re.sub(r"(?m)^allow=.*$", lambda _: f"allow={allow_fs}", sec, count=1)
+                return text[:sec_m.start(1)] + sec2 + text[sec_m.end(1):]
+            return re.sub(r"(?m)^allow=.*$", lambda _: f"allow={allow_fs}", text, count=1)
+        gconf2 = _replace_fs_allow(gconf)
         if gconf2 != gconf:
             open("/etc/glances/glances.conf", "w", encoding="utf-8").write(gconf2)
 
@@ -719,6 +741,7 @@ class AdminHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self._write_sec_headers()
             self.end_headers()
             self.wfile.write(data)
             return
@@ -820,14 +843,21 @@ class AdminHandler(BaseHTTPRequestHandler):
                 req_st = urllib.request.Request(f"{haos_base}/api/states", headers=hdrs)
                 req_sv = urllib.request.Request(f"{haos_base}/api/services", headers=hdrs)
                 with urllib.request.urlopen(req_st, timeout=10) as r1:
-                    states = json.loads(r1.read().decode("utf-8"))
+                    states = json.loads(r1.read(16 * 1024 * 1024).decode("utf-8"))
                 with urllib.request.urlopen(req_sv, timeout=10) as r2:
-                    svcs = json.loads(r2.read().decode("utf-8"))
+                    svcs = json.loads(r2.read(8 * 1024 * 1024).decode("utf-8"))
+                if not isinstance(states, list) or not isinstance(svcs, list):
+                    raise ValueError("HAOS 返回格式异常")
                 domains_cnt = {}
                 for st in states:
-                    dom = str(st.get("entity_id", "")).split(".", 1)[0]
-                    domains_cnt[dom] = domains_cnt.get(dom, 0) + 1
-                svc_summary = {s.get("domain", ""): sorted(list((s.get("services") or {}).keys())) for s in svcs if s.get("domain")}
+                    if isinstance(st, dict):
+                        dom = str(st.get("entity_id", "")).split(".", 1)[0]
+                        domains_cnt[dom] = domains_cnt.get(dom, 0) + 1
+                svc_summary = {
+                    s.get("domain", ""): sorted(list((s.get("services") or {}).keys()))
+                    for s in svcs
+                    if isinstance(s, dict) and s.get("domain")
+                }
                 self._send_json({
                     "ok": True,
                     "entity_count": len(states),
@@ -884,12 +914,13 @@ class AdminHandler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             try:
-                old_cfg = ensure_config()
-                body = self._read_json()
-                new_cfg, warnings = validate_and_sanitize_config(body.get("config", body))
-                warnings.extend(render_nginx_files(new_cfg))
-                saved = save_config(new_cfg)
-                warnings.extend(apply_timer_and_glances(old_cfg, saved))
+                with CONFIG_OP_LOCK:
+                    old_cfg = ensure_config()
+                    body = self._read_json()
+                    new_cfg, warnings = validate_and_sanitize_config(body.get("config", body))
+                    warnings.extend(render_nginx_files(new_cfg))
+                    saved = save_config(new_cfg)
+                    warnings.extend(apply_timer_and_glances(old_cfg, saved))
                 self._send_json({"ok": True, "config": saved, "warnings": warnings})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
@@ -906,7 +937,7 @@ class AdminHandler(BaseHTTPRequestHandler):
                 res = _snmp_mod.poll_node(node, timeout_sec, retries)
                 self._send_json({"ok": True, "elapsed_ms": int((time.time() - t0) * 1000), "result": res})
             except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 200)
+                self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         if path == "/api/photos/scan":
@@ -929,7 +960,7 @@ class AdminHandler(BaseHTTPRequestHandler):
                     headers={"Content-Type": "application/json; charset=utf-8"},
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=20) as resp:
+                with urllib.request.urlopen(req, timeout=60) as resp:
                     self._send_json(json.loads(resp.read().decode("utf-8")))
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
@@ -938,8 +969,9 @@ class AdminHandler(BaseHTTPRequestHandler):
         if path == "/api/devices/common":
             try:
                 body = self._read_json()
+                common_in = body.get("common_config") if "common_config" in body else None
                 res = _device_mod.save_common_config(
-                    body.get("common_config", {}),
+                    common_in,
                     sync_token=body.get("sync_token"),
                     bump_devices=bool(body.get("bump_devices", True)),
                 )
@@ -1067,7 +1099,7 @@ def main() -> None:
     parser.add_argument("--init-nginx", action="store_true", help="Render nginx config, reload nginx, and exit")
     args = parser.parse_args()
 
-    cfg = ensure_config()
+    cfg, _ = validate_and_sanitize_config(ensure_config())
     warnings = render_nginx_files(cfg)
     for w in warnings:
         print(f"[warn] {w}", flush=True)

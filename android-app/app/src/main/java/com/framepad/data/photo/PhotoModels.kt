@@ -106,7 +106,8 @@ data class PhotoSharedState(
 
 data class BgmTrack(
   val name: String,
-  val url: String
+  val url: String,
+  val headers: Map<String, String> = emptyMap()
 )
 
 data class PhotoLibraryState(

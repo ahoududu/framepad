@@ -27,7 +27,9 @@ object FloorplanParser {
 
     var inElements = false
     var inStateImage = false
+    var stateImgIndent = -1
     var inStyle = false
+    var styleIndent = -1
 
     var curName = ""
     var curEntity = ""
@@ -77,6 +79,9 @@ object FloorplanParser {
       }
       if (!inElements) continue
 
+      if (inStyle && indent <= styleIndent) inStyle = false
+      if (inStateImage && indent <= stateImgIndent) inStateImage = false
+
       if (trimmed.startsWith("- ")) {
         flushCurrent()
         inStateImage = false
@@ -96,6 +101,7 @@ object FloorplanParser {
 
       if (trimmed.startsWith("state_image:")) {
         inStateImage = true
+        stateImgIndent = indent
         inStyle = false
         continue
       }
@@ -106,6 +112,7 @@ object FloorplanParser {
       }
       if (trimmed.startsWith("style:")) {
         inStyle = true
+        styleIndent = indent
         inStateImage = false
         continue
       }
@@ -157,10 +164,16 @@ object FloorplanParser {
       return rawEntityId
     }
     val sibling = entityStates.entries
-      .firstOrNull { (k, v) ->
-        k != rawEntityId && k.startsWith(rawEntityId) && v != "unavailable" && v != "unknown"
+      .asSequence()
+      .filter { (k, v) ->
+        k != rawEntityId &&
+          (k.startsWith("${rawEntityId}_") || k.startsWith("${rawEntityId}.")) &&
+          v != "unavailable" &&
+          v != "unknown"
       }
-      ?.key
+      .map { it.key }
+      .sorted()
+      .firstOrNull()
     return sibling ?: rawEntityId
   }
 

@@ -95,10 +95,12 @@ class PcMetricsClient(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+              if (webSocket !== activeSocket) return
               wsClosed.complete(reason.ifBlank { "连接已关闭 ($code)" })
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+              if (webSocket !== activeSocket) return
               wsClosed.complete(t.message ?: "无法连接 $targetHost:$safePort")
             }
           }

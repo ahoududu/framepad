@@ -2,6 +2,7 @@ package com.framepad.data.pve
 
 import com.framepad.data.network.HttpClientFactory
 import com.framepad.data.pc.SourceState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -40,24 +41,33 @@ class PveClient(
 
     return@withContext try {
       val collectedNodes = mutableListOf<PveNodeOverview>()
-      val seenKeys = mutableSetOf<String>()
+      val seenNodes = mutableSetOf<String>()
       var lastError: Exception? = null
 
       for (cleanBase in urls) {
         try {
-          val targetNodes = if (configuredNodes.isNotEmpty()) {
-            configuredNodes
-          } else {
-            discoverNodes(client, cleanBase, authHeader)
+          val needDiscovery = configuredNodes.isEmpty() || urls.size > 1
+          val clusterNodes = if (needDiscovery) {
+            runCatching { discoverNodes(client, cleanBase, authHeader) }.getOrDefault(emptyList())
+          } else emptyList()
+          val targetNodes = when {
+            configuredNodes.isEmpty() -> clusterNodes
+            clusterNodes.isNotEmpty() -> configuredNodes.filter { it in clusterNodes }.ifEmpty { configuredNodes }
+            else -> configuredNodes
           }
 
           for (node in targetNodes) {
-            val key = "$cleanBase|$node"
-            if (!seenKeys.add(key)) continue
+            if (!seenNodes.add(node)) continue
             runCatching { fetchSingleNode(client, cleanBase, node, authHeader) }
               .onSuccess { collectedNodes.add(it) }
-              .onFailure { if (lastError == null) lastError = it as? Exception ?: Exception(it.message) }
+              .onFailure { ex ->
+                if (ex is CancellationException) throw ex
+                seenNodes.remove(node)
+                if (lastError == null) lastError = ex as? Exception ?: Exception(ex.message)
+              }
           }
+        } catch (ce: CancellationException) {
+          throw ce
         } catch (ex: Exception) {
           if (lastError == null) lastError = ex
         }
@@ -68,6 +78,8 @@ class PveClient(
       } else {
         throw lastError ?: IllegalStateException("未发现可用 PVE 节点")
       }
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (ex: Exception) {
       SourceState.Offline(
         reason = ex.message ?: "连接失败",
@@ -112,7 +124,7 @@ class PveClient(
       runningLxcs = lxcs.count { it.status == "running" },
       totalLxcs = lxcs.size,
       guests = guests,
-      storages = storages.filter { it.total > 0 }.map {
+      storages = storages.filter { it.total > 0 && it.active != 0 }.map {
         PveStorageItem(it.storage, it.type, bytesToGb(it.used), bytesToGb(it.total))
       }
     )

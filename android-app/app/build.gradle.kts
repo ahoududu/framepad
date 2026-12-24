@@ -16,8 +16,8 @@ android {
     applicationId = "com.framepad"
     minSdk = 28
     targetSdk = 36
-    versionCode = 25
-    versionName = "0.5.7"
+    versionCode = 26
+    versionName = "0.5.8"
   }
 
   signingConfigs {
@@ -37,7 +37,8 @@ android {
       ?: signingProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
     if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank()) {
       create("release") {
-        storeFile = file(ksPath)
+        val ksFileObj = file(ksPath)
+        storeFile = if (ksFileObj.isFile) ksFileObj else rootProject.file(ksPath)
         storePassword = ksPass
         keyAlias = kAlias
         keyPassword = kPass

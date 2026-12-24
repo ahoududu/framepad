@@ -29,7 +29,7 @@ class ConfigWebServer(
   private val getHaosOverview: () -> HaosOverview? = { null },
   private val onCommand: ((String, Map<String, String>) -> Unit)? = null
 ) {
-  private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true }
+  private val json = Json { ignoreUnknownKeys = true; isLenient = true; prettyPrint = true; encodeDefaults = true }
   private val sessionCsrfToken = UUID.randomUUID().toString()
   private var serverSocket: ServerSocket? = null
   private var job: Job? = null
@@ -44,7 +44,7 @@ class ConfigWebServer(
         reuseAddress = true
         bind(java.net.InetSocketAddress(port))
       }
-    }.getOrNull() ?: return "http://${resolveLocalIpv4() ?: "127.0.0.1"}:$port"
+    }.getOrNull() ?: return ""
     serverSocket = socket
     job = scope.launch(Dispatchers.IO) {
       while (isActive && !socket.isClosed) {
@@ -85,12 +85,19 @@ class ConfigWebServer(
       val headerText = readHeaders(input) ?: return
       val lines = headerText.split("\r\n")
       val requestLine = lines.firstOrNull().orEmpty()
-      val contentLength = lines
+      val contentLengthHdr = lines
         .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
         ?.substringAfter(':')
         ?.trim()
-        ?.toIntOrNull()
-        ?: 0
+      val contentLength = contentLengthHdr?.toIntOrNull() ?: 0
+      val isChunked = lines.any {
+        it.startsWith("Transfer-Encoding:", ignoreCase = true) &&
+          it.contains("chunked", ignoreCase = true)
+      }
+      if (isChunked && contentLengthHdr == null) {
+        writeJsonResponse(sock, """{"ok":false,"error":"chunked encoding unsupported"}""", 400)
+        return
+      }
 
       if (contentLength > 524_288) {
         writeJsonResponse(sock, """{"ok":false,"error":"payload too large"}""", 413)
@@ -125,15 +132,20 @@ class ConfigWebServer(
           val cur = getConfig()
           val parsed = json.decodeFromString<FramePadConfig>(body)
           val merged = parsed.copy(
+            haosToken = parsed.haosToken.ifBlank { cur.haosToken },
+            pveToken = parsed.pveToken.ifBlank { cur.pveToken },
+            photoPassword = parsed.photoPassword.ifBlank { cur.photoPassword },
             photoHiddenUrlsJson = parsed.photoHiddenUrlsJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.photoHiddenUrlsJson,
             photoFavoritesJson = parsed.photoFavoritesJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.photoFavoritesJson,
             customEventsJson = parsed.customEventsJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.customEventsJson,
             applianceRulesJson = parsed.applianceRulesJson.takeIf { it.isNotBlank() && it != "[]" } ?: cur.applianceRulesJson,
+            powerTopologyJson = parsed.powerTopologyJson.takeIf { it.isNotBlank() && it != "{}" } ?: cur.powerTopologyJson,
+            haosLearnedSchemaJson = parsed.haosLearnedSchemaJson.takeIf { it.isNotBlank() && it != "{}" } ?: cur.haosLearnedSchemaJson,
             serverSyncEnabled = if (cur.serverSyncEnabled && !parsed.serverSyncEnabled && parsed.serverSyncUrl.isBlank()) true else parsed.serverSyncEnabled,
             serverSyncUrl = parsed.serverSyncUrl.ifBlank { cur.serverSyncUrl },
             serverDeviceId = parsed.serverDeviceId.ifBlank { cur.serverDeviceId },
             serverSyncToken = parsed.serverSyncToken.ifBlank { cur.serverSyncToken },
-            configRevision = if (parsed.configRevision > 0) parsed.configRevision else cur.configRevision
+            configRevision = if (parsed.configRevision > 0) maxOf(parsed.configRevision, cur.configRevision) else cur.configRevision
           )
           saveConfig(merged)
           writeJsonResponse(sock, """{"ok":true}""", 200)
@@ -205,7 +217,7 @@ class ConfigWebServer(
           diskAlertThresholdPct = params["diskAlertThresholdPct"]?.toIntOrNull() ?: cur.diskAlertThresholdPct,
           layoutMode = mode,
           stackedFramePosition = framePos,
-          frameSplitRatio = params["frameSplitRatio"]?.toFloatOrNull() ?: cur.frameSplitRatio,
+          frameSplitRatio = params["frameSplitRatio"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: cur.frameSplitRatio,
           stackedWidgetOrderCsv = params["stackedWidgetOrderCsv"] ?: cur.stackedWidgetOrderCsv,
           stackedAutoRotateEnabled = params["stackedAutoRotateEnabled"] == "on",
           stackedPinnedCount = params["stackedPinnedCount"]?.toIntOrNull() ?: cur.stackedPinnedCount,
@@ -215,9 +227,9 @@ class ConfigWebServer(
           floatingTopRightCsv = params["floatingTopRightCsv"] ?: cur.floatingTopRightCsv,
           floatingBottomLeftCsv = params["floatingBottomLeftCsv"] ?: cur.floatingBottomLeftCsv,
           floatingBottomRightCsv = params["floatingBottomRightCsv"] ?: cur.floatingBottomRightCsv,
-          floatingBgAlpha = params["floatingBgAlpha"]?.toFloatOrNull() ?: cur.floatingBgAlpha,
-          floatingCardScale = params["floatingCardScale"]?.toFloatOrNull() ?: cur.floatingCardScale,
-          uiScale = params["uiScale"]?.toFloatOrNull() ?: cur.uiScale,
+          floatingBgAlpha = params["floatingBgAlpha"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: cur.floatingBgAlpha,
+          floatingCardScale = params["floatingCardScale"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: cur.floatingCardScale,
+          uiScale = params["uiScale"]?.toFloatOrNull()?.takeIf { it.isFinite() } ?: cur.uiScale,
           floatingAutoRotate = params["floatingAutoRotate"] == "on",
           floatingShowPhotoMeta = params["floatingShowPhotoMeta"] == "on",
           guestLockEnabled = params["guestLockEnabled"] == "on",
@@ -229,9 +241,11 @@ class ConfigWebServer(
         saveConfig(updated)
         writeHtmlResponse(sock, renderPage(updated, saved = true))
       } else if (requestLine.startsWith("GET /api/config")) {
-        val querySession = requestLine.substringAfter('?', "").substringBefore(' ')
-          .split('&').firstOrNull { it.startsWith("session=") }?.substringAfter('=')
-        if (!isAuthorized(lines, querySession, requireCsrfWhenAuthed = false)) {
+        val qParts = requestLine.substringAfter('?', "").substringBefore(' ').split('&')
+        val querySession = qParts.firstOrNull { it.startsWith("session=") }?.substringAfter('=')
+        val queryTok = qParts.firstOrNull { it.startsWith("token=") }?.substringAfter('=')
+          ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+        if (!isAuthorized(lines, querySession, requireCsrfWhenAuthed = false, queryToken = queryTok)) {
           writeJsonResponse(sock, """{"ok":false,"error":"unauthorized"}""", 403)
           return
         }
@@ -248,7 +262,7 @@ class ConfigWebServer(
             extraHeaders = if (expectedSync.isNotEmpty()) listOf("Set-Cookie: framepad_sync=${java.net.URLEncoder.encode(expectedSync, "UTF-8")}; Path=/; HttpOnly; SameSite=Strict") else emptyList()
           )
         } else {
-          writeHtmlResponse(sock, renderLoginPage(errorMsg = "sync_token 校验失败，请重试"))
+          writeHtmlResponse(sock, renderLoginPage(errorMsg = "sync_token 校验失败，请重试"), statusCode = 401)
         }
       } else {
         val queryToken = requestLine.substringAfter('?', "").substringBefore(' ')
@@ -258,7 +272,10 @@ class ConfigWebServer(
         if (expectedSync.isNotEmpty() && !hasValidSyncCredential(lines, queryToken)) {
           writeHtmlResponse(sock, renderLoginPage())
         } else {
-          writeHtmlResponse(sock, renderPage(getConfig(), saved = false))
+          val extra = if (expectedSync.isNotEmpty() && !queryToken.isNullOrBlank()) {
+            listOf("Set-Cookie: framepad_sync=${java.net.URLEncoder.encode(expectedSync, "UTF-8")}; Path=/; HttpOnly; SameSite=Strict")
+          } else emptyList()
+          writeHtmlResponse(sock, renderPage(getConfig(), saved = false), extraHeaders = extra)
         }
       }
     }
@@ -287,10 +304,15 @@ class ConfigWebServer(
     return false
   }
 
-  private fun isAuthorized(headerLines: List<String>, sessionToken: String?, requireCsrfWhenAuthed: Boolean = false): Boolean {
+  private fun isAuthorized(
+    headerLines: List<String>,
+    sessionToken: String?,
+    requireCsrfWhenAuthed: Boolean = false,
+    queryToken: String? = null
+  ): Boolean {
     val expectedSync = getConfig().serverSyncToken.trim()
     if (expectedSync.isNotEmpty()) {
-      if (!hasValidSyncCredential(headerLines)) return false
+      if (!hasValidSyncCredential(headerLines, queryToken)) return false
       if (!requireCsrfWhenAuthed) return true
     }
     val hdrSession = headerLines
@@ -367,12 +389,13 @@ class ConfigWebServer(
     out.flush()
   }
 
-  private fun writeHtmlResponse(sock: Socket, html: String, extraHeaders: List<String> = emptyList()) {
+  private fun writeHtmlResponse(sock: Socket, html: String, extraHeaders: List<String> = emptyList(), statusCode: Int = 200) {
     val bytes = html.toByteArray(Charsets.UTF_8)
     val out = sock.getOutputStream()
     val extra = if (extraHeaders.isEmpty()) "" else extraHeaders.joinToString("\r\n", postfix = "\r\n")
+    val statusLine = if (statusCode == 401) "401 Unauthorized" else "200 OK"
     out.write(
-      ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\n${extra}Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+      ("HTTP/1.1 $statusLine\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\n${extra}Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
     )
     out.write(bytes)
     out.flush()
@@ -398,6 +421,7 @@ class ConfigWebServer(
       .replace("<", "&lt;")
       .replace(">", "&gt;")
       .replace("\"", "&quot;")
+      .replace("'", "&#39;")
     val banner = if (saved) "<div style='padding:10px;background:#065f46;color:#ecfdf5;border-radius:8px;margin-bottom:16px'>配置已保存到平板 DataStore！</div>" else ""
     val pveChecked = if (cfg.pveTrustSelfSigned) "checked" else ""
     val brightChecked = if (cfg.autoBrightnessSchedule) "checked" else ""

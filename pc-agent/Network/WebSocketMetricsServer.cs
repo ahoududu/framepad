@@ -41,7 +41,7 @@ public sealed class WebSocketMetricsServer : IDisposable
         public void Dispose()
         {
             try { Tcp.Dispose(); } catch { }
-            try { WriteLock.Dispose(); } catch { }
+            // Leave WriteLock intact for any in-flight SendAsync holder until GC rather than causing ObjectDisposedException mid-Release
         }
     }
 
@@ -53,6 +53,7 @@ public sealed class WebSocketMetricsServer : IDisposable
     private readonly ConcurrentDictionary<Guid, ClientSession> _clients = new();
     private int _activeConnections;
     private CancellationTokenSource? _cts;
+    private volatile bool _started;
 
     public int ClientCount => _clients.Count;
 
@@ -66,6 +67,8 @@ public sealed class WebSocketMetricsServer : IDisposable
 
     public void Start()
     {
+        if (_started) return;
+        _started = true;
         _cts = new CancellationTokenSource();
         _listener.Start();
         _ = AcceptLoopAsync(_cts.Token);
@@ -113,7 +116,8 @@ public sealed class WebSocketMetricsServer : IDisposable
             }
             catch
             {
-                await Task.Delay(500, ct);
+                if (ct.IsCancellationRequested) break;
+                try { await Task.Delay(500, ct); } catch (OperationCanceledException) { break; }
             }
         }
     }
@@ -144,25 +148,39 @@ public sealed class WebSocketMetricsServer : IDisposable
             }
 
             session = new ClientSession(tcp);
+            if (_clients.Count >= MaxClients)
+            {
+                session.Dispose();
+                session = null;
+                return;
+            }
             _clients[id] = session;
             var buffer = new byte[4096];
             using var fragStream = new MemoryStream();
+            var expectingContinuation = false;
             while (!ct.IsCancellationRequested && tcp.Connected)
             {
                 var (fin, opcode, payload) = await ReadFrameAsync(stream, buffer, ct);
                 if (opcode == 0x8 || opcode == -1) break; // Close or EOF
                 if (opcode == 0x9) // Ping -> Pong (RFC 6455 control frame <= 125 bytes)
                 {
-                    if (payload.Length > 125) break;
+                    if (!fin || payload.Length > 125) break;
                     await session.SendAsync(BuildControlFrame(0xA, payload), ct);
                     continue;
                 }
                 if (opcode == 0xA) continue; // Pong
                 if (opcode == 0x1 || opcode == 0x0)
                 {
+                    if (opcode == 0x1 && expectingContinuation) break;
+                    if (opcode == 0x0 && !expectingContinuation) break;
                     if (fragStream.Length + payload.Length > 65536) break;
                     if (payload.Length > 0) fragStream.Write(payload, 0, payload.Length);
-                    if (!fin) continue;
+                    if (!fin)
+                    {
+                        expectingContinuation = true;
+                        continue;
+                    }
+                    expectingContinuation = false;
                     var completeBytes = fragStream.ToArray();
                     fragStream.SetLength(0);
                     if (completeBytes.Length > 0)
@@ -321,6 +339,7 @@ public sealed class WebSocketMetricsServer : IDisposable
         var fin = (scratch[0] & 0x80) != 0;
         var opcode = scratch[0] & 0x0F;
         var masked = (scratch[1] & 0x80) != 0;
+        if (!masked) return (true, -1, Array.Empty<byte>()); // RFC 6455 §5.1 requires client frames to be masked
         long len = scratch[1] & 0x7F;
         if (len == 126)
         {
@@ -407,6 +426,5 @@ public sealed class WebSocketMetricsServer : IDisposable
         _cts?.Cancel();
         _listener.Stop();
         foreach (var id in _clients.Keys) RemoveClient(id);
-        _cts?.Dispose();
     }
 }

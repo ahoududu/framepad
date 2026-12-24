@@ -17,14 +17,18 @@ internal static class Program
         var safety = DriverSafetyGuard.Evaluate(args);
         if (args.Contains("--probe-once", StringComparer.OrdinalIgnoreCase))
         {
-            using var collector = new HardwareMetricsCollector(safety);
+            // Never load/clear the daemon's global lhm_driver.lock during diagnostic --probe-once unless forced
+            var probeSafety = args.Any(a => a.Equals("--force-driver", StringComparison.OrdinalIgnoreCase))
+                ? safety
+                : new DriverSafetyDecision(false, safety.ModeLabel, safety.Reason);
+            using var collector = new HardwareMetricsCollector(probeSafety);
             Console.Error.WriteLine($"[FramePad.PcAgent] {collector.SafetyDecision.ModeLabel}: {collector.SafetyDecision.Reason}");
             var payload = collector.Collect();
             Console.WriteLine(JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
             return;
         }
 
-        _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\FramePad.PcAgent.Singleton", out var createdNew);
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Global\FramePad.PcAgent.Singleton", out var createdNew);
         if (!createdNew)
         {
             _singleInstanceMutex.Dispose();
@@ -46,17 +50,30 @@ internal static class Program
 
     private static string? ResolveAgentToken(string[] args)
     {
-        for (var i = 0; i < args.Length - 1; i++)
+        for (var i = 0; i < args.Length; i++)
         {
             if (args[i].Equals("--token", StringComparison.OrdinalIgnoreCase))
-                return args[i + 1];
+            {
+                if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    throw new ArgumentException("参数 --token 缺少口令值");
+                }
+                return args[i + 1].Trim();
+            }
+            if (args[i].StartsWith("--token=", StringComparison.OrdinalIgnoreCase))
+            {
+                var tok = args[i]["--token=".Length..].Trim();
+                if (string.IsNullOrEmpty(tok)) throw new ArgumentException("参数 --token= 不能为空");
+                return tok;
+            }
         }
-        return Environment.GetEnvironmentVariable("FRAMEPAD_PC_TOKEN");
+        return Environment.GetEnvironmentVariable("FRAMEPAD_PC_TOKEN")?.Trim();
     }
 }
 
 internal sealed class TrayAppContext : ApplicationContext
 {
+    private readonly int _port;
     private readonly HardwareMetricsCollector _collector;
     private readonly WebSocketMetricsServer _wsServer;
     private readonly DiscoveryAndAdbService _discovery;
@@ -65,10 +82,12 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _modeItem;
     private readonly CancellationTokenSource _cts = new();
+    private bool _cleanedUp;
     private static readonly object _volumeLock = new();
 
     public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null)
     {
+        _port = port;
         _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync, authToken);
         _wsServer.Start(); // Bind port BEFORE touching hardware drivers so port conflicts never strand lhm_driver.lock
 
@@ -100,7 +119,8 @@ internal sealed class TrayAppContext : ApplicationContext
             Visible = true
         };
 
-        _wsServer.Start();
+        Application.ApplicationExit += (_, _) => CleanupResources();
+        Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => CleanupResources();
         _discovery.Start();
         _ = BroadcastMetricsLoopAsync(_cts.Token);
     }
@@ -114,7 +134,7 @@ internal sealed class TrayAppContext : ApplicationContext
                 var metrics = await Task.Run(() => _collector.Collect(), ct);
                 var json = JsonSerializer.Serialize(metrics);
                 await _wsServer.BroadcastJsonAsync(json, ct);
-                _statusItem.Text = $"端口 :19800 | 连接 {_wsServer.ClientCount} | {_discovery.LastAdbStatus}";
+                _statusItem.Text = $"端口 :{_port} | 连接 {_wsServer.ClientCount} | {_discovery.LastAdbStatus}";
                 await Task.Delay(1500, ct);
             }
             catch (OperationCanceledException)
@@ -210,16 +230,28 @@ internal sealed class TrayAppContext : ApplicationContext
         return null;
     }
 
+    private void CleanupResources()
+    {
+        if (_cleanedUp) return;
+        _cleanedUp = true;
+        try { _cts.Cancel(); } catch { }
+        try { _trayIcon.Visible = false; } catch { }
+        try { _wsServer.Dispose(); } catch { }
+        try { _discovery.Dispose(); } catch { }
+        try { _collector.Dispose(); } catch { }
+        try { _trayIcon.Dispose(); } catch { }
+        try { _ownedTrayIcon?.Dispose(); } catch { }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) CleanupResources();
+        base.Dispose(disposing);
+    }
+
     private void ExitApp()
     {
-        _cts.Cancel();
-        _trayIcon.Visible = false;
-        _wsServer.Dispose();
-        _discovery.Dispose();
-        _collector.Dispose();
-        _trayIcon.Dispose();
-        _ownedTrayIcon?.Dispose();
-        _cts.Dispose();
+        CleanupResources();
         ExitThread();
     }
 }

@@ -126,6 +126,7 @@ cd android-app
 
 ## 版本记录
 
+- **v0.5.8**（`versionCode = 26`）：全栈逻辑审计与稳定性全面加固——修复服务端（配置 fail-closed、`photo_server` SQLite 并发与地理索引、`device_manager` 全量同步字段与校验、`admin_server` XSS 与代理安全、`install/uninstall` 守护与目录防护）、Win PC 探针（WebSocket 帧校验与锁竞争、ADB 参数转义、NaN/Infinity 与硬件驱动防护）、CI/Release 签名校验，以及 Android 客户端（HAOS/PVE/OMV/ICS 解析边界、网页配参持久化安全、OTA fail-closed、Compose 焦点/弹窗防嵌套缩放、相册轮播与联动规则边界修复）。
 - **v0.5.7**（`versionCode = 25`）：将 `uiScale` 统一作用于主屏与全部弹出窗口，下限扩展至 `55%`；新增 `DenseModalScope` 消除 Material3 `48dp` 隐性触控留白；将亮度/缩放、电费功率（2 列网格）、全屋空调（2 列卡片）、HAOS 控制台、设置中心、天气详情重构为高密度自适应布局；新增 [HAOS 能力全景与插件配置指南](docs/HAOS_INTEGRATION_GUIDE.md)。
 - **v0.5.6**（`versionCode = 24`）：统一 Android 正式版签名密钥（GitHub Secrets 与本地持久 Keystore 一致），并在应用内 OTA 更新前预校验 APK 签名指纹；清理历史杂乱签名旧 Release。
 - **v0.5.5**（`versionCode = 23`）：日历小组件默认切换为周视图，并在「设置 → 相框/日历」及服务端管理台新增默认视图配置项（`周视图 / 收起摘要 / 整月视图`）。

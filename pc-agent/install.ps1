@@ -138,6 +138,9 @@ function Ensure-DotNet8DesktopRuntime {
         Write-Host "  [Q] 退出安装（未安装 .NET 8 Desktop Runtime 前无法继续）"
 
         $choice = Read-Host "请输入选项 [$(if ($wingetCmd) { '1/' } else { '' })2/3/Q]"
+        if ($null -eq $choice) {
+            throw "非交互环境无法读取选项；请先安装 .NET 8 Desktop Runtime (x64) 或传入 -AutoInstallRuntime。"
+        }
         switch ($choice.Trim().ToUpperInvariant()) {
             "1" {
                 if (-not $wingetCmd) {
@@ -178,14 +181,17 @@ function Ensure-DotNet8DesktopRuntime {
 }
 
 function Find-PrebuiltExe {
-    $candidates = @()
-    if ($SourceExe) { $candidates += $SourceExe }
-    $candidates += @(
+    if ($SourceExe) {
+        if (-not (Test-Path $SourceExe -PathType Leaf)) {
+            throw "指定的 -SourceExe 文件不存在: $SourceExe"
+        }
+        return (Resolve-Path $SourceExe).Path
+    }
+    $candidates = @(
         (Join-Path $ScriptDir "FramePad.PcAgent.exe"),
         (Join-Path $ScriptDir "dist\win-x64\FramePad.PcAgent.exe"),
         (Join-Path $ScriptDir "dist\win-x64-slim\FramePad.PcAgent.exe"),
-        (Join-Path $ScriptDir "bin\Release\net8.0-windows\win-x64\publish\FramePad.PcAgent.exe"),
-        (Join-Path $ScriptDir "bin\Release\net8.0-windows\FramePad.PcAgent.exe")
+        (Join-Path $ScriptDir "bin\Release\net8.0-windows\win-x64\publish\FramePad.PcAgent.exe")
     )
     foreach ($c in $candidates) {
         if ($c -and (Test-Path $c -PathType Leaf)) {
@@ -226,39 +232,11 @@ if ($selectedMode -eq "DotNet") {
     }
 }
 
-# 2. 停止已有任务与进程
-$existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($existingTask) {
-    Write-Log "停止已存在的计划任务: $TaskName"
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-}
-Get-Process -Name "FramePad.PcAgent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -like "*dev-ws-bridge.js*" } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Start-Sleep -Milliseconds 500
-
-# 清理可能由旧版本 LibreHardwareMonitor/WinRing0 残留的内核驱动服务，防止 Server/HVCI 环境重启蓝屏
-foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMonitor")) {
-    $svc = Get-Service -Name $drv -ErrorAction SilentlyContinue
-    if ($svc) {
-        Write-Log "清理旧版硬件驱动服务: $drv"
-        & sc.exe stop $drv 2>$null | Out-Null
-        & sc.exe delete $drv 2>$null | Out-Null
-    }
-}
-
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-# 3. 准备可执行文件
-$taskExecute = ""
-$taskArgs = ""
-
+# 2. 准备可执行产物（先编译新版本，再停用旧实例避免编译失败导致服务中断）
+$preparedExe = $null
 if ($selectedMode -eq "DotNet") {
-    $targetExe = Join-Path $InstallDir "FramePad.PcAgent.exe"
     if ($SourceExe -and $prebuiltExe) {
-        Write-Log "复制指定预编译产物: $prebuiltExe -> $targetExe"
-        Copy-Item -Path $prebuiltExe -Destination $targetExe -Force
+        $preparedExe = $prebuiltExe
     } elseif ($hasSdk -and (Test-Path $CsprojPath)) {
         $scFlag = if ($SelfContained) { "true" } else { "false" }
         Write-Log "检测到 .NET 8 SDK，正在编译发布轻量单文件 (SelfContained=$scFlag)..."
@@ -284,15 +262,46 @@ if ($selectedMode -eq "DotNet") {
         if ($LASTEXITCODE -ne 0) {
             throw "dotnet publish 失败（退出码 $LASTEXITCODE）。"
         }
-        $builtExe = Join-Path $publishOut "FramePad.PcAgent.exe"
-        Copy-Item -Path $builtExe -Destination $targetExe -Force
+        $preparedExe = Join-Path $publishOut "FramePad.PcAgent.exe"
     } elseif ($prebuiltExe) {
-        Write-Log "复制预编译产物: $prebuiltExe -> $targetExe"
-        Copy-Item -Path $prebuiltExe -Destination $targetExe -Force
+        $preparedExe = $prebuiltExe
     } else {
-        throw "DotNet 模式需要 .NET 8 SDK（用于编译）或通过 -SourceExe 指定已编译的 FramePad.PcAgent.exe。"
+        throw "DotNet 模式需要 .NET 8 SDK（用于编译）或通过 -SourceExe 指定已编译的单文件 FramePad.PcAgent.exe。"
     }
+}
 
+# 3. 停止已有任务与进程
+$existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($existingTask) {
+    Write-Log "停止已存在的计划任务: $TaskName"
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+}
+Get-Process -Name "FramePad.PcAgent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*dev-ws-bridge.js*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 500
+
+# 清理可能由旧版本 LibreHardwareMonitor/WinRing0 残留的内核驱动服务，防止 Server/HVCI 环境重启蓝屏
+foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMonitor")) {
+    $svc = Get-Service -Name $drv -ErrorAction SilentlyContinue
+    if ($svc) {
+        Write-Log "清理旧版硬件驱动服务: $drv"
+        & sc.exe stop $drv 2>$null | Out-Null
+        & sc.exe delete $drv 2>$null | Out-Null
+    }
+}
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+
+# 4. 复制运行文件
+$taskExecute = ""
+$taskArgs = ""
+
+if ($selectedMode -eq "DotNet") {
+    $targetExe = Join-Path $InstallDir "FramePad.PcAgent.exe"
+    Write-Log "复制可执行文件: $preparedExe -> $targetExe"
+    Copy-Item -Path $preparedExe -Destination $targetExe -Force
     if (-not (Test-Path $targetExe)) {
         throw "安装失败：未在 $InstallDir 找到 FramePad.PcAgent.exe"
     }
@@ -320,7 +329,7 @@ if ($selectedMode -eq "DotNet") {
 Set shell = CreateObject("WScript.Shell")
 shell.Run """$nodeExeEsc"" ""$jsEsc""", 0, False
 "@
-    Set-Content -Path $vbsPath -Value $vbsBody -Encoding ASCII
+    Set-Content -Path $vbsPath -Value $vbsBody -Encoding Unicode
     $taskExecute = "wscript.exe"
     $taskArgs = "`"$vbsPath`""
 }
@@ -357,8 +366,9 @@ $action = if ($taskArgs) {
 } else {
     New-ScheduledTaskAction -Execute $taskExecute -WorkingDirectory $InstallDir
 }
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$taskUser = ([Security.Principal.WindowsIdentity]::GetCurrent()).Name
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $taskUser
+$principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `

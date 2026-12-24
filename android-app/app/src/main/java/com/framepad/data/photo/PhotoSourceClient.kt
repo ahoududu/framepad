@@ -15,8 +15,11 @@ import java.io.StringReader
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
 class PhotoSourceClient(
@@ -60,6 +63,7 @@ class PhotoSourceClient(
     }
 
     return@withContext runCatching {
+      var skipResort = false
       val state = when (protocol) {
         PhotoProtocol.WEBDAV -> scanWebDav(normalized, username, passwordOrApiKey, includeVideos)
         PhotoProtocol.IMMICH -> loadImmichRandom(normalized, passwordOrApiKey, includeVideos)
@@ -67,11 +71,16 @@ class PhotoSourceClient(
           val rich = if (preferRichFeed) {
             tryLoadRichFeed(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays, sortOrder)
           } else null
-          rich ?: loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
+          if (rich != null) {
+            skipResort = true
+            rich
+          } else {
+            loadHttpIndex(normalized, username, passwordOrApiKey, includeVideos, filterText, clientId, filterNonScenic, collapseBursts, onThisDayWindowDays)
+          }
         }
         PhotoProtocol.LOCAL_DEVICE -> PhotoLibraryState()
       }
-      applySort(state, sortOrder)
+      if (skipResort) state else applySort(state, sortOrder)
     }.getOrElse { ex ->
       PhotoLibraryState(
         items = emptyList(),
@@ -102,7 +111,7 @@ class PhotoSourceClient(
 
     while (queue.isNotEmpty() && found.size < 300 && visited.size < 40) {
       val (dirUrl, depth) = queue.removeFirst()
-      val dirKey = dirUrl.trimEnd('/')
+      val dirKey = dirUrl.substringBefore('?').trimEnd('/')
       if (!visited.add(dirKey)) continue
 
       val reqBuilder = Request.Builder()
@@ -165,8 +174,14 @@ class PhotoSourceClient(
         .map { dto ->
           val isVideo = dto.type.equals("VIDEO", ignoreCase = true)
           val mediaUrl = if (isVideo) "$baseUrl/api/assets/${dto.id}/video/playback" else "$baseUrl/api/assets/${dto.id}/thumbnail?size=preview"
-          val datePart = dto.fileCreatedAt.take(10)
-          val timePart = if (dto.fileCreatedAt.length >= 16) dto.fileCreatedAt.substring(11, 16) else ""
+          val localDt = runCatching {
+            Instant.parse(dto.fileCreatedAt)
+              .atZone(ZoneId.systemDefault())
+              .toLocalDateTime()
+          }.getOrNull()
+          val datePart = localDt?.toLocalDate()?.toString() ?: dto.fileCreatedAt.take(10)
+          val timePart = localDt?.let { String.format("%02d:%02d", it.hour, it.minute) }
+            ?: if (dto.fileCreatedAt.length >= 16) dto.fileCreatedAt.substring(11, 16) else ""
           val capturedAt = listOfNotNull(datePart.ifBlank { null }, timePart.ifBlank { null }).joinToString(" ")
           val city = dto.exifInfo?.city?.takeIf { it.isNotBlank() }
           val state = dto.exifInfo?.state?.takeIf { it.isNotBlank() && it != city }
@@ -296,17 +311,24 @@ class PhotoSourceClient(
       val items = mutableListOf<PhotoItem>()
       val parsedUri = runCatching { URI(url) }.getOrNull()
       val rawPath = parsedUri?.path.orEmpty()
+      val lastSeg = rawPath.substringAfterLast('/')
+      val lastExt = lastSeg.substringAfterLast('.', "").lowercase()
+      val isFileUrl = lastSeg.contains('.') && lastExt in (imageExts + videoExts + setOf("txt", "json", "html", "htm"))
+      val baseNoQuery = url.substringBefore('?')
       val baseDir = when {
-        rawPath.isEmpty() || rawPath == "/" -> url.trimEnd('/')
-        rawPath.endsWith("/") -> url.trimEnd('/')
-        rawPath.substringAfterLast('/').contains('.') -> url.substringBeforeLast('/')
-        else -> url.trimEnd('/')
+        rawPath.isEmpty() || rawPath == "/" -> baseNoQuery.trimEnd('/')
+        rawPath.endsWith("/") -> baseNoQuery.trimEnd('/')
+        isFileUrl -> baseNoQuery.substringBeforeLast('/')
+        else -> baseNoQuery.trimEnd('/')
       }
 
       if (contentType.contains("text/html", ignoreCase = true) || body.contains("<a ", ignoreCase = true)) {
         val hrefRegex = Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         hrefRegex.findAll(body).forEach { match ->
           val href = match.groupValues[1]
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
           if (href.startsWith("?") || href == "../") return@forEach
           val resolved = resolveUrl(baseDir, href) ?: return@forEach
           val mediaType = detectMediaType(resolved, null, includeVideos)
@@ -329,29 +351,27 @@ class PhotoSourceClient(
         body.lineSequence()
           .map { it.trim() }
           .filter { it.isNotEmpty() && !it.startsWith("#") }
-          .take(500)
-          .forEach { line ->
+          .mapNotNull { line ->
             val resolved = if (line.startsWith("http://", true) || line.startsWith("https://", true)) {
               line
             } else {
               "$baseDir/${line.trimStart('/')}"
             }
-            val mediaType = detectMediaType(resolved, null, includeVideos)
-            if (mediaType != null) {
-              val title = decodeLastSegment(resolved)
-              items.add(
-                PhotoItem(
-                  id = resolved,
-                  url = resolved,
-                  title = title,
-                  subtitle = extractFolderLabel(resolved),
-                  headers = headers,
-                  mediaType = mediaType,
-                  capturedAt = parseFilenameCaptureTime(title)
-                )
-              )
-            }
+            val mediaType = detectMediaType(resolved, null, includeVideos) ?: return@mapNotNull null
+            val title = decodeLastSegment(resolved)
+            PhotoItem(
+              id = resolved,
+              url = resolved,
+              title = title,
+              subtitle = extractFolderLabel(resolved),
+              headers = headers,
+              mediaType = mediaType,
+              capturedAt = parseFilenameCaptureTime(title)
+            )
           }
+          .distinctBy { it.url }
+          .take(1000)
+          .forEach { items.add(it) }
       }
 
       val distinct = items.distinctBy { it.url }.take(1000)
@@ -378,7 +398,14 @@ class PhotoSourceClient(
   internal fun parseWebDavXml(xml: String, baseDir: String): List<WebDavEntry> {
     if (xml.isBlank()) return emptyList()
     val results = mutableListOf<WebDavEntry>()
-    val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+    val dbf = DocumentBuilderFactory.newInstance().apply {
+      isNamespaceAware = true
+      runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+      runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+      runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+      runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+      isExpandEntityReferences = false
+    }
     val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
     val responses = doc.getElementsByTagNameNS("*", "response")
     val fallbackResponses = if (responses.length == 0) doc.getElementsByTagName("response") else responses
@@ -406,7 +433,11 @@ class PhotoSourceClient(
   private fun resolveUrl(baseUrl: String, href: String): String? {
     return runCatching {
       val base = URI(if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/")
-      val safeHref = href.trim().replace(" ", "%20").replace("[", "%5B").replace("]", "%5D")
+      val safeHref = href.trim()
+        .replace(" ", "%20")
+        .replace("[", "%5B")
+        .replace("]", "%5D")
+        .replace("#", "%23")
       base.resolve(safeHref).toString()
     }.getOrNull()
   }
@@ -465,12 +496,13 @@ class PhotoSourceClient(
 
   private fun buildMetaEndpointCandidates(sourceBaseUrl: String, mediaUrl: String): List<String> {
     val candidates = linkedSetOf<String>()
-    val cleanSource = sourceBaseUrl.trim().trimEnd('/')
+    val cleanSource = sourceBaseUrl.trim().substringBefore('?').trimEnd('/')
     if (cleanSource.startsWith("http://", true) || cleanSource.startsWith("https://", true)) {
       val base = when {
         cleanSource.endsWith("/photos.txt", true) ||
           cleanSource.endsWith("/photos.json", true) ||
-          cleanSource.endsWith("/index.json", true) -> cleanSource.substringBeforeLast('/')
+          cleanSource.endsWith("/index.json", true) ||
+          cleanSource.endsWith("/feed", true) -> cleanSource.substringBeforeLast('/')
         else -> cleanSource
       }
       if (base.isNotBlank()) candidates.add("$base/meta")
@@ -523,9 +555,10 @@ class PhotoSourceClient(
     }
     if (!filterNonScenic) params.add("include_non_scenic=1")
     if (!collapseBursts) params.add("collapse_bursts=0")
+    val isFavFilter = cleanFilter == "★" || cleanFilter == "⭐" || cleanFilter == "收藏" || cleanFilter.equals("fav", ignoreCase = true)
+    if (isFavFilter) params.add("fav=1")
     val hasExplicitFilter = cleanFilter.isNotEmpty() &&
-      cleanFilter != "★" && cleanFilter != "⭐" && cleanFilter != "收藏" &&
-      !cleanFilter.equals("fav", ignoreCase = true) &&
+      !isFavFilter &&
       !cleanFilter.equals("type:video", ignoreCase = true) && cleanFilter != "仅视频"
     if (hasExplicitFilter) {
       when {
@@ -688,7 +721,7 @@ class PhotoSourceClient(
       val tracks = runCatching {
         client.newCall(reqBuilder.build()).execute().use { resp ->
           if (!resp.isSuccessful) return@use null
-          json.decodeFromString<BgmResponseDto>(resp.body?.string().orEmpty()).tracks.map { BgmTrack(it.name, it.url) }
+          json.decodeFromString<BgmResponseDto>(resp.body?.string().orEmpty()).tracks.map { BgmTrack(it.name, it.url, headers) }
         }
       }.getOrNull()
       if (tracks != null) return@withContext tracks
@@ -716,12 +749,13 @@ class PhotoSourceClient(
 
   private fun buildEndpointCandidatesFor(sourceBaseUrl: String, mediaUrl: String, suffixPath: String): List<String> {
     val candidates = linkedSetOf<String>()
-    val cleanSource = sourceBaseUrl.trim().trimEnd('/')
+    val cleanSource = sourceBaseUrl.trim().substringBefore('?').trimEnd('/')
     if (cleanSource.startsWith("http://", true) || cleanSource.startsWith("https://", true)) {
       val base = when {
         cleanSource.endsWith("/photos.txt", true) ||
           cleanSource.endsWith("/photos.json", true) ||
-          cleanSource.endsWith("/index.json", true) -> cleanSource.substringBeforeLast('/')
+          cleanSource.endsWith("/index.json", true) ||
+          cleanSource.endsWith("/feed", true) -> cleanSource.substringBeforeLast('/')
         else -> cleanSource
       }
       if (base.isNotBlank()) candidates.add("$base/$suffixPath")
@@ -918,7 +952,7 @@ class PhotoSourceClient(
   companion object {
     private val COMPACT_TS_REGEX = Regex("""(?:IMG|VID|PXL|MVIMG|Screenshot|WXWorkCapture|mmexport)[_-]?(20\d{2}|19\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})\d{0,2}""", RegexOption.IGNORE_CASE)
     private val DASHED_TS_REGEX = Regex("""(20\d{2}|19\d{2})[-_.](\d{2})[-_.](\d{2})[T _-](\d{2})[:.-](\d{2})""")
-    private val DATE_ONLY_REGEX = Regex("""\b(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])\b""")
+    private val DATE_ONLY_REGEX = Regex("""(?:^|[^0-9])(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)""")
 
     fun buildMotionUrl(mediaUrl: String): String {
       return when {
@@ -937,9 +971,17 @@ class PhotoSourceClient(
       val m = Regex("""(?:19|20)\d{2}[-_.](\d{2})[-_.](\d{2})""").find(capturedAt) ?: return false
       val mo = m.groupValues[1].toIntOrNull() ?: return false
       val day = m.groupValues[2].toIntOrNull() ?: return false
-      val cand = runCatching { LocalDate.of(today.year, mo, day) }.getOrNull() ?: return false
-      val diff = kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(today, cand))
-      return diff <= windowDays.coerceIn(0, 15)
+      val win = windowDays.coerceIn(0, 15).toLong()
+      // Check current, previous, and next year so Dec/Jan boundaries match, plus Feb 28 fallback for non-leap years
+      for (yr in (today.year - 1)..(today.year + 1)) {
+        val cand = runCatching { LocalDate.of(yr, mo, day) }
+          .recoverCatching { if (mo == 2 && day == 29) LocalDate.of(yr, 2, 28) else error("invalid") }
+          .getOrNull() ?: continue
+        if (kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(today, cand)) <= win) {
+          return true
+        }
+      }
+      return false
     }
 
     fun parseFilenameCaptureTime(nameOrUrl: String): String {
@@ -954,7 +996,9 @@ class PhotoSourceClient(
       }
       DATE_ONLY_REGEX.find(clean)?.let { m ->
         val (y, mo, d) = m.destructured
-        return "$y-$mo-$d"
+        if (runCatching { LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) }.isSuccess) {
+          return "$y-$mo-$d"
+        }
       }
       return ""
     }

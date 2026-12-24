@@ -36,8 +36,7 @@ object HttpClientFactory {
       .build()
   }
 
-  fun createClient(trustSelfSigned: Boolean): OkHttpClient {
-    if (!trustSelfSigned) return shared
+  private val cachedTrustAllClient: OkHttpClient by lazy {
     val trustAll = arrayOf<TrustManager>(
       object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
@@ -48,9 +47,13 @@ object HttpClientFactory {
     val sslContext = SSLContext.getInstance("TLS").apply {
       init(null, trustAll, SecureRandom())
     }
-    return shared.newBuilder()
+    shared.newBuilder()
       .sslSocketFactory(sslContext.socketFactory, trustAll[0] as X509TrustManager)
       .hostnameVerifier { _, _ -> true }
       .build()
+  }
+
+  fun createClient(trustSelfSigned: Boolean): OkHttpClient {
+    return if (!trustSelfSigned) shared else cachedTrustAllClient
   }
 }

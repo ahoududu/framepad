@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import threading
@@ -30,6 +31,8 @@ INT_RANGES = {
     "pcPort": (1, 65535),
     "photoIntervalSec": (5, 300),
     "photoVideoMaxSec": (0, 300),
+    "photoOnThisDayWindowDays": (0, 15),
+    "photoBgmVolumePct": (0, 100),
     "dayStartHour": (5, 11),
     "dayBrightnessPct": (10, 100),
     "eveningStartHour": (16, 22),
@@ -38,7 +41,7 @@ INT_RANGES = {
     "nightBrightnessPct": (3, 50),
     "autoNightUnoccupiedMinutes": (0, 240),
     "batteryMinPct": (10, 50),
-    "batteryMaxPct": (30, 98),
+    "batteryMaxPct": (20, 98),
     "pollIntervalSec": (2, 60),
     "cpuAlertThresholdPct": (50, 99),
     "tempAlertThresholdC": (45, 105),
@@ -58,13 +61,17 @@ ENUM_SETS = {
     "photoProtocol": {"WEBDAV", "IMMICH", "HTTP_INDEX", "LOCAL_DEVICE"},
     "photoSortOrder": {"SHUFFLE", "SEQUENTIAL"},
     "photoScaleMode": {"FIT", "CROP"},
+    "photoTransitionStyle": {"CROSSFADE", "KEN_BURNS_PAN", "SLIDE_CLEAN", "INSTANT"},
+    "photoFrameStyle": {"AMBIENT_BLUR", "CLEAN_MATTE", "POLAROID_CARD", "CINEMA_LETTERBOX"},
     "layoutMode": {"STACKED", "FLOATING"},
     "stackedFramePosition": {"LEFT", "RIGHT"},
     "calendarDefaultView": {"WEEK", "COLLAPSED", "MONTH"},
 }
 BOOL_KEYS = {
     "pcAutoDiscover", "pveTrustSelfSigned", "photoIncludeVideos", "photoVideoMuted",
-    "photoAutoCollage", "photoPlayMotion", "haosProactiveAlerts",
+    "photoAutoCollage", "photoPlayMotion", "photoAmbientPalette", "photoFilterNonScenic",
+    "photoCollapseBursts", "photoGuestSafeMode", "photoPauseWhenUnoccupied",
+    "photoWelcomeOnThisDay", "photoBgmEnabled", "photoSyncServerState", "haosProactiveAlerts",
     "autoBrightnessSchedule", "autoNightClockMode", "batteryProtectionEnabled", "keepScreenOn",
     "showCalendarCard", "showPcCard", "showPveCard", "showOmvCard", "showSparklines",
     "stackedAutoRotateEnabled", "floatingAutoRotate", "floatingShowPhotoMeta",
@@ -73,7 +80,7 @@ BOOL_KEYS = {
 STR_KEYS = {
     "pcHost", "pcMacAddress", "pveBaseUrl", "pveNode", "pveToken", "omvBaseUrl", "omvWorkbenchUrl",
     "photoSourceUrl", "photoUsername", "photoPassword", "photoHiddenUrlsJson", "photoFavoritesJson",
-    "photoFilterText", "icsUrl", "customEventsJson", "applianceRulesJson", "haosBaseUrl", "haosToken", "haosEntityIds",
+    "photoFilterText", "photoBgmUrl", "icsUrl", "customEventsJson", "applianceRulesJson", "haosBaseUrl", "haosToken", "haosEntityIds",
     "haosTempEntityId", "haosHumidityEntityId", "haosOutdoorTempEntityId", "haosWeatherEntityId",
     "haosOccupancyEntityId", "haosDoorbellEntityId", "haosChargerSwitchId", "haosFloorplanYaml", "powerTopologyJson", "haosLearnedSchemaJson", "stackedWidgetOrderCsv",
     "floatingTopLeftCsv", "floatingTopRightCsv", "floatingBottomLeftCsv", "floatingBottomRightCsv",
@@ -94,8 +101,14 @@ def validate_tablet_config_patch(patch: dict) -> tuple[dict, list[str]]:
             continue
         if k in INT_RANGES:
             lo, hi = INT_RANGES[k]
+            if isinstance(v, bool):
+                warnings.append(f"忽略无效布尔值于整数字段 {k}={v!r}")
+                continue
             try:
-                num = int(v)
+                fval = float(v)
+                if not math.isfinite(fval):
+                    raise ValueError("non-finite")
+                num = int(round(fval)) if isinstance(v, str) and "." in v else int(v)
             except (TypeError, ValueError):
                 warnings.append(f"忽略无效整数字段 {k}={v!r}")
                 continue
@@ -105,8 +118,13 @@ def validate_tablet_config_patch(patch: dict) -> tuple[dict, list[str]]:
             clean[k] = clamped
         elif k in FLOAT_RANGES:
             lo, hi = FLOAT_RANGES[k]
+            if isinstance(v, bool):
+                warnings.append(f"忽略无效浮点字段 {k}={v!r}")
+                continue
             try:
                 num = float(v)
+                if not math.isfinite(num):
+                    raise ValueError("non-finite")
             except (TypeError, ValueError):
                 warnings.append(f"忽略无效浮点字段 {k}={v!r}")
                 continue
@@ -133,6 +151,17 @@ def validate_tablet_config_patch(patch: dict) -> tuple[dict, list[str]]:
             clean[k] = str(v)
         else:
             warnings.append(f"忽略未识别字段 {k}")
+    if "batteryMinPct" in clean and "batteryMaxPct" in clean:
+        min_b = clean["batteryMinPct"]
+        if clean["batteryMaxPct"] < min_b + 10:
+            clean["batteryMaxPct"] = min(98, min_b + 10)
+            warnings.append(f"batteryMaxPct 已联动修正为 >= {min_b + 10}")
+    if "eveningStartHour" in clean and "nightStartHour" in clean:
+        ev = clean["eveningStartHour"]
+        min_night = min(23, ev + 1)
+        if clean["nightStartHour"] < min_night:
+            clean["nightStartHour"] = min_night
+            warnings.append(f"nightStartHour 已联动修正为 >= {min_night}")
     return clean, warnings
 
 ALLOWED_COMMANDS = {
@@ -203,7 +232,8 @@ def _load_unlocked() -> dict:
         # Preserve corrupted file and recover from latest valid snapshot before refusing overwrite
         corrupt_bak = f"{DEVICES_PATH}.corrupt-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
         try:
-            os.replace(DEVICES_PATH, corrupt_bak)
+            with open(DEVICES_PATH, "rb") as rf, open(corrupt_bak, "wb") as wf:
+                wf.write(rf.read())
         except OSError:
             pass
         if os.path.isdir(SNAPSHOT_DIR):
@@ -422,12 +452,17 @@ def verify_sync_token(provided: str | None) -> bool:
         return hmac.compare_digest((provided or "").strip().encode("utf-8"), expected.encode("utf-8"))
 
 
-def save_common_config(common_cfg: dict, sync_token: str | None = None, bump_devices: bool = True) -> dict:
+def save_common_config(common_cfg: dict | None, sync_token: str | None = None, bump_devices: bool = True) -> dict:
     now = time.time()
-    clean_common, warnings = validate_tablet_config_patch(common_cfg if isinstance(common_cfg, dict) else {})
+    clean_common: dict | None = None
+    warnings: list[str] = []
+    if common_cfg is not None:
+        if not isinstance(common_cfg, dict):
+            raise ValueError("common_config 必须是 JSON 对象")
+        clean_common, warnings = validate_tablet_config_patch(common_cfg)
     with _LOCK:
         store = _load_unlocked()
-        if isinstance(common_cfg, dict):
+        if clean_common is not None:
             store["common_config"] = clean_common
         if sync_token is not None:
             store["sync_token"] = str(sync_token).strip()
@@ -543,8 +578,12 @@ def restore_snapshot(filename: str) -> dict:
         if not isinstance(raw, dict) or not isinstance(raw.get("devices"), dict):
             raise ValueError("快照文件格式无效")
         now = time.time()
+        clean_common, _ = validate_tablet_config_patch(raw.get("common_config") or {})
+        raw["common_config"] = clean_common
         for did, dev in raw["devices"].items():
             if isinstance(dev, dict):
+                clean_ovr, _ = validate_tablet_config_patch(dev.get("overrides") or {})
+                dev["overrides"] = clean_ovr
                 restored_rev = _safe_int(dev.get("revision", 0), 0)
                 dev["revision"] = min(9999999, max(cur_max_rev + 1, restored_rev + 1))
                 dev["updated_at"] = now
@@ -586,8 +625,11 @@ def import_bundle(raw: dict) -> dict:
         }
     clean_notes = [n for n in (raw.get("family_notes") or []) if isinstance(n, dict) and n.get("id") and n.get("text")]
     with _LOCK:
+        cur_store = _load_unlocked()
+        tok_raw = raw.get("sync_token")
+        resolved_tok = str(tok_raw).strip() if tok_raw is not None else str(cur_store.get("sync_token") or "").strip()
         store = {
-            "sync_token": str(raw.get("sync_token") or "").strip(),
+            "sync_token": resolved_tok,
             "common_config": clean_common,
             "devices": new_devices,
             "family_notes": clean_notes,
@@ -607,10 +649,26 @@ def delete_device_profile(device_id: str) -> bool:
         return True
 
 
+# Local-only / device-managed fields stripped or omitted by ServerSyncClient on tablet upload
+_TABLET_UPLOAD_EXCLUDED_KEYS = {
+    "photoHiddenUrlsJson",
+    "photoFavoritesJson",
+    "customEventsJson",
+    "applianceRulesJson",
+    "serverSyncEnabled",
+    "serverSyncUrl",
+    "serverDeviceId",
+    "serverSyncToken",
+    "configRevision",
+}
+
+
 def record_upload_from_tablet(device_id: str, name: str, room: str, cfg: dict) -> dict:
     now = time.time()
     dev_id = _normalize_device_id(device_id)
     clean_cfg, _ = validate_tablet_config_patch(cfg if isinstance(cfg, dict) else {})
+    for ex_k in _TABLET_UPLOAD_EXCLUDED_KEYS:
+        clean_cfg.pop(ex_k, None)
     with _LOCK:
         store = _load_unlocked()
         if not store.get("common_config") and clean_cfg:
@@ -631,7 +689,18 @@ def record_upload_from_tablet(device_id: str, name: str, room: str, cfg: dict) -
         if room:
             existing["room"] = room.strip()
         if existing.get("use_common", True):
-            existing["overrides"] = diff_against_common(clean_cfg, store.get("common_config", {}))
+            common_filtered = {
+                k: v for k, v in (store.get("common_config") or {}).items()
+                if k not in _TABLET_UPLOAD_EXCLUDED_KEYS
+            }
+            # Preserve any existing local-only overrides if they weren't sent
+            prev_local_ovr = {
+                k: v for k, v in (existing.get("overrides") or {}).items()
+                if k in _TABLET_UPLOAD_EXCLUDED_KEYS
+            }
+            new_ovr = diff_against_common(clean_cfg, common_filtered)
+            new_ovr.update(prev_local_ovr)
+            existing["overrides"] = new_ovr
         else:
             existing["overrides"] = copy.deepcopy(clean_cfg)
         next_rev = max(1, int(existing.get("revision", 0) or 0) + 1)
@@ -677,7 +746,7 @@ def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
                 "room": str(payload.get("room") or "").strip(),
                 "use_common": True,
                 "overrides": {},
-                "revision": 1 if has_common else 0,
+                "revision": (applied_rev + 1) if has_common else 0,
                 "updated_at": now,
                 "last_heartbeat": {},
                 "pending_commands": [],
@@ -708,12 +777,26 @@ def process_heartbeat(payload: dict, remote_ip: str = "") -> dict:
         dev["last_heartbeat"] = hb
 
         raw_cmds = dev.get("pending_commands") or []
-        due_cmds = [
-            {"command": c.get("command"), "payload": c.get("payload") or {}, "created_at": c.get("created_at")}
-            for c in raw_cmds
-            if (now - float(c.get("created_at", 0) or 0)) <= COMMAND_TTL_SEC
-        ]
-        dev["pending_commands"] = []
+        due_cmds = []
+        kept_cmds = []
+        for c in raw_cmds:
+            age = now - float(c.get("created_at", 0) or 0)
+            if age > COMMAND_TTL_SEC:
+                continue
+            due_cmds.append({"command": c.get("command"), "payload": c.get("payload") or {}, "created_at": c.get("created_at")})
+            # Retain unacknowledged commands briefly for retry unless already delivered >= 2 heartbeats
+            deliveries = _safe_int(c.get("deliveries", 0), 0) + 1
+            if deliveries < 2:
+                c_copy = dict(c)
+                c_copy["deliveries"] = deliveries
+                kept_cmds.append(c_copy)
+        dev["pending_commands"] = kept_cmds
+
+        acked_cmds = payload.get("acked_commands") or []
+        if isinstance(acked_cmds, list) and acked_cmds:
+            ack_ts = {float(a) for a in acked_cmds if isinstance(a, (int, float))}
+            if ack_ts:
+                dev["pending_commands"] = [c for c in dev["pending_commands"] if float(c.get("created_at", 0) or 0) not in ack_ts]
 
         server_rev = _safe_int(dev.get("revision", 0), 0)
         config_update = None
@@ -750,10 +833,11 @@ def queue_or_push_command(device_id: str, command: str, cmd_payload: dict | None
         port = int(hb.get("http_port", 0) or 0)
 
     # Try direct instant push if tablet ConfigWebServer port is active
+    host_url = f"[{ip}]" if ":" in ip else ip
     if ip and port > 0:
-        pushed = _http_post_json(f"http://{ip}:{port}/api/command", {"command": cmd, "payload": payload_dict}, sync_token=sync_tok, timeout=2.0)
+        pushed = _http_post_json(f"http://{host_url}:{port}/api/command", {"command": cmd, "payload": payload_dict}, sync_token=sync_tok, timeout=2.0)
         if pushed.get("ok"):
-            return {"ok": True, "mode": "direct_push", "target": f"{ip}:{port}"}
+            return {"ok": True, "mode": "direct_push", "target": f"{host_url}:{port}"}
 
     # Fallback: enqueue into pending_commands for next heartbeat (<=30s)
     with _LOCK:
@@ -781,11 +865,12 @@ def push_effective_config_to_device(device_view: dict, timeout: float = 1.8) -> 
     if ip and port > 0:
         with _LOCK:
             sync_tok = str(_load_unlocked().get("sync_token", "") or "").strip()
+        host_url = f"[{ip}]" if ":" in ip else ip
         body = copy.deepcopy(eff)
         body["configRevision"] = int(device_view.get("revision", 0) or 0)
-        res = _http_post_json(f"http://{ip}:{port}/api/config", body, sync_token=sync_tok, timeout=timeout)
+        res = _http_post_json(f"http://{host_url}:{port}/api/config", body, sync_token=sync_tok, timeout=timeout)
         if res.get("ok"):
-            return {"pushed": True, "mode": "direct_http", "target": f"{ip}:{port}"}
+            return {"pushed": True, "mode": "direct_http", "target": f"{host_url}:{port}"}
         return {"pushed": False, "mode": "queued_heartbeat", "reason": res.get("error", "unreachable")}
     return {"pushed": False, "mode": "queued_heartbeat", "reason": "no_active_web_port"}
 

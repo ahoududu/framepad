@@ -93,12 +93,23 @@ jobs:
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "$KS_B64" | base64 -d > "${RUNNER_TEMP}/release.keystore"
             echo "path=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "push" ]; then
-            echo "::error::Missing ANDROID_KEYSTORE_* GitHub Secrets! Refusing to sign official tag release with a random disposable keystore (which breaks in-app OTA upgrades)." >&2
+          elif [ "$EVENT_NAME" = "push" ] || [ "${{ needs.resolve-meta.outputs.prerelease }}" != "true" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_* GitHub Secrets! Refusing to sign official release with a temporary keystore (which breaks in-app OTA upgrades)." >&2
             exit 1
           else
-            echo "::warning::ANDROID_KEYSTORE_* secrets not set; workflow_dispatch will use a temporary CI keystore (OTA certificate mismatch expected)." >&2
+            echo "::warning::ANDROID_KEYSTORE_* secrets not set; prerelease workflow_dispatch will use a temporary CI keystore." >&2
             echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify Gradle versionName matches release tag
+        env:
+          TAG: ${{ needs.resolve-meta.outputs.tag }}
+        run: |
+          EXPECTED_VER="${TAG#v}"
+          ACTUAL_VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*"(.*)".*/\1/' | head -n 1)
+          if [ "$EXPECTED_VER" != "$ACTUAL_VER" ]; then
+            echo "::error::Tag ${TAG} (${EXPECTED_VER}) does not match app/build.gradle.kts versionName=${ACTUAL_VER}!" >&2
+            exit 1
           fi
 
       - name: Run unit tests, Lint, Debug & Release builds
@@ -133,8 +144,8 @@ jobs:
               --ks-key-alias framepad \
               --ks-pass pass:framepad \
               --key-pass pass:framepad \
-              --min-sdk-version 24 \
-              --v1-signing-enabled true \
+              --min-sdk-version 28 \
+              --v1-signing-enabled false \
               --v2-signing-enabled true \
               --v3-signing-enabled true \
               --out "$REL_OUT" \
@@ -145,12 +156,15 @@ jobs:
           fi
           "${BUILD_TOOLS}/apksigner" verify --verbose "$REL_OUT"
           cp "app/build/outputs/apk/debug/app-debug.apk" "${STAGE_DIR}/FramePad-${TAG}-android-debug.apk"
+          if [ -f "app/build/outputs/mapping/release/mapping.txt" ]; then
+            cp "app/build/outputs/mapping/release/mapping.txt" "${STAGE_DIR}/FramePad-${TAG}-android-mapping.txt"
+          fi
 
       - name: Upload Android release assets
         uses: actions/upload-artifact@v4
         with:
           name: release-android
-          path: ${{ runner.temp }}/release-android/*.apk
+          path: ${{ runner.temp }}/release-android/*
 
   build-pc-agent:
     needs: resolve-meta
@@ -286,7 +300,7 @@ jobs:
 
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" * --clobber --repo "${GITHUB_REPOSITORY}"
-            gh release edit "$TAG" --notes-file "${RUNNER_TEMP}/release_notes.md" --repo "${GITHUB_REPOSITORY}" "${EXTRA_ARGS[@]}"
+            gh release edit "$TAG" --notes-file "${RUNNER_TEMP}/release_notes.md" --prerelease="$PRE" --repo "${GITHUB_REPOSITORY}"
           else
             gh release create "$TAG" * \
               --repo "${GITHUB_REPOSITORY}" \

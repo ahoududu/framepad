@@ -35,6 +35,7 @@ Get-Process -Name "FramePad.PcAgent" -ErrorAction SilentlyContinue | Stop-Proces
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*dev-ws-bridge.js*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 500
 
 foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMonitor")) {
     $svc = Get-Service -Name $drv -ErrorAction SilentlyContinue
@@ -45,16 +46,20 @@ foreach ($drv in @("WinRing0_1_2_0", "LibreHardwareMonitor", "R0LibreHardwareMon
     }
 }
 
-foreach ($name in @("FramePad PC Agent TCP 19800", "FramePad PC Agent UDP 19800")) {
-    if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) {
-        Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
-        Write-Log "已移除防火墙规则: $name"
-    }
+foreach ($rule in (Get-NetFirewallRule -DisplayName "FramePad PC Agent*" -ErrorAction SilentlyContinue)) {
+    Remove-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue
+    Write-Log "已移除防火墙规则: $($rule.DisplayName)"
 }
 
-if ($Purge -and (Test-Path $InstallDir)) {
-    Remove-Item -Path $InstallDir -Recurse -Force
-    Write-Log "已删除安装目录: $InstallDir"
+if ($Purge) {
+    $progData = Join-Path $env:ProgramData "FramePad.PcAgent"
+    if (Test-Path $progData) {
+        Remove-Item -Path $progData -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $InstallDir) {
+        Remove-Item -Path $InstallDir -Recurse -Force
+        Write-Log "已删除安装目录: $InstallDir"
+    }
 } else {
     Write-Log "卸载完成（保留目录: $InstallDir；如需一并删除请加 -Purge）"
 }

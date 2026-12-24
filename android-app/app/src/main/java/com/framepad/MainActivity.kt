@@ -24,7 +24,12 @@ class MainActivity : ComponentActivity() {
     configureImmersiveWindow()
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-      LaunchedEffect(uiState.brightnessDecision, uiState.manualBrightnessOverride) {
+      LaunchedEffect(
+        uiState.brightnessDecision,
+        uiState.manualBrightnessOverride,
+        uiState.nightClockMode,
+        uiState.effectiveBrightness
+      ) {
         val decision = uiState.brightnessDecision
         if (decision.keepScreenAwake) {
           window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

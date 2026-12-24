@@ -21,8 +21,10 @@ TEMP_RE = re.compile(r"(-?[0-9]+(?:\.[0-9]+)?)\s*C")
 
 def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
     ver = str(node.get("version", "v3")).lower()
+    if ver not in ("v1", "v2c", "v3", "1", "2c", "3"):
+        raise ValueError(f"不支持的 SNMP 版本: {ver}")
     host = str(node.get("host", "")).strip()
-    if host.startswith("-"):
+    if not host or host.startswith("-"):
         raise ValueError("SNMP host 格式非法")
     port = int(node.get("port", 161) or 161)
     if ":" in host and not host.startswith("["):
@@ -36,6 +38,8 @@ def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
         return [*base, vflag, "-c", comm, "--", target]
 
     sec = str(node.get("security_level", "authPriv") or "authPriv")
+    if sec not in ("authPriv", "authNoPriv", "noAuthNoPriv"):
+        sec = "authPriv"
     user = str(node.get("username", "framepad") or "framepad")
     args = [*base, "-v3", "-l", sec, "-u", user]
     if sec in ("authNoPriv", "authPriv"):
@@ -50,9 +54,21 @@ def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
     return args
 
 
-def run_snmp(args: list[str], cmd: str = "snmpwalk", timeout: int = 18) -> str:
+def run_snmp(args: list[str], cmd: str = "snmpwalk", timeout: int | None = None) -> str:
+    if timeout is None:
+        # Derive timeout from -t / -r in args so larger user timeouts aren't prematurely killed
+        t_val = 2
+        r_val = 1
+        try:
+            if "-t" in args:
+                t_val = int(args[args.index("-t") + 1])
+            if "-r" in args:
+                r_val = int(args[args.index("-r") + 1])
+        except Exception:
+            pass
+        timeout = max(18, t_val * (r_val + 1) * 4 + 6)
     proc = subprocess.run([cmd, *args], capture_output=True, text=True, timeout=timeout)
-    if proc.returncode != 0 and not proc.stdout:
+    if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"{cmd} failed ({proc.returncode})")
     return proc.stdout
 
@@ -384,7 +400,8 @@ class SnapshotStore:
             futs = {pool.submit(poll_node, n, timeout_sec, retries): n for n in nodes}
             for fut, n in futs.items():
                 try:
-                    res = fut.result()
+                    fut_timeout = max(25, timeout_sec * (retries + 1) * 12)
+                    res = fut.result(timeout=fut_timeout)
                     results.append(res)
                     statuses.append({
                         "id": n.get("id"),
@@ -425,7 +442,7 @@ class SnapshotStore:
         else:
             with self._lock:
                 self.nodes_status = statuses
-                if enabled_nodes:
+                if nodes:
                     self.ready = False
         return poll_sec
 

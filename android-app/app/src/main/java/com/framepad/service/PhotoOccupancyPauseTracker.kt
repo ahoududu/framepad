@@ -34,8 +34,13 @@ class PhotoOccupancyPauseTracker(
       lastWelcomeDateStr != todayDateStr
 
     val nextAutoPaused = when {
-      !pauseWhenUnoccupied || haosOccupied == null -> {
+      !pauseWhenUnoccupied -> {
         suppressedUntilOccupied = false
+        lastOccupiedMs = nowMs
+        false
+      }
+      haosOccupied == null -> {
+        // Clear stale auto-pause when sensor disappears, while keeping manual suppression across reconnects
         lastOccupiedMs = nowMs
         false
       }

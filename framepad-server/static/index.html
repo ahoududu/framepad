@@ -500,14 +500,14 @@ function renderOverview(data) {
   const photoPort = data.config.photo.listen_port;
   const prefix = data.config.photo.web_prefix;
   document.getElementById("urlGuide").innerHTML = [
-    `<div><b>NAS 探针地址：</b>http://${hostIp}:${snmpPort}</div>`,
-    `<div><b>相框照片源 (80)：</b>http://${hostIp}${prefix}/photos.txt</div>`,
-    `<div><b>相框照片源 (${photoPort})：</b>http://${hostIp}:${photoPort}/photos.txt</div>`,
-    `<div><b>管理控制台：</b>http://${hostIp}/framepad-admin/ 或 :${photoPort}/admin/</div>`,
+    `<div><b>NAS 探针地址：</b>http://${escHtml(hostIp)}:${escHtml(snmpPort)}</div>`,
+    `<div><b>相框照片源 (80)：</b>http://${escHtml(hostIp)}${escHtml(prefix)}/photos.txt</div>`,
+    `<div><b>相框照片源 (${escHtml(photoPort)})：</b>http://${escHtml(hostIp)}:${escHtml(photoPort)}/photos.txt</div>`,
+    `<div><b>管理控制台：</b>http://${escHtml(hostIp)}/framepad-admin/ 或 :${escHtml(photoPort)}/admin/</div>`,
   ].join("");
 
   document.getElementById("mountList").innerHTML = (h.mounts || []).map(m =>
-    `<div><b>${m.mount}</b>：${m.used} / ${m.size} (${m.pct}，可用 ${m.avail})</div>`
+    `<div><b>${escHtml(m.mount)}</b>：${escHtml(m.used)} / ${escHtml(m.size)} (${escHtml(m.pct)}，可用 ${escHtml(m.avail)})</div>`
   ).join("");
 }
 
@@ -721,6 +721,7 @@ function collectConfig() {
 }
 
 async function saveAllConfig() {
+  if (!CFG) { toast("配置尚未加载完成，请稍候", true); return; }
   collectConfig();
   const res = await fetchJson("/api/config", {
     method: "POST",
@@ -730,25 +731,7 @@ async function saveAllConfig() {
   if (res.ok) {
     const warn = (res.warnings || []).join("；");
     toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
-    async function introspectHaosSchema() {
-  const box = document.getElementById("haosIntrospectBox");
-  box.classList.remove("hidden");
-  box.textContent = "正在连接 HAOS 探测已安装插件实体与服务 Schema...";
-  try {
-    const res = await fetchJson("/api/haos/introspect");
-    if (!res.ok) {
-      box.textContent = "探测失败：" + (res.error || "未知错误");
-      return;
-    }
-    const domStr = Object.entries(res.domain_counts || {}).slice(0, 14).map(([k, v]) => `${k}(${v})`).join(", ");
-    box.textContent = `HAOS 在线：共 ${res.entity_count} 个实体、${res.service_domain_count} 个服务域 | 主要域：${domStr}`;
-    toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
-  } catch (e) {
-    box.textContent = "请求异常：" + e.message;
-  }
-}
-
-loadOverview();
+    loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -761,25 +744,7 @@ async function ctlSvc(unit, action) {
     body: JSON.stringify({ unit, action })
   });
   toast(res.ok ? `${unit} 已执行 ${action}` : `操作失败: ${res.error}`, !res.ok);
-  async function introspectHaosSchema() {
-  const box = document.getElementById("haosIntrospectBox");
-  box.classList.remove("hidden");
-  box.textContent = "正在连接 HAOS 探测已安装插件实体与服务 Schema...";
-  try {
-    const res = await fetchJson("/api/haos/introspect");
-    if (!res.ok) {
-      box.textContent = "探测失败：" + (res.error || "未知错误");
-      return;
-    }
-    const domStr = Object.entries(res.domain_counts || {}).slice(0, 14).map(([k, v]) => `${k}(${v})`).join(", ");
-    box.textContent = `HAOS 在线：共 ${res.entity_count} 个实体、${res.service_domain_count} 个服务域 | 主要域：${domStr}`;
-    toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
-  } catch (e) {
-    box.textContent = "请求异常：" + e.message;
-  }
-}
-
-loadOverview();
+  loadOverview();
 }
 
 async function triggerPhotoScan() {
@@ -792,7 +757,7 @@ async function loadPhotoSamples() {
   const res = await fetchJson("/api/photos/sample?count=8");
   const el = document.getElementById("photoThumbs");
   if (!res.ok) { toast("预览失败: " + res.error, true); return; }
-  el.innerHTML = res.urls.map(u => `<a href="${u}" target="_blank"><img src="${u}" loading="lazy"></a>`).join("");
+  el.innerHTML = res.urls.map(u => `<a href="${escHtml(u)}" target="_blank"><img src="${escHtml(u)}" loading="lazy"></a>`).join("");
 }
 
 async function uploadQuickPhoto() {
@@ -842,9 +807,9 @@ async function loadPhotoSharedState() {
   const el = document.getElementById("photoFlaggedList");
   el.innerHTML = (res.flaggedNonScenic || []).slice(0, 16).map(it =>
     `<div style="background:#0f172a;padding:6px;border-radius:8px;border:1px solid var(--border)">
-      <a href="${it.thumbUrl}" target="_blank"><img src="${it.thumbUrl}" loading="lazy"></a>
+      <a href="${escHtml(it.thumbUrl)}" target="_blank"><img src="${escHtml(it.thumbUrl)}" loading="lazy"></a>
       <div style="font-size:11px;color:#fbbf24;margin:4px 0">${escHtml(it.reason || "非摄影图")}</div>
-      <button class="sm" onclick="restoreScenicPhoto('${escHtml(it.rel)}')">误杀放行</button>
+      <button class="sm" data-rel="${escHtml(it.rel)}" onclick="restoreScenicPhoto(this.dataset.rel)">误杀放行</button>
     </div>`
   ).join("");
 }
@@ -942,13 +907,13 @@ function renderDevicesTab() {
           </div>
           <div class="actions">
             <button class="sm primary" onclick="pushDeviceByIdx(${idx})">下发配置</button>
-            <button class="sm" onclick="sendDevCmd('${escHtml(d.id)}','refresh')">刷新</button>
-            <button class="sm" onclick="sendDevCmd('${escHtml(d.id)}','next_photo')">下一张</button>
-            <button class="sm" onclick="sendDevCmd('${escHtml(d.id)}','toggle_night_clock')">纯时钟</button>
-            <button class="sm" onclick="sendDevCmd('${escHtml(d.id)}','clean_lock')">擦屏锁</button>
+            <button class="sm" data-id="${escHtml(d.id)}" onclick="sendDevCmd(this.dataset.id,'refresh')">刷新</button>
+            <button class="sm" data-id="${escHtml(d.id)}" onclick="sendDevCmd(this.dataset.id,'next_photo')">下一张</button>
+            <button class="sm" data-id="${escHtml(d.id)}" onclick="sendDevCmd(this.dataset.id,'toggle_night_clock')">纯时钟</button>
+            <button class="sm" data-id="${escHtml(d.id)}" onclick="sendDevCmd(this.dataset.id,'clean_lock')">擦屏锁</button>
             <button class="sm" onclick="editDeviceByIdx(${idx})">编辑</button>
-            <button class="sm" onclick="cloneDevice('${escHtml(d.id)}')">克隆</button>
-            <button class="sm danger" onclick="deleteDevice('${escHtml(d.id)}')">删除</button>
+            <button class="sm" data-id="${escHtml(d.id)}" onclick="cloneDevice(this.dataset.id)">克隆</button>
+            <button class="sm danger" data-id="${escHtml(d.id)}" onclick="deleteDevice(this.dataset.id)">删除</button>
           </div>
         </div>
         <div class="svc-meta" style="margin:6px 0 0">${escHtml(metaLine || "等待设备心跳上报...")}</div>
@@ -979,6 +944,15 @@ function renderDevicesTab() {
     snaps.map(s => `<option value="${escHtml(s.name)}">${escHtml(s.name)} (${(s.size/1024).toFixed(1)} KB)</option>`).join("");
   snapSel.value = prevSnap;
 
+  const pinUploadSel = document.getElementById("uploadPinTo");
+  if (pinUploadSel) {
+    const prevPin = pinUploadSel.value || "all";
+    pinUploadSel.innerHTML = `<option value="all">全部平板置顶 15 分钟</option>` +
+      devs.map(d => `<option value="${escHtml(d.id)}">仅 ${escHtml(d.name || d.id)}</option>`).join("") +
+      `<option value="none">仅入库不置顶</option>`;
+    pinUploadSel.value = [...pinUploadSel.options].some(o => o.value === prevPin) ? prevPin : "all";
+  }
+
   const noteSel = document.getElementById("note_target");
   const prevTarget = noteSel.value;
   noteSel.innerHTML = `<option value="">全屋所有平板</option>` +
@@ -987,7 +961,7 @@ function renderDevicesTab() {
   const notes = DEV_STATE.family_notes || [];
   document.getElementById("noteList").innerHTML = notes.length === 0
     ? `<div class="mono" style="color:var(--muted)">暂无有效家庭留言。</div>`
-    : notes.map(n => `<div class="node-card" style="margin-top:8px;padding:10px"><div class="node-head"><span><b>📌 ${escHtml(n.text)}</b> <span class="mono" style="color:var(--muted)">— ${escHtml(n.author || "家人")} · ${escHtml(n.target_device || "全屋")}</span></span><button class="sm danger" onclick="deleteFamilyNote('${escHtml(n.id)}')">撤回</button></div></div>`).join("");
+    : notes.map(n => `<div class="node-card" style="margin-top:8px;padding:10px"><div class="node-head"><span><b>📌 ${escHtml(n.text)}</b> <span class="mono" style="color:var(--muted)">— ${escHtml(n.author || "家人")} · ${escHtml(n.target_device || "全屋")}</span></span><button class="sm danger" data-nid="${escHtml(n.id)}" onclick="deleteFamilyNote(this.dataset.nid)">撤回</button></div></div>`).join("");
 }
 
 async function sendFamilyNote() {
@@ -1102,13 +1076,16 @@ async function cloneDevice(srcId) {
   }
 }
 
-async function downloadDevicesBundle() {
-  const data = await fetchJson("/api/devices/export");
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `framepad-devices-backup.json`;
-  a.click();
+function downloadDevicesBundle() {
+  fetchJson("/api/devices/export").then(data => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `framepad-devices-backup.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
 }
 
 async function importDevicesBundle(file) {
@@ -1211,13 +1188,16 @@ async function saveDeviceProfile(pushNow) {
   if (occRaw === '""' || occRaw === "''") ovr.haosOccupancyEntityId = "";
   else if (occRaw !== "") ovr.haosOccupancyEntityId = occRaw;
   const brRaw = document.getElementById("dev_ovr_bright").value.trim();
-  if (brRaw !== "") ovr.dayBrightnessPct = Number(brRaw);
+  if (brRaw === "") delete ovr.dayBrightnessPct;
+  else ovr.dayBrightnessPct = Number(brRaw);
   const nightRaw = document.getElementById("dev_ovr_night").value;
   if (nightRaw === "true") ovr.autoNightClockMode = true;
   else if (nightRaw === "false") ovr.autoNightClockMode = false;
+  else delete ovr.autoNightClockMode;
   const lockRaw = document.getElementById("dev_ovr_lock").value;
   if (lockRaw === "true") ovr.guestLockEnabled = true;
   else if (lockRaw === "false") ovr.guestLockEnabled = false;
+  else delete ovr.guestLockEnabled;
 
   const res = await fetchJson("/api/devices/save", {
     method: "POST",
@@ -1287,7 +1267,18 @@ async function deleteDevice(deviceId) {
 function fillCommonFromDevice() {
   const first = (DEV_STATE.devices || [])[0];
   if (!first || !first.effective_config) { toast("暂无可用设备配置可提取", true); return; }
-  document.getElementById("com_json").value = JSON.stringify(first.effective_config, null, 2);
+  const com = first.effective_config;
+  COMMON_EDITING_DIRTY = true;
+  document.getElementById("com_photo_url").value = com.photoSourceUrl || "";
+  document.getElementById("com_pc_host").value = com.pcHost || "";
+  document.getElementById("com_pve_url").value = com.pveBaseUrl || "";
+  document.getElementById("com_pve_node").value = com.pveNode || "";
+  document.getElementById("com_pve_token").value = com.pveToken || "";
+  document.getElementById("com_haos_url").value = com.haosBaseUrl || "";
+  document.getElementById("com_haos_token").value = com.haosToken || "";
+  document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
+  document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
+  document.getElementById("com_json").value = JSON.stringify(com, null, 2);
   toast(`已从 ${first.name} 填入公共模板表单，请按需编辑后点击保存`);
 }
 

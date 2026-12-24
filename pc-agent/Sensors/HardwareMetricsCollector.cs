@@ -15,9 +15,9 @@ public sealed class HardwareMetricsCollector : IDisposable
 
     private bool _disposed;
     private int _successfulDriverSamples;
+    private bool _sentinelOwned;
     private bool _driverProbeCleared;
-    private long _lastBytesSent;
-    private long _lastBytesReceived;
+    private readonly Dictionary<string, (long sent, long recv)> _prevNicBytes = new();
     private DateTimeOffset _lastNetSample = DateTimeOffset.MinValue;
 
     public DriverSafetyDecision SafetyDecision => _safety;
@@ -44,11 +44,12 @@ public sealed class HardwareMetricsCollector : IDisposable
     public HardwareMetricsCollector(DriverSafetyDecision? safetyDecision = null, bool enableNvmlInSafeMode = false)
     {
         _safety = safetyDecision ?? DriverSafetyGuard.Evaluate();
-        _userModeSampler = new SafeUserModeSampler(enableNvml: enableNvmlInSafeMode);
+        _userModeSampler = new SafeUserModeSampler(enableNvml: enableNvmlInSafeMode, warmCpuDelta: !_safety.AllowKernelDriver);
 
         if (_safety.AllowKernelDriver)
         {
             DriverSafetyGuard.MarkProbeStarted();
+            _sentinelOwned = true;
             try
             {
                 _lhmSampler = new LhmHardwareSampler();
@@ -58,9 +59,9 @@ public sealed class HardwareMetricsCollector : IDisposable
             }
             catch
             {
-                _lhmSampler?.Dispose();
+                try { _lhmSampler?.Dispose(); } catch { }
                 _lhmSampler = null;
-                DriverSafetyGuard.MarkProbeSucceeded();
+                // Preserve lhm_driver.lock so unexpected init crashes also trip Safe Mode on next launch
                 _driverProbeCleared = true;
                 _safety = new DriverSafetyDecision(
                     false,
@@ -70,7 +71,7 @@ public sealed class HardwareMetricsCollector : IDisposable
             }
         }
 
-        SampleNetworkBytes(out _lastBytesSent, out _lastBytesReceived);
+        SnapshotInitialNicBytes();
         _lastNetSample = DateTimeOffset.UtcNow;
     }
 
@@ -78,11 +79,15 @@ public sealed class HardwareMetricsCollector : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(HardwareMetricsCollector));
+            }
             SampleResult res = _lhmSampler is not null
                 ? _lhmSampler.Sample()
                 : _userModeSampler.Sample();
 
-            if (_lhmSampler is not null && !_driverProbeCleared)
+            if (_lhmSampler is not null && _sentinelOwned && !_driverProbeCleared)
             {
                 _successfulDriverSamples++;
                 if (_successfulDriverSamples >= 10)
@@ -97,29 +102,47 @@ public sealed class HardwareMetricsCollector : IDisposable
             {
                 res.CpuName = _userModeSampler.CachedCpuName;
             }
-            if (res.CpuUsage <= 0)
+            // Only advance user-mode CPU delta when LHM is not active, or prime it on first tick
+            if (_lhmSampler is null || res.CpuUsage <= 0 || !double.IsFinite(res.CpuUsage))
             {
-                res.CpuUsage = _userModeSampler.SampleCpuUsagePercent();
+                if (_lhmSampler is null && res.CpuUsage > 0 && double.IsFinite(res.CpuUsage))
+                {
+                    // Already sampled by user-mode sampler
+                }
+                else if (_lhmSampler is not null)
+                {
+                    var fallbackCpu = _userModeSampler.SampleCpuUsagePercent();
+                    if (res.CpuUsage <= 0 || !double.IsFinite(res.CpuUsage))
+                    {
+                        res.CpuUsage = fallbackCpu;
+                    }
+                }
             }
 
             var (usedGb, totalGb, memPercent) = ResolveMemory(res.MemUsedGb, res.MemAvailableGb);
             var net = CollectNetworkRates();
 
+            static double? Sanitize(double? v, int decimals = 1) =>
+                v.HasValue && double.IsFinite(v.Value) ? Math.Round(v.Value, decimals) : null;
+
+            var safeCpuUsage = double.IsFinite(res.CpuUsage) ? Math.Round(Math.Clamp(res.CpuUsage, 0.0, 100.0), 1) : 0.0;
+            var safeGpuUsage = Sanitize(res.GpuUsage) is { } gu ? Math.Clamp(gu, 0.0, 100.0) : 0.0;
+
             GpuMetrics? gpu = res.GpuName is null
                 ? null
                 : new GpuMetrics(
                     Name: res.GpuName,
-                    UsagePercent: res.GpuUsage ?? 0.0,
-                    TempCelsius: res.GpuTemp,
-                    VramUsedGb: res.VramUsedMb is null ? null : Math.Round(res.VramUsedMb.Value / 1024.0, 2),
-                    VramTotalGb: res.VramTotalMb is null ? null : Math.Round(res.VramTotalMb.Value / 1024.0, 2)
+                    UsagePercent: safeGpuUsage,
+                    TempCelsius: Sanitize(res.GpuTemp),
+                    VramUsedGb: res.VramUsedMb.HasValue && double.IsFinite(res.VramUsedMb.Value) ? Math.Round(res.VramUsedMb.Value / 1024.0, 2) : null,
+                    VramTotalGb: res.VramTotalMb.HasValue && double.IsFinite(res.VramTotalMb.Value) ? Math.Round(res.VramTotalMb.Value / 1024.0, 2) : null
                 );
 
             return new PcMetricsPayload(
                 Type: "pc_metrics",
                 Timestamp: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 Hostname: Environment.MachineName,
-                Cpu: new CpuMetrics(res.CpuName, Math.Round(res.CpuUsage, 1), res.CpuTemp, res.CpuPower),
+                Cpu: new CpuMetrics(res.CpuName, safeCpuUsage, Sanitize(res.CpuTemp), Sanitize(res.CpuPower)),
                 Gpu: gpu,
                 Memory: new MemoryMetrics(usedGb, totalGb, memPercent),
                 Network: net
@@ -131,28 +154,44 @@ public sealed class HardwareMetricsCollector : IDisposable
     {
         var now = DateTimeOffset.UtcNow;
         var elapsed = (now - _lastNetSample).TotalSeconds;
-        SampleNetworkBytes(out var sent, out var recv);
+        var current = ReadActiveNicCounters();
         _lastNetSample = now;
 
         if (elapsed <= 0.1)
         {
-            _lastBytesSent = sent;
-            _lastBytesReceived = recv;
+            _prevNicBytes.Clear();
+            foreach (var kv in current) _prevNicBytes[kv.Key] = kv.Value;
             return new NetworkMetrics(0, 0);
         }
 
-        var upMbps = Math.Max(0, (sent - _lastBytesSent) * 8.0 / elapsed / 1_000_000.0);
-        var downMbps = Math.Max(0, (recv - _lastBytesReceived) * 8.0 / elapsed / 1_000_000.0);
-        _lastBytesSent = sent;
-        _lastBytesReceived = recv;
+        long deltaSent = 0;
+        long deltaRecv = 0;
+        foreach (var (nicId, curVals) in current)
+        {
+            if (_prevNicBytes.TryGetValue(nicId, out var prevVals))
+            {
+                if (curVals.sent >= prevVals.sent) deltaSent += curVals.sent - prevVals.sent;
+                if (curVals.recv >= prevVals.recv) deltaRecv += curVals.recv - prevVals.recv;
+            }
+        }
+        _prevNicBytes.Clear();
+        foreach (var kv in current) _prevNicBytes[kv.Key] = kv.Value;
+
+        var upMbps = Math.Max(0, deltaSent * 8.0 / elapsed / 1_000_000.0);
+        var downMbps = Math.Max(0, deltaRecv * 8.0 / elapsed / 1_000_000.0);
 
         return new NetworkMetrics(Math.Round(upMbps, 2), Math.Round(downMbps, 2));
     }
 
-    private static void SampleNetworkBytes(out long sent, out long received)
+    private void SnapshotInitialNicBytes()
     {
-        sent = 0;
-        received = 0;
+        _prevNicBytes.Clear();
+        foreach (var kv in ReadActiveNicCounters()) _prevNicBytes[kv.Key] = kv.Value;
+    }
+
+    private static Dictionary<string, (long sent, long recv)> ReadActiveNicCounters()
+    {
+        var map = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         try
         {
             foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -161,14 +200,22 @@ public sealed class HardwareMetricsCollector : IDisposable
                 {
                     if (nic.OperationalStatus != OperationalStatus.Up) continue;
                     if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                    var desc = nic.Description ?? string.Empty;
+                    if (desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
+                        desc.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) ||
+                        desc.Contains("TAP-", StringComparison.OrdinalIgnoreCase) ||
+                        desc.Contains("Wintun", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
                     var stats = nic.GetIPStatistics();
-                    sent += stats.BytesSent;
-                    received += stats.BytesReceived;
+                    map[nic.Id] = (stats.BytesSent, stats.BytesReceived);
                 }
                 catch { }
             }
         }
         catch { }
+        return map;
     }
 
     private static (double usedGb, double totalGb, double percent) ResolveMemory(double? lhmUsed, double? lhmAvail)
@@ -198,12 +245,17 @@ public sealed class HardwareMetricsCollector : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            if (!_driverProbeCleared)
+            try
             {
+                _lhmSampler?.Dispose();
+            }
+            catch { }
+            if (_sentinelOwned && !_driverProbeCleared && _lhmSampler is not null)
+            {
+                // Delete sentinel only AFTER LHM driver closed cleanly (and never in Safe Mode)
                 DriverSafetyGuard.MarkProbeSucceeded();
                 _driverProbeCleared = true;
             }
-            _lhmSampler?.Dispose();
             _userModeSampler.Dispose();
         }
     }
@@ -240,12 +292,24 @@ public sealed class HardwareMetricsCollector : IDisposable
                 IsMemoryEnabled = true,
                 IsNetworkEnabled = false
             };
-            _computer.Open();
+            try
+            {
+                _computer.Open();
+            }
+            catch
+            {
+                try { _computer.Close(); } catch { }
+                throw;
+            }
         }
 
         public SampleResult Sample()
         {
+            static double? ValidRound(float? raw, int digits = 1) =>
+                raw.HasValue && float.IsFinite(raw.Value) ? Math.Round(raw.Value, digits) : null;
+
             var res = new SampleResult { CpuName = "CPU" };
+            var bestGpuPriority = -1;
             foreach (var hardware in _computer.Hardware)
             {
                 hardware.Update();
@@ -255,22 +319,22 @@ public sealed class HardwareMetricsCollector : IDisposable
                         res.CpuName = hardware.Name;
                         foreach (var sensor in hardware.Sensors)
                         {
-                            if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Total", StringComparison.OrdinalIgnoreCase) && sensor.Value.HasValue)
+                            if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Total", StringComparison.OrdinalIgnoreCase) && sensor.Value is float cpuLoad && float.IsFinite(cpuLoad))
                             {
-                                res.CpuUsage = Math.Round(sensor.Value.Value, 1);
+                                res.CpuUsage = Math.Round(cpuLoad, 1);
                             }
-                            else if (sensor.SensorType == SensorType.Temperature && sensor.Value.HasValue)
+                            else if (sensor.SensorType == SensorType.Temperature && ValidRound(sensor.Value) is double cpuTemp)
                             {
                                 if (res.CpuTemp is null || sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase) || sensor.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    res.CpuTemp = Math.Round(sensor.Value.Value, 1);
+                                    res.CpuTemp = cpuTemp;
                                 }
                             }
-                            else if (sensor.SensorType == SensorType.Power && sensor.Value.HasValue)
+                            else if (sensor.SensorType == SensorType.Power && ValidRound(sensor.Value) is double cpuPow)
                             {
                                 if (res.CpuPower is null || sensor.Name.Contains("Package", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    res.CpuPower = Math.Round(sensor.Value.Value, 1);
+                                    res.CpuPower = cpuPow;
                                 }
                             }
                         }
@@ -279,9 +343,10 @@ public sealed class HardwareMetricsCollector : IDisposable
                     case HardwareType.GpuNvidia:
                     case HardwareType.GpuAmd:
                     case HardwareType.GpuIntel:
-                        if (!IsVirtualOrBasicDisplay(hardware.Name) &&
-                            (res.GpuName is null || hardware.HardwareType != HardwareType.GpuIntel))
+                        var prio = hardware.HardwareType == HardwareType.GpuNvidia ? 3 : (hardware.HardwareType == HardwareType.GpuAmd ? 2 : 1);
+                        if (!IsVirtualOrBasicDisplay(hardware.Name) && prio > bestGpuPriority)
                         {
+                            bestGpuPriority = prio;
                             res.GpuName = hardware.Name;
                             res.GpuUsage = null;
                             res.GpuTemp = null;
@@ -289,26 +354,28 @@ public sealed class HardwareMetricsCollector : IDisposable
                             res.VramTotalMb = null;
                             foreach (var sensor in hardware.Sensors)
                             {
-                                if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) && sensor.Value.HasValue)
+                                if (sensor.SensorType == SensorType.Load && sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) && ValidRound(sensor.Value) is double gpuLoad)
                                 {
-                                    res.GpuUsage = Math.Round(sensor.Value.Value, 1);
+                                    res.GpuUsage = gpuLoad;
                                 }
-                                else if (sensor.SensorType == SensorType.Temperature && sensor.Value.HasValue)
+                                else if (sensor.SensorType == SensorType.Temperature && ValidRound(sensor.Value) is double gpuTemp)
                                 {
                                     if (res.GpuTemp is null || sensor.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
                                     {
-                                        res.GpuTemp = Math.Round(sensor.Value.Value, 1);
+                                        res.GpuTemp = gpuTemp;
                                     }
                                 }
-                                else if (sensor.SensorType == SensorType.SmallData && sensor.Value.HasValue)
+                                else if (sensor.SensorType == SensorType.SmallData && sensor.Value is float vramVal && float.IsFinite(vramVal))
                                 {
-                                    if (sensor.Name.Contains("Memory Used", StringComparison.OrdinalIgnoreCase))
+                                    if (sensor.Name.Contains("GPU Memory Used", StringComparison.OrdinalIgnoreCase) ||
+                                        (res.VramUsedMb is null && sensor.Name.Contains("Memory Used", StringComparison.OrdinalIgnoreCase)))
                                     {
-                                        res.VramUsedMb = sensor.Value.Value;
+                                        res.VramUsedMb = vramVal;
                                     }
-                                    else if (sensor.Name.Contains("Memory Total", StringComparison.OrdinalIgnoreCase))
+                                    else if (sensor.Name.Contains("GPU Memory Total", StringComparison.OrdinalIgnoreCase) ||
+                                             (res.VramTotalMb is null && sensor.Name.Contains("Memory Total", StringComparison.OrdinalIgnoreCase)))
                                     {
-                                        res.VramTotalMb = sensor.Value.Value;
+                                        res.VramTotalMb = vramVal;
                                     }
                                 }
                             }
@@ -318,15 +385,15 @@ public sealed class HardwareMetricsCollector : IDisposable
                     case HardwareType.Memory:
                         foreach (var sensor in hardware.Sensors)
                         {
-                            if (sensor.SensorType == SensorType.Data && sensor.Value.HasValue)
+                            if (sensor.SensorType == SensorType.Data && sensor.Value is float memVal && float.IsFinite(memVal))
                             {
                                 if (sensor.Name.Equals("Memory Used", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    res.MemUsedGb = sensor.Value.Value;
+                                    res.MemUsedGb = memVal;
                                 }
                                 else if (sensor.Name.Equals("Memory Available", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    res.MemAvailableGb = sensor.Value.Value;
+                                    res.MemAvailableGb = memVal;
                                 }
                             }
                         }
@@ -353,7 +420,7 @@ public sealed class HardwareMetricsCollector : IDisposable
         private ulong _prevUser;
         private bool _hasPrevCpu;
 
-        public SafeUserModeSampler(bool enableNvml = false)
+        public SafeUserModeSampler(bool enableNvml = false, bool warmCpuDelta = true)
         {
             CachedCpuName = ReadCpuNameFromRegistry();
             _registryGpu = ReadPrimaryGpuFromRegistry();
@@ -362,8 +429,8 @@ public sealed class HardwareMetricsCollector : IDisposable
             if (TryGetCpuTimes(out _prevIdle, out _prevKernel, out _prevUser))
             {
                 _hasPrevCpu = true;
-                // Brief initial window so single-shot --probe-once reports non-zero CPU delta
-                Thread.Sleep(120);
+                // Brief initial window only when needed so single-shot Safe Mode probe reports non-zero CPU delta without blocking GUI startup unnecessarily
+                if (warmCpuDelta) Thread.Sleep(120);
             }
         }
 
@@ -382,7 +449,7 @@ public sealed class HardwareMetricsCollector : IDisposable
                 gpuUsage = nvUtil;
                 gpuTemp = nvTemp;
                 vramUsedMb = nvUsedMb;
-                vramTotalMb = nvTotalMb;
+                if (nvTotalMb.HasValue) vramTotalMb = nvTotalMb;
             }
 
             return new SampleResult
@@ -459,6 +526,19 @@ public sealed class HardwareMetricsCollector : IDisposable
                     else if (adapter?.GetValue("HardwareInformation.MemorySize") is int dw && dw != 0)
                     {
                         vramMb = unchecked((uint)dw) / (1024.0 * 1024.0);
+                    }
+                    else if (adapter?.GetValue("HardwareInformation.MemorySize") is byte[] bytes)
+                    {
+                        if (bytes.Length >= 8)
+                        {
+                            var v64 = BitConverter.ToUInt64(bytes, 0);
+                            if (v64 > 0) vramMb = v64 / (1024.0 * 1024.0);
+                        }
+                        else if (bytes.Length >= 4)
+                        {
+                            var v32 = BitConverter.ToUInt32(bytes, 0);
+                            if (v32 > 0) vramMb = v32 / (1024.0 * 1024.0);
+                        }
                     }
                     candidates.Add((desc!, vramMb));
                 }

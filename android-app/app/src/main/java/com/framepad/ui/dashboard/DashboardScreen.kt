@@ -61,9 +61,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -155,6 +157,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -1146,14 +1149,26 @@ fun DashboardScreen(
           val t = state.config.haosBaseUrl.trim().trimEnd('/')
           if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
         }
-        Dialog(onDismissRequest = onDismissDoorbellCamera) {
-          Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF0B1120),
-            border = BorderStroke(1.2.dp, AccentAmber),
-            modifier = Modifier.fillMaxWidth(0.95f)
-          ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Dialog(
+          onDismissRequest = onDismissDoorbellCamera,
+          properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+          DenseModalScope {
+            Surface(
+              shape = RoundedCornerShape(18.dp),
+              color = Color(0xFF0B1120),
+              border = BorderStroke(1.2.dp, AccentAmber),
+              modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = rememberViewportMaxHeightDp(0.88f))
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(14.dp)
+                  .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1179,6 +1194,7 @@ fun DashboardScreen(
                   .background(Color.Black)
               )
               Text("画面自动刷新中（30 秒后自动收起）", fontSize = 11.sp, color = TextMuted)
+            }
             }
           }
         }
@@ -1597,10 +1613,12 @@ private fun PhotoFramePanel(
             modifier = Modifier
               .fillMaxSize()
               .graphicsLayer {
-                translationX = animatedDragX + panOffsetX
-                translationY = panOffsetY
-                scaleX = targetScale
-                scaleY = targetScale
+                if (photo.url == current.url) {
+                  translationX = animatedDragX + panOffsetX
+                  translationY = panOffsetY
+                  scaleX = targetScale
+                  scaleY = targetScale
+                }
               }
           ) {
             if (photo.mediaType == MediaType.VIDEO) {
@@ -1608,20 +1626,22 @@ private fun PhotoFramePanel(
                 url = photo.url,
                 headers = photo.headers,
                 scaleMode = state.config.photoScaleMode,
-                paused = state.isPhotoEffectivelyPaused,
-                muted = state.config.photoVideoMuted,
+                paused = state.isPhotoEffectivelyPaused || photo.url != current.url,
+                muted = state.config.photoVideoMuted || photo.url != current.url,
                 loop = items.size <= 1,
-                seekRequest = if (seekNonce > 0) seekNonce to seekTargetMs else null,
-                onPrepared = { onPhotoLoadSuccess() },
+                seekRequest = if (seekNonce > 0 && photo.url == current.url) seekNonce to seekTargetMs else null,
+                onPrepared = { if (photo.url == current.url) onPhotoLoadSuccess() },
                 onProgress = { pos, dur ->
-                  if (!isScrubbingVideo) {
-                    videoProgress = pos to dur
-                  } else if (dur > 0L) {
-                    videoProgress = videoProgress.first to dur
+                  if (photo.url == current.url) {
+                    if (!isScrubbingVideo) {
+                      videoProgress = pos to dur
+                    } else if (dur > 0L) {
+                      videoProgress = videoProgress.first to dur
+                    }
                   }
                 },
-                onCompleted = { onNextPhoto() },
-                onError = { onPhotoLoadError() },
+                onCompleted = { if (photo.url == current.url) onNextPhoto() },
+                onError = { if (photo.url == current.url) onPhotoLoadError() },
                 modifier = Modifier.fillMaxSize()
               )
             } else if (isDualCollage) {
@@ -1655,14 +1675,14 @@ private fun PhotoFramePanel(
                           if (knownPortraitMap.size > 400) knownPortraitMap.clear()
                           knownPortraitMap[panelPhoto.url] = dh > dw
                         }
-                        if (panelPhoto.url == photo.url) {
+                        if (panelPhoto.url == photo.url && photo.url == current.url) {
                           if (state.config.photoAmbientPalette) {
                             extractAmbientColorFromDrawable(res.result.drawable)?.let { rawAmbientTint = it }
                           }
                           onPhotoLoadSuccess()
                         }
                       },
-                      onError = { if (panelPhoto.url == photo.url) onPhotoLoadError() },
+                      onError = { if (panelPhoto.url == photo.url && photo.url == current.url) onPhotoLoadError() },
                       modifier = Modifier.fillMaxSize()
                     )
                     if (panelPhoto.url != photo.url) {
@@ -1742,14 +1762,16 @@ private fun PhotoFramePanel(
                     if (knownPortraitMap.size > 400) knownPortraitMap.clear()
                     knownPortraitMap[photo.url] = dh > dw
                   }
-                  if (state.config.photoAmbientPalette) {
-                    extractAmbientColorFromDrawable(res.result.drawable)?.let { rawAmbientTint = it }
+                  if (photo.url == current.url) {
+                    if (state.config.photoAmbientPalette) {
+                      extractAmbientColorFromDrawable(res.result.drawable)?.let { rawAmbientTint = it }
+                    }
+                    onPhotoLoadSuccess()
                   }
-                  onPhotoLoadSuccess()
                 },
                 onError = {
                   imageLoading = false
-                  onPhotoLoadError()
+                  if (photo.url == current.url) onPhotoLoadError()
                 },
                 modifier = Modifier.fillMaxSize()
               )
@@ -2434,7 +2456,7 @@ private fun VideoMediaPlayer(
     tv.setTransform(matrix)
   }
 
-  val exoPlayer = remember(url) {
+  val exoPlayer = remember(url, headers) {
     val httpFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .apply {
@@ -2679,8 +2701,9 @@ private fun FloatingCenterControlDock(
   onApplyPreset: (LayoutPreset) -> Unit = {},
   onSwitchToStacked: () -> Unit
 ) {
-  val isCurrentFav = state.currentPhoto?.url in state.favoritePhotoUrls
-  val isFavFilter = state.config.photoFilterText == "★" || state.config.photoFilterText == "收藏"
+  val isCurrentFav = state.currentPhoto?.let { it.isFavorite || it.url in state.favoritePhotoUrls } ?: false
+  val normPhotoFilter = state.config.photoFilterText.trim()
+  val isFavFilter = normPhotoFilter == "★" || normPhotoFilter == "⭐" || normPhotoFilter == "收藏" || normPhotoFilter.equals("fav", ignoreCase = true)
   Surface(
     shape = RoundedCornerShape(22.dp),
     color = Color(0xEC0B1120),
@@ -3287,12 +3310,22 @@ private fun CalendarMonthDialog(
                       showAddForm = false
                     }) { Text("收起") }
                     Button(onClick = {
-                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                      val cleanTitle = newTitle.trim()
+                      val validDate = runCatching { LocalDate.parse(newDate.trim()) }.getOrNull()
                       val targetId = editingEventId
+                      if (cleanTitle.isEmpty() || validDate == null) {
+                        if (targetId != null) {
+                          onEditEvent(targetId, newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                        } else {
+                          onAddEvent(newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                        }
+                        return@Button
+                      }
+                      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                       if (targetId != null) {
-                        onEditEvent(targetId, newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                        onEditEvent(targetId, cleanTitle, validDate.toString(), newTime.ifBlank { "全天" }, newRepeatRule)
                       } else {
-                        onAddEvent(newTitle, newDate, newTime.ifBlank { "全天" }, newRepeatRule)
+                        onAddEvent(cleanTitle, validDate.toString(), newTime.ifBlank { "全天" }, newRepeatRule)
                       }
                       editingEventId = null
                       newTitle = ""
@@ -4734,7 +4767,7 @@ private fun FloorplanLightsModal(
   onDismiss: () -> Unit
 ) {
   val parsed = remember(floorplanYaml) { FloorplanParser.parse(floorplanYaml) }
-  val haosData = (haosState as? SourceState.Online)?.data
+  val haosData = (haosState as? SourceState.Online)?.data ?: (haosState as? SourceState.Offline)?.lastData
   val entityStates = haosData?.entityStates.orEmpty()
   var showLabels by remember { mutableStateOf(true) }
   var mode3d by remember { mutableStateOf(true) }
@@ -4998,13 +5031,16 @@ private fun FloorplanLightsModal(
                         .offset {
                           IntOffset(
                             x = (cx - iconPx / 2f).roundToInt(),
-                            y = (cy - iconPx / 2f - (if (labelAbove && showLabels) 18 else 0)).roundToInt()
+                            y = (cy - iconPx / 2f - (if (labelAbove && showLabels) 18.dp.roundToPx() else 0)).roundToInt()
                           )
                         }
+                        .requiredWidth(iconSizeDp)
                         .clickable { onToggleEntity(resolvedId) }
                     ) {
                       if (showLabels && labelAbove) {
-                        FloorplanGlassLabel(name = el.name, isOn = isOn)
+                        Box(modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true)) {
+                          FloorplanGlassLabel(name = el.name, isOn = isOn)
+                        }
                       }
                       Box(
                         contentAlignment = Alignment.Center,
@@ -5044,7 +5080,9 @@ private fun FloorplanLightsModal(
                         }
                       }
                       if (showLabels && !labelAbove) {
-                        FloorplanGlassLabel(name = el.name, isOn = isOn)
+                        Box(modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true)) {
+                          FloorplanGlassLabel(name = el.name, isOn = isOn)
+                        }
                       }
                     }
                   }
@@ -5411,13 +5449,15 @@ private fun EnergyDetailModal(
                           else -> Color(0xFF334155)
                         }
                         val isEditingTopo = editingTopologyEntityId == dev.entityId
-                        val matchedCtrl = remember(dev.entityId, dev.name, allControllable) {
+                        val matchedCtrl = remember(dev.entityId, dev.name, dev.areaName, allControllable) {
                           val devPrefix = dev.entityId.substringAfter('.').substringBefore("_electric_power").substringBefore("_power")
-                          allControllable.firstOrNull { ctrl ->
-                            ctrl.domain in setOf("switch", "light", "fan", "climate") && (
-                              (devPrefix.length >= 6 && devPrefix in ctrl.entityId) ||
-                                (dev.name.length >= 2 && dev.name in ctrl.friendlyName)
-                              )
+                          val exactAreaMatches = allControllable.filter { ctrl ->
+                            ctrl.domain in setOf("switch", "light", "fan", "climate") &&
+                              (dev.areaName.isNullOrBlank() || ctrl.areaName.isNullOrBlank() || dev.areaName == ctrl.areaName)
+                          }
+                          exactAreaMatches.firstOrNull { ctrl ->
+                            (devPrefix.length >= 8 && (ctrl.entityId.substringAfter('.') == devPrefix || ctrl.entityId.substringAfter('.').startsWith("${devPrefix}_"))) ||
+                              (dev.name.length >= 3 && (ctrl.friendlyName == dev.name || ctrl.friendlyName.startsWith("${dev.name} ")))
                           }
                         }
                         Surface(
@@ -6312,16 +6352,23 @@ private fun nearestTempAt(points: List<TempPoint>, tsMs: Long): Float? {
   return best.value
 }
 
+private val LocalDenseModalApplied = staticCompositionLocalOf { false }
+
 @Composable
 internal fun DenseModalScope(
   scale: Float = 0.86f,
   content: @Composable () -> Unit
 ) {
+  if (LocalDenseModalApplied.current) {
+    content()
+    return
+  }
   val cur = LocalDensity.current
   val dense = remember(cur, scale) {
     Density(density = (cur.density * scale).coerceAtLeast(0.48f), fontScale = cur.fontScale)
   }
   CompositionLocalProvider(
+    LocalDenseModalApplied provides true,
     LocalDensity provides dense,
     LocalMinimumInteractiveComponentSize provides 24.dp,
     content = content
@@ -6947,13 +6994,25 @@ private fun BrightnessControlModal(
   onDismiss: () -> Unit
 ) {
   val isAuto = state.manualBrightnessOverride == null
-  var sliderVal by remember(state.effectiveBrightness) {
+  var isDraggingBrightness by remember { mutableStateOf(false) }
+  var sliderVal by remember {
     mutableFloatStateOf(
       if (state.effectiveBrightness >= 0f) state.effectiveBrightness.coerceIn(0.05f, 1.0f) else 0.6f
     )
   }
-  var scaleDraft by remember(state.config.uiScale) {
+  LaunchedEffect(state.effectiveBrightness, isAuto) {
+    if (!isDraggingBrightness && state.effectiveBrightness >= 0f) {
+      sliderVal = state.effectiveBrightness.coerceIn(0.05f, 1.0f)
+    }
+  }
+  var isDraggingScale by remember { mutableStateOf(false) }
+  var scaleDraft by remember {
     mutableFloatStateOf(state.config.uiScale.coerceIn(0.55f, 1.35f))
+  }
+  LaunchedEffect(state.config.uiScale) {
+    if (!isDraggingScale) {
+      scaleDraft = state.config.uiScale.coerceIn(0.55f, 1.35f)
+    }
   }
 
   Dialog(
@@ -7017,9 +7076,11 @@ private fun BrightnessControlModal(
               Slider(
                 value = sliderVal,
                 onValueChange = {
+                  isDraggingBrightness = true
                   sliderVal = it.coerceIn(0.05f, 1.0f)
                   onSetManualBrightness(sliderVal)
                 },
+                onValueChangeFinished = { isDraggingBrightness = false },
                 valueRange = 0.05f..1.0f
               )
             }
@@ -7045,8 +7106,14 @@ private fun BrightnessControlModal(
               }
               Slider(
                 value = scaleDraft,
-                onValueChange = { scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.55f, 1.35f) },
-                onValueChangeFinished = { onUpdateUiScale(scaleDraft) },
+                onValueChange = {
+                  isDraggingScale = true
+                  scaleDraft = (kotlin.math.round(it * 50f) / 50f).coerceIn(0.55f, 1.35f)
+                },
+                onValueChangeFinished = {
+                  isDraggingScale = false
+                  onUpdateUiScale(scaleDraft)
+                },
                 valueRange = 0.55f..1.35f
               )
             }
@@ -8193,7 +8260,8 @@ private fun SpaceAndSecurityTab(
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         rowZones.forEach { zone ->
           val activeRoomIds = haosData.allControllable.filter {
-            it.isActive && it.domain in setOf("light", "switch") && (it.areaName == zone.name || zone.name in it.friendlyName)
+            it.isActive && it.domain in setOf("light", "switch") &&
+              (it.areaName == zone.name || it.friendlyName == zone.name || it.friendlyName.startsWith("${zone.name} "))
           }.map { it.entityId }.distinct()
           Surface(
             shape = RoundedCornerShape(12.dp),
@@ -8349,7 +8417,7 @@ private fun ClimateGridTab(
     haosData.allControllable
       .filter { it.domain == "climate" && it.state != "unavailable" }
       .sortedByDescending { it.hvacModes.size }
-      .distinctBy { it.areaName ?: it.friendlyName.replace(" 空调", "").trim() }
+      .distinctBy { it.entityId }
   }
   val activeClimates = climates.filter { it.isActive }.map { it.entityId }
   val modeNames = mapOf("off" to "关机", "cool" to "制冷", "heat" to "制热", "dry" to "除湿", "fan_only" to "送风", "auto" to "自动")
@@ -8582,8 +8650,13 @@ private fun MediaAndTvTab(
   val mediaPlayers = haosData.mediaPlayers
   val notifyTargets = haosData.notifyTargets
   val remotes = haosData.allControllable.filter { it.domain == "remote" && it.state != "unavailable" }
-  var selectedNotifyId by remember(notifyTargets) {
+  var selectedNotifyId by remember {
     mutableStateOf(notifyTargets.firstOrNull()?.entityId.orEmpty())
+  }
+  LaunchedEffect(notifyTargets) {
+    if (notifyTargets.none { it.entityId == selectedNotifyId }) {
+      selectedNotifyId = notifyTargets.firstOrNull()?.entityId.orEmpty()
+    }
   }
   var notifyText by remember { mutableStateOf("") }
 
@@ -8594,8 +8667,11 @@ private fun MediaAndTvTab(
     mediaPlayers.forEach { mp ->
       val isPlaying = mp.state.equals("playing", true) || mp.state.equals("on", true)
       val isIrTv = mp.sourceList.isNotEmpty() || "miir" in mp.entityId || "电视" in mp.name
-      var draftVol by remember(mp.entityId, mp.volumeLevel) {
+      var draftVol by remember(mp.entityId) {
         mutableFloatStateOf((mp.volumeLevel ?: 0.3f).coerceIn(0f, 1f))
+      }
+      LaunchedEffect(mp.entityId, mp.volumeLevel) {
+        mp.volumeLevel?.let { draftVol = it.coerceIn(0f, 1f) }
       }
       Surface(
         shape = RoundedCornerShape(14.dp),
@@ -9098,10 +9174,18 @@ private fun EditApplianceRuleDialog(
   var extraActions by remember(rule.id) { mutableStateOf(rule.extraActions) }
   var oneShotDraft by remember(rule.id) { mutableStateOf(rule.oneShot) }
   var syncHaos by remember { mutableStateOf(true) }
-  val pickedSpeakers = remember(rule.id, speakers) {
+  val pickedSpeakers = remember(rule.id) {
     mutableStateMapOf<String, Boolean>().apply {
       val init = rule.speakerEntityIds.toSet()
       speakers.forEach { put(it.entityId, init.isEmpty() || it.entityId in init) }
+    }
+  }
+  LaunchedEffect(speakers) {
+    val init = rule.speakerEntityIds.toSet()
+    speakers.forEach { sp ->
+      if (!pickedSpeakers.containsKey(sp.entityId)) {
+        pickedSpeakers[sp.entityId] = init.isEmpty() || sp.entityId in init
+      }
     }
   }
 
@@ -9351,8 +9435,8 @@ private fun CustomApplianceRuleBuilderCard(
               val old = delayMins
               delayMins = next
               if (old.isNotBlank()) {
-                titleDraft = titleDraft.replace(old, next)
-                speakDraft = speakDraft.replace(old, next)
+                titleDraft = replaceExactNumericToken(titleDraft, old, next)
+                speakDraft = replaceExactNumericToken(speakDraft, old, next)
               }
             },
             stepMin = 1,
@@ -9366,8 +9450,8 @@ private fun CustomApplianceRuleBuilderCard(
               val old = triggerVal
               triggerVal = next
               if (old.isNotBlank()) {
-                titleDraft = titleDraft.replace(old, next)
-                speakDraft = speakDraft.replace(old, next)
+                titleDraft = replaceExactNumericToken(titleDraft, old, next)
+                speakDraft = replaceExactNumericToken(speakDraft, old, next)
               }
             },
             stepMin = 1,
@@ -9770,20 +9854,29 @@ private fun QuickApplianceRuleCreatorCard(
   onBroadcastXiaoAi: (List<String>, String) -> Unit,
   onAddRule: (ApplianceAutomationRule, Boolean) -> Unit
 ) {
+  if (presets.isEmpty()) return
   var selectedPresetIdx by remember(category) { mutableIntStateOf(0) }
-  val chosen = presets.getOrElse(selectedPresetIdx) { presets.first() }
-  var titleDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.title) }
-  var speakDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.speakText) }
-  var delayDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.delayMinutes.coerceAtLeast(1).toString()) }
-  var triggerValDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.triggerValue) }
+  val safeIdx = selectedPresetIdx.coerceIn(0, presets.lastIndex)
+  val chosen = presets[safeIdx]
+  var titleDraft by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.title) }
+  var speakDraft by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.speakText) }
+  var delayDraft by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.delayMinutes.coerceAtLeast(1).toString()) }
+  var triggerValDraft by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.triggerValue) }
   val hasDeviceAction = chosen.actionEntityId.isNotBlank() && chosen.actionCommand != "notify_only"
-  var executeDeviceAction by remember(category, selectedPresetIdx) { mutableStateOf(hasDeviceAction) }
-  var extraActions by remember(category, selectedPresetIdx) { mutableStateOf(chosen.extraActions) }
-  var oneShotDraft by remember(category, selectedPresetIdx) { mutableStateOf(chosen.oneShot) }
+  var executeDeviceAction by remember(category, safeIdx, chosen.id) { mutableStateOf(hasDeviceAction) }
+  var extraActions by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.extraActions) }
+  var oneShotDraft by remember(category, safeIdx, chosen.id) { mutableStateOf(chosen.oneShot) }
   var syncHaos by remember { mutableStateOf(true) }
-  val pickedSpeakers = remember(speakers) {
+  val pickedSpeakers = remember {
     mutableStateMapOf<String, Boolean>().apply {
       speakers.forEach { put(it.entityId, true) }
+    }
+  }
+  LaunchedEffect(speakers) {
+    speakers.forEach { sp ->
+      if (!pickedSpeakers.containsKey(sp.entityId)) {
+        pickedSpeakers[sp.entityId] = true
+      }
     }
   }
 
@@ -9811,8 +9904,8 @@ private fun QuickApplianceRuleCreatorCard(
             val old = delayDraft
             delayDraft = next
             if (old.isNotBlank()) {
-              titleDraft = titleDraft.replace(old, next)
-              speakDraft = speakDraft.replace(old, next)
+              titleDraft = replaceExactNumericToken(titleDraft, old, next)
+              speakDraft = replaceExactNumericToken(speakDraft, old, next)
             }
           },
           stepMin = 1,
@@ -9830,8 +9923,8 @@ private fun QuickApplianceRuleCreatorCard(
             val old = triggerValDraft
             triggerValDraft = next
             if (old.isNotBlank()) {
-              titleDraft = titleDraft.replace(old, next)
-              speakDraft = speakDraft.replace(old, next)
+              titleDraft = replaceExactNumericToken(titleDraft, old, next)
+              speakDraft = replaceExactNumericToken(speakDraft, old, next)
             }
           },
           stepMin = 1,
@@ -9951,6 +10044,13 @@ private fun QuickApplianceRuleCreatorCard(
       }
     }
   }
+}
+
+private fun replaceExactNumericToken(source: String, oldNum: String, newNum: String): String {
+  val oldClean = oldNum.trim()
+  val newClean = newNum.trim()
+  if (oldClean.isEmpty() || newClean.isEmpty() || oldClean == newClean) return source
+  return Regex("(?<!\\d)${Regex.escape(oldClean)}(?!\\d)").replace(source, Regex.escapeReplacement(newClean))
 }
 
 @Composable

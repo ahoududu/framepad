@@ -35,12 +35,15 @@ class OmvClient(
         .getOrNull()
         ?.filter {
           val t = it.type.lowercase()
-          val isTempType = t.contains("temperature") || t.contains("temp") || t == "battery" && false
-          val looksLikeNonTemp = t.contains("percent") || t.contains("volt") || t.contains("fan") || t.contains("rpm") || t.contains("power") || t.contains("watt") || t.contains("current")
+          val lbl = it.label.lowercase()
+          val isTempType = t.contains("temperature") || t.contains("temp")
+          val looksLikeNonTemp = t.contains("percent") || t.contains("volt") || t.contains("fan") ||
+            t.contains("rpm") || t.contains("power") || t.contains("watt") || t.contains("current") ||
+            lbl.contains("fan") || lbl.contains("rpm") || lbl.contains("volt")
           (isTempType || (!looksLikeNonTemp && t.isBlank())) && it.value in -30.0..130.0
         }
         ?.map { OmvSensorItem(it.label, round1(it.value), it.type) }
-      val sensors = if (fetchedSensors != null) fetchedSensors else previous?.sensors.orEmpty()
+      val sensors = fetchedSensors ?: previous?.sensors.orEmpty()
 
       val fetchedFs = runCatching { getJson<List<GlancesFsDto>>("$cleanBase/api/4/fs") }
         .getOrNull()
@@ -54,11 +57,19 @@ class OmvClient(
             percent = round1(it.percent)
           )
         }
-      val fsList = if (!fetchedFs.isNullOrEmpty()) fetchedFs else previous?.filesystems.orEmpty()
+      val fsList = fetchedFs ?: previous?.filesystems.orEmpty()
 
-      val nets = runCatching { getJson<List<GlancesNetworkDto>>("$cleanBase/api/4/network") }
+      val rawNets = runCatching { getJson<List<GlancesNetworkDto>>("$cleanBase/api/4/network") }
         .getOrDefault(emptyList())
-        .filter { it.interfaceName != "lo" && !it.interfaceName.startsWith("docker") && !it.interfaceName.startsWith("veth") }
+        .filter {
+          val n = it.interfaceName
+          n != "lo" && !n.startsWith("docker") && !n.startsWith("veth") && !n.startsWith("br-") && !n.startsWith("virbr")
+        }
+      val hasVirtualBridgeOrBond = rawNets.any { it.interfaceName.startsWith("vmbr") || it.interfaceName.startsWith("bond") }
+      val nets = if (hasVirtualBridgeOrBond) {
+        // When Proxmox/NAS bridges aggregate physical NICs, sum only the non-virtual bridge/bond uplinks or fallback
+        rawNets.filterNot { it.interfaceName.startsWith("vmbr") || it.interfaceName.startsWith("bond") }.ifEmpty { rawNets }
+      } else rawNets
 
       val rxMbps = if (nets.isNotEmpty()) round1(nets.sumOf { it.bytesRecvRatePerSec } * 8.0 / 1_000_000.0) else (previous?.rxMbps ?: 0.0)
       val txMbps = if (nets.isNotEmpty()) round1(nets.sumOf { it.bytesSentRatePerSec } * 8.0 / 1_000_000.0) else (previous?.txMbps ?: 0.0)

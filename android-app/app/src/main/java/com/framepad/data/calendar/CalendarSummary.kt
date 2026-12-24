@@ -83,8 +83,6 @@ object CalendarSummary {
     "02-14" to "情人节",
     "03-08" to "妇女节",
     "03-12" to "植树节",
-    "04-04" to "清明",
-    "04-05" to "清明",
     "05-01" to "劳动节",
     "05-04" to "青年节",
     "06-01" to "儿童节",
@@ -145,7 +143,9 @@ object CalendarSummary {
         val cc = chineseCalendarFor(d) ?: return@runCatching ""
         val dayIdx = (cc.get(ChineseCalendar.DAY_OF_MONTH) - 1).coerceIn(0, 29)
         val monthIdx = cc.get(ChineseCalendar.MONTH).coerceIn(0, 11)
-        if (dayIdx == 0) "${lunarMonths[monthIdx]}月" else lunarDays[dayIdx]
+        val isLeap = cc.get(ChineseCalendar.IS_LEAP_MONTH) == 1
+        val leapPrefix = if (isLeap) "闰" else ""
+        if (dayIdx == 0) "$leapPrefix${lunarMonths[monthIdx]}月" else lunarDays[dayIdx]
       }.getOrDefault("")
       CalendarDayCell(
         date = d,
@@ -190,10 +190,9 @@ object CalendarSummary {
     397447L, 419210L, 440795L, 462224L, 483532L, 504758L
   )
 
-  // Base instant 1900-01-06T02:05:00Z in epoch millis (-2208549300000L) adjusted to UTC+8
+  // Base instant 1900-01-06T02:05:00Z already encodes CST wall-clock values in UTC per classic sTermInfo table
   private const val SOLAR_TERM_BASE_MS = -2208549300000L
   private const val TROPICAL_YEAR_MS = 31556925974.7
-  private val chinaOffset = java.time.ZoneOffset.ofHours(8)
 
   fun solarTermForDate(date: LocalDate): String? {
     val year = date.year
@@ -201,7 +200,7 @@ object CalendarSummary {
     val baseOffset = (year - 1900) * TROPICAL_YEAR_MS
     for (idx in solarTermMinutes.indices) {
       val instantMs = (SOLAR_TERM_BASE_MS + baseOffset + solarTermMinutes[idx] * 60_000.0).toLong()
-      val termDate = java.time.Instant.ofEpochMilli(instantMs).atOffset(chinaOffset).toLocalDate()
+      val termDate = java.time.Instant.ofEpochMilli(instantMs).atOffset(ZoneOffset.UTC).toLocalDate()
       if (termDate == date) return solarTermNames[idx]
     }
     return null
@@ -318,6 +317,14 @@ object CalendarSummary {
     var summary = ""
     var dtStart = ""
     var uid = ""
+    var cancelled = false
+
+    fun unescapeIcs(s: String): String = s
+      .replace("\\n", " ")
+      .replace("\\N", " ")
+      .replace("\\,", ",")
+      .replace("\\;", ";")
+      .replace("\\\\", "\\")
 
     for (rawLine in unfoldedLines) {
       val line = rawLine.trim()
@@ -328,9 +335,10 @@ object CalendarSummary {
           summary = ""
           dtStart = ""
           uid = ""
+          cancelled = false
         }
         line == "END:VEVENT" -> {
-          if (inEvent && summary.isNotBlank() && dtStart.length >= 8) {
+          if (inEvent && !cancelled && summary.isNotBlank() && dtStart.length >= 8) {
             parseIcsDateTime(dtStart)?.let { (date, timeLbl) ->
               val diff = ChronoUnit.DAYS.between(today, date)
               if (diff in 0..90) {
@@ -344,14 +352,20 @@ object CalendarSummary {
         }
         inEvent && line == "BEGIN:VALARM" -> inAlarm = true
         inEvent && line == "END:VALARM" -> inAlarm = false
-        inEvent && !inAlarm && line.startsWith("UID:", ignoreCase = true) -> {
+        inEvent && !inAlarm && (line.startsWith("UID:", ignoreCase = true) || line.startsWith("UID;", ignoreCase = true)) -> {
           uid = line.substringAfter(':').trim()
         }
-        inEvent && !inAlarm && line.startsWith("SUMMARY:", ignoreCase = true) -> {
-          summary = line.substringAfter(':').trim()
+        inEvent && !inAlarm && (line.startsWith("SUMMARY:", ignoreCase = true) || line.startsWith("SUMMARY;", ignoreCase = true)) -> {
+          summary = unescapeIcs(line.substringAfter(':').trim())
+        }
+        inEvent && !inAlarm && (line.startsWith("STATUS:", ignoreCase = true) || line.startsWith("STATUS;", ignoreCase = true)) -> {
+          cancelled = line.substringAfter(':').trim().equals("CANCELLED", ignoreCase = true)
         }
         inEvent && !inAlarm && line.startsWith("DTSTART", ignoreCase = true) -> {
-          dtStart = line.substringAfter(':').trim()
+          val propPart = line.substringBefore(':')
+          val valPart = line.substringAfter(':').trim()
+          val tzid = Regex("""TZID=([^;:]+)""", RegexOption.IGNORE_CASE).find(propPart)?.groupValues?.getOrNull(1)?.trim()
+          dtStart = if (!tzid.isNullOrBlank() && !valPart.endsWith("Z", ignoreCase = true)) "$tzid|$valPart" else valPart
         }
       }
     }
@@ -373,7 +387,8 @@ object CalendarSummary {
     }
 
   private fun parseIcsDateTime(raw: String): Pair<LocalDate, String>? {
-    val trimmed = raw.trim()
+    val tzid = if ('|' in raw) raw.substringBefore('|').trim() else null
+    val trimmed = (if ('|' in raw) raw.substringAfter('|') else raw).trim()
     val isUtc = trimmed.endsWith("Z", ignoreCase = true)
     val digits = trimmed.filter { it.isDigit() || it == 'T' }
     val dateStr = digits.substringBefore('T')
@@ -386,10 +401,16 @@ object CalendarSummary {
     if (timePart.length >= 4) {
       val hh = timePart.substring(0, 2).toIntOrNull()?.coerceIn(0, 23) ?: 0
       val mm = timePart.substring(2, 4).toIntOrNull()?.coerceIn(0, 59) ?: 0
-      if (isUtc) {
-        val ss = if (timePart.length >= 6) timePart.substring(4, 6).toIntOrNull()?.coerceIn(0, 59) ?: 0 else 0
-        val localZoned = Instant.from(LocalDateTime.of(date.year, date.monthValue, date.dayOfMonth, hh, mm, ss).atOffset(ZoneOffset.UTC))
-          .atZone(ZoneId.systemDefault())
+      val ss = if (timePart.length >= 6) timePart.substring(4, 6).toIntOrNull()?.coerceIn(0, 59) ?: 0 else 0
+      val srcZone = when {
+        isUtc -> ZoneOffset.UTC
+        !tzid.isNullOrBlank() -> runCatching { ZoneId.of(tzid) }.getOrNull()
+        else -> null
+      }
+      if (srcZone != null) {
+        val localZoned = LocalDateTime.of(date.year, date.monthValue, date.dayOfMonth, hh, mm, ss)
+          .atZone(srcZone)
+          .withZoneSameInstant(ZoneId.systemDefault())
         return localZoned.toLocalDate() to String.format(Locale.US, "%02d:%02d", localZoned.hour, localZoned.minute)
       }
       return date to String.format(Locale.US, "%02d:%02d", hh, mm)

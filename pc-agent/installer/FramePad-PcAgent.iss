@@ -263,13 +263,17 @@ begin
   StringChangeEx(WorkDir, '''', '''''', True);
 
   PsScript :=
-    '$action = New-ScheduledTaskAction -Execute ''' + ExePath + ''' -WorkingDirectory ''' + WorkDir + '''; ' +
-    '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; ' +
-    '$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest; ' +
+    '$taskUser = ([Security.Principal.WindowsIdentity]::GetCurrent()).Name; ' +
+    '$osProd = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).ProductType; ' +
+    '$arg = if ($osProd -and $osProd -ne 1) { ''--safe-mode'' } else { '''' }; ' +
+    '$action = if ($arg) { New-ScheduledTaskAction -Execute ''' + ExePath + ''' -Argument $arg -WorkingDirectory ''' + WorkDir + ''' } else { New-ScheduledTaskAction -Execute ''' + ExePath + ''' -WorkingDirectory ''' + WorkDir + ''' }; ' +
+    '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $taskUser; ' +
+    '$principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Highest; ' +
     '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); ' +
     'Register-ScheduledTask -TaskName ''' + TaskName + ''' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description ''FramePad Windows PC Hardware Telemetry & Control Agent (:19800)'' -Force | Out-Null';
 
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + PsScript + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if not Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + PsScript + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    SuppressibleMsgBox('注册开机自启计划任务失败，可在安装后以管理员运行 install.ps1 修复。', mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
