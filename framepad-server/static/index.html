@@ -1462,6 +1462,10 @@ async function fpLoadTab() {
     if (!document.getElementById("fp_icon_on").value && onIcon) document.getElementById("fp_icon_on").value = fpAbsUrl(onIcon.url_path);
     if (!document.getElementById("fp_icon_off").value && offIcon) document.getElementById("fp_icon_off").value = fpAbsUrl(offIcon.url_path);
 
+    const haosInp = document.getElementById("fp_haos_url");
+    if (haosInp && DEV_STATE.common_config?.haosBaseUrl) {
+      haosInp.placeholder = DEV_STATE.common_config.haosBaseUrl;
+    }
     const devSel = document.getElementById("fp_device_sel");
     const devs = DEV_STATE.devices || [];
     const prevDev = devSel.value;
@@ -1540,6 +1544,9 @@ function fpParseYamlBox(silent=false) {
     } else {
       if (k === "name") cur.name = v;
       if (k === "entity") cur.entity = v;
+      if (k === "image" && !document.getElementById("fp_icon_off").value) {
+        document.getElementById("fp_icon_off").value = v;
+      }
     }
   }
   flush();
