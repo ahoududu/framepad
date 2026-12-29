@@ -37,6 +37,15 @@ internal data class Vec3(val x: Float, val y: Float, val z: Float)
 
 internal data class ScreenPt(val x: Float, val y: Float, val depth: Float, val scale: Float)
 
+internal data class Floorplan3DModel(
+  val centerX: Float,
+  val centerY: Float,
+  val rooms: List<RoomFloor3D>,
+  val wallBoxes: List<Box3D>,
+  val windowBoxes: List<Box3D>,
+  val furnitureBoxes: List<Box3D>
+)
+
 internal object Floorplan3DScene {
   const val CENTER_X = 0.49f
   const val CENTER_Y = 0.48f
@@ -177,6 +186,109 @@ internal object Floorplan3DScene {
    * Projects normalized floorplan coordinates `(nx, ny, nz)` into 2D screen coordinates
    * with full 360-degree yaw orbit and 3D perspective camera projection.
    */
+  val defaultModel: Floorplan3DModel by lazy {
+    Floorplan3DModel(
+      centerX = CENTER_X,
+      centerY = CENTER_Y,
+      rooms = rooms,
+      wallBoxes = wallBoxes,
+      windowBoxes = windowBoxes,
+      furnitureBoxes = furnitureBoxes
+    )
+  }
+
+  /**
+   * Parses a server-hosted `scene-3d.json` payload into a rotatable [Floorplan3DModel].
+   */
+  fun fromJson(jsonText: String): Floorplan3DModel? = runCatching {
+    val root = org.json.JSONObject(jsonText)
+    val cx = root.optDouble("centerX", 0.5).toFloat()
+    val cy = root.optDouble("centerY", 0.5).toFloat()
+
+    fun parseColor(raw: String?, fallback: Color): Color {
+      if (raw.isNullOrBlank()) return fallback
+      val hex = raw.trim().removePrefix("#")
+      val v = hex.toLongOrNull(16) ?: return fallback
+      return when (hex.length) {
+        6 -> Color(0xFF000000L or v)
+        8 -> Color(v)
+        else -> fallback
+      }
+    }
+
+    val roomsArr = root.optJSONArray("rooms")
+    val parsedRooms = mutableListOf<RoomFloor3D>()
+    if (roomsArr != null) {
+      for (i in 0 until roomsArr.length()) {
+        val o = roomsArr.optJSONObject(i) ?: continue
+        val kind = o.optString("kind", "LIVING").uppercase().let { k ->
+          runCatching { RoomKind.valueOf(k) }.getOrDefault(RoomKind.LIVING)
+        }
+        parsedRooms.add(
+          RoomFloor3D(
+            id = o.optString("id", "r$i"),
+            label = o.optString("label", ""),
+            x0 = o.optDouble("x0", 0.0).toFloat(),
+            y0 = o.optDouble("y0", 0.0).toFloat(),
+            x1 = o.optDouble("x1", 0.0).toFloat(),
+            y1 = o.optDouble("y1", 0.0).toFloat(),
+            kind = kind
+          )
+        )
+      }
+    }
+
+    val wallsArr = root.optJSONArray("walls")
+    val parsedWalls = mutableListOf<Box3D>()
+    if (wallsArr != null) {
+      for (i in 0 until wallsArr.length()) {
+        val o = wallsArr.optJSONObject(i) ?: continue
+        val h = o.optDouble("h", 0.092).toFloat()
+        parsedWalls.add(
+          Box3D(
+            o.optDouble("x0").toFloat(), o.optDouble("y0").toFloat(), o.optDouble("z0", 0.0).toFloat(),
+            o.optDouble("x1").toFloat(), o.optDouble("y1").toFloat(), o.optDouble("z1", h.toDouble()).toFloat(),
+            wallColorTop, wallColorSide, wallColorEdge
+          )
+        )
+      }
+    }
+
+    val winsArr = root.optJSONArray("windows")
+    val parsedWindows = mutableListOf<Box3D>()
+    if (winsArr != null) {
+      for (i in 0 until winsArr.length()) {
+        val o = winsArr.optJSONObject(i) ?: continue
+        val x0 = o.optDouble("x0").toFloat()
+        val y0 = o.optDouble("y0").toFloat()
+        val x1 = o.optDouble("x1").toFloat()
+        val y1 = o.optDouble("y1").toFloat()
+        parsedWindows.add(Box3D(x0, y0, 0f, x1, y1, 0.022f, lowWallTop, lowWallSide, wallColorEdge))
+        parsedWindows.add(Box3D(x0, y0, 0.022f, x1, y1, 0.084f, glassTop, glassSide, glassEdge, isTranslucent = true))
+      }
+    }
+
+    val furnArr = root.optJSONArray("furniture")
+    val parsedFurn = mutableListOf<Box3D>()
+    if (furnArr != null) {
+      for (i in 0 until furnArr.length()) {
+        val o = furnArr.optJSONObject(i) ?: continue
+        val top = parseColor(o.optString("topColor"), Color(0xFF785A40))
+        val side = parseColor(o.optString("sideColor"), Color(0xFF543C29))
+        parsedFurn.add(
+          Box3D(
+            o.optDouble("x0").toFloat(), o.optDouble("y0").toFloat(), o.optDouble("z0", 0.0).toFloat(),
+            o.optDouble("x1").toFloat(), o.optDouble("y1").toFloat(), o.optDouble("z1", 0.032).toFloat(),
+            top, side, Color.White.copy(alpha = 0.14f)
+          )
+        )
+      }
+    }
+
+    if (parsedRooms.isEmpty() && parsedWalls.isEmpty()) return@runCatching null
+    Floorplan3DModel(cx, cy, parsedRooms, parsedWalls, parsedWindows, parsedFurn)
+  }.getOrNull()
+
   fun project(
     nx: Float,
     ny: Float,
@@ -185,10 +297,12 @@ internal object Floorplan3DScene {
     pitchDeg: Float,
     zoom: Float,
     canvasWidth: Float,
-    canvasHeight: Float
+    canvasHeight: Float,
+    centerX: Float = CENTER_X,
+    centerY: Float = CENTER_Y
   ): ScreenPt {
-    val wx = nx - CENTER_X
-    val wy = ny - CENTER_Y
+    val wx = nx - centerX
+    val wy = ny - centerY
     val wz = nz
 
     val yawRad = Math.toRadians(yawDeg.toDouble())
@@ -222,9 +336,17 @@ internal object Floorplan3DScene {
    * Maps a normalized `(nx, ny)` point into rotated camera space `(camDepth, dotViewNormalX, dotViewNormalY, dotViewNormalZ)`
    * to support accurate back-face culling and directional lighting.
    */
-  fun viewSpaceVector(nx: Float, ny: Float, nz: Float, yawDeg: Float, pitchDeg: Float): Vec3 {
-    val wx = nx - CENTER_X
-    val wy = ny - CENTER_Y
+  fun viewSpaceVector(
+    nx: Float,
+    ny: Float,
+    nz: Float,
+    yawDeg: Float,
+    pitchDeg: Float,
+    centerX: Float = CENTER_X,
+    centerY: Float = CENTER_Y
+  ): Vec3 {
+    val wx = nx - centerX
+    val wy = ny - centerY
     val yawRad = Math.toRadians(yawDeg.toDouble())
     val cosY = cos(yawRad).toFloat()
     val sinY = sin(yawRad).toFloat()

@@ -96,6 +96,7 @@
 <nav id="tabs">
   <button class="active" data-tab="overview">总览与服务控制</button>
   <button data-tab="devices">平板设备与配置下发</button>
+  <button data-tab="floorplan">户型灯光编排</button>
   <button data-tab="snmp">NAS SNMP 聚合参数</button>
   <button data-tab="photo">相框照片服务参数</button>
   <button data-tab="system">本机 Glances 与安全</button>
@@ -244,6 +245,90 @@
       </div>
       <label>全屋公共模板完整 JSON（含 3D 户型图 haosFloorplanYaml、布局参数等；保存时会与上方输入框合并）</label>
       <textarea id="com_json" style="min-height:170px"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-floorplan" class="hidden">
+    <div class="card" style="margin-bottom:14px">
+      <div class="svc-head">
+        <h2 style="margin:0">可视化户型灯光编排（拖拽摆灯 · 一键下发 YAML）</h2>
+        <div class="actions">
+          <button class="sm" onclick="fpLoadTab()">刷新素材与档案</button>
+          <button class="sm" onclick="fpCopyYaml()">复制 YAML</button>
+          <button class="sm primary" onclick="fpSaveAndPush()">保存并下发到平板</button>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>目标平板档案</label>
+          <select id="fp_device_sel" onchange="fpLoadFromSelectedDevice()"></select>
+        </div>
+        <div>
+          <label>户型底图 URL（2D / 3D 静态图）</label>
+          <select id="fp_bg_sel" onchange="fpBgChanged()"></select>
+        </div>
+        <div>
+          <label>开灯图标 URL</label>
+          <input type="text" id="fp_icon_on" placeholder="留空使用内置发光图标" oninput="fpRender()">
+        </div>
+        <div>
+          <label>关灯图标 URL</label>
+          <input type="text" id="fp_icon_off" placeholder="留空使用内置图标" oninput="fpRender()">
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px;align-items:end">
+        <div>
+          <label>上传新户型图 / 灯泡图标（PNG/JPG/WEBP ≤ 10MB）</label>
+          <input type="file" id="fp_upload_file" accept=".png,.jpg,.jpeg,.webp,image/*" style="margin-top:4px;font-size:12px">
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="sm" onclick="fpUploadAsset()">上传到服务端</button>
+          <label class="chk" style="margin:0"><input type="checkbox" id="fp_snap5"> 5% 网格吸附</label>
+          <label class="chk" style="margin:0"><input type="checkbox" id="fp_preview_on" onchange="fpRender()"> 预览亮灯</label>
+        </div>
+        <div>
+          <label>从 HAOS 读取真实灯光（可选临时覆盖公共模板）</label>
+          <div style="display:flex;gap:6px;margin-top:4px">
+            <input type="text" id="fp_haos_url" placeholder="http://192.168.0.92:8123" style="margin:0">
+            <input type="password" id="fp_haos_tok" placeholder="Token（留空用公共模板）" style="margin:0">
+            <button class="sm" onclick="fpFetchHaosLights()" style="white-space:nowrap">拉取灯光</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:minmax(360px,1.5fr) minmax(300px,1fr);gap:14px;align-items:start">
+      <div class="card">
+        <div class="svc-head">
+          <h3 style="margin:0">拖拽画布（点击选中 · 拖动改位置 · 点空白移灯）</h3>
+          <span class="mono" style="color:var(--muted)" id="fp_coord_hint">未选中灯点</span>
+        </div>
+        <div id="fp_stage" style="position:relative;width:100%;max-width:680px;margin:0 auto;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:#0b1120;user-select:none;touch-action:none;cursor:crosshair">
+          <img id="fp_stage_img" src="" alt="户型底图" style="display:block;width:100%;height:auto;pointer-events:none">
+          <div id="fp_pins" style="position:absolute;inset:0"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="svc-head">
+          <h3 style="margin:0">灯点列表与属性</h3>
+          <button class="sm" onclick="fpAddEmptyPin()">+ 手动加灯</button>
+        </div>
+        <div id="fp_selected_editor" class="node-card" style="margin-top:0">
+          <div style="color:var(--muted);font-size:12px">点击左侧画布或下方列表选择灯点，即可修改名称、实体 ID、位置和图标大小。</div>
+        </div>
+        <div id="fp_pin_list" style="max-height:220px;overflow:auto;margin-top:10px;display:flex;flex-direction:column;gap:6px"></div>
+        <h3 style="margin:14px 0 6px;font-size:13px;color:var(--accent)">HAOS 灯光实体库（点击一键上画布）</h3>
+        <div id="fp_haos_list" style="max-height:170px;overflow:auto;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)">点击上方「拉取灯光」即可读取。</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <h3 style="margin:0">实时生成的 picture-elements YAML</h3>
+        <button class="sm" onclick="fpParseYamlBox()">从下方 YAML 反解析到画布</button>
+      </div>
+      <textarea id="fp_yaml_out" style="min-height:180px;font-size:12px"></textarea>
     </div>
   </section>
 
@@ -450,6 +535,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
     document.getElementById("tab-" + btn.dataset.tab).classList.remove("hidden");
     if (btn.dataset.tab === "devices") { loadDevices(); toggleDevAutoRefresh(); }
+    if (btn.dataset.tab === "floorplan") { fpLoadTab(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
   };
 });
@@ -1340,6 +1426,354 @@ async function introspectHaosSchema() {
     toast(`已同步 HAOS ${res.entity_count} 个实体与 ${res.service_domain_count} 个服务域`);
   } catch (e) {
     box.textContent = "请求异常：" + e.message;
+  }
+}
+
+let FP_ASSETS = [];
+let FP_PINS = [];
+let FP_SEL_IDX = -1;
+let FP_DRAG_IDX = -1;
+
+function fpAbsUrl(urlPath) {
+  if (!urlPath) return "";
+  if (/^https?:\/\//i.test(urlPath)) return urlPath;
+  const basePrefix = BASE || "";
+  return `${window.location.origin}${basePrefix}${urlPath.startsWith("/") ? "" : "/"}${urlPath}`;
+}
+
+async function fpLoadTab() {
+  try {
+    const [ar, dr] = await Promise.all([fetchJson("/api/floorplan/assets"), fetchJson("/api/devices")]);
+    FP_ASSETS = ar.ok ? (ar.assets || []) : [];
+    if (dr.ok) DEV_STATE = dr;
+    const bgSel = document.getElementById("fp_bg_sel");
+    const prevBg = bgSel.value;
+    bgSel.innerHTML = FP_ASSETS.length
+      ? FP_ASSETS.map(a => `<option value="${esc(fpAbsUrl(a.url_path))}">${esc(a.name)} (${Math.round(a.size/1024)}KB)</option>`).join("")
+      : `<option value="">（请先上传户型图 PNG）</option>`;
+    if (prevBg && [...bgSel.options].some(o => o.value === prevBg)) bgSel.value = prevBg;
+    else {
+      const def2d = FP_ASSETS.find(a => /2d/i.test(a.name));
+      if (def2d) bgSel.value = fpAbsUrl(def2d.url_path);
+    }
+    const onIcon = FP_ASSETS.find(a => /bulb[_-]?on/i.test(a.name));
+    const offIcon = FP_ASSETS.find(a => /bulb[_-]?off/i.test(a.name));
+    if (!document.getElementById("fp_icon_on").value && onIcon) document.getElementById("fp_icon_on").value = fpAbsUrl(onIcon.url_path);
+    if (!document.getElementById("fp_icon_off").value && offIcon) document.getElementById("fp_icon_off").value = fpAbsUrl(offIcon.url_path);
+
+    const devSel = document.getElementById("fp_device_sel");
+    const devs = DEV_STATE.devices || [];
+    const prevDev = devSel.value;
+    devSel.innerHTML = devs.map(d => `<option value="${esc(d.id)}">${esc(d.name || d.id)} (${esc(d.id)})</option>`).join("");
+    if (prevDev && [...devSel.options].some(o => o.value === prevDev)) devSel.value = prevDev;
+    if (FP_PINS.length === 0 && devs.length > 0) fpLoadFromSelectedDevice();
+    else fpRender();
+  } catch (e) {
+    toast("加载户型图编排器失败: " + e.message, true);
+  }
+}
+
+function fpBgChanged() {
+  fpRender();
+}
+
+function fpLoadFromSelectedDevice() {
+  const id = document.getElementById("fp_device_sel").value;
+  const dev = (DEV_STATE.devices || []).find(d => d.id === id);
+  const yaml = dev?.effective_config?.haosFloorplanYaml || dev?.overrides?.haosFloorplanYaml || "";
+  if (yaml) {
+    document.getElementById("fp_yaml_out").value = yaml;
+    fpParseYamlBox(true);
+  } else {
+    fpRender();
+  }
+}
+
+function fpParseYamlBox(silent=false) {
+  const txt = document.getElementById("fp_yaml_out").value || "";
+  const lines = txt.split(/\r?\n/);
+  let bg = "", inEl = false, inStyle = false, inStateImg = false, cur = null;
+  const pins = [];
+  const unq = s => s.trim().replace(/^['"]|['"]$/g, "").trim();
+  const flush = () => {
+    if (cur && cur.entity && cur.top != null && cur.left != null) pins.push(cur);
+    cur = null;
+  };
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t || t.startsWith("#")) continue;
+    const ind = raw.search(/\S/);
+    if (!inEl && ind === 0 && t.startsWith("image:")) { bg = unq(t.slice(6)); continue; }
+    if (ind === 0 && t.startsWith("elements:")) { inEl = true; continue; }
+    if (!inEl) continue;
+    if (t.startsWith("- ")) {
+      flush(); inStyle = false; inStateImg = false;
+      cur = { name: "", entity: "", top: 50, left: 50, width: 6 };
+      const rest = t.slice(2).trim();
+      if (rest.includes(":")) {
+        const k = rest.slice(0, rest.indexOf(":")).trim();
+        const v = unq(rest.slice(rest.indexOf(":") + 1));
+        if (k === "name") cur.name = v;
+        if (k === "entity") cur.entity = v;
+      }
+      continue;
+    }
+    if (!cur) continue;
+    if (t.startsWith("style:")) { inStyle = true; inStateImg = false; continue; }
+    if (t.startsWith("state_image:")) { inStateImg = true; inStyle = false; continue; }
+    if (t.startsWith("tap_action:")) { inStyle = false; inStateImg = false; continue; }
+    const ci = t.indexOf(":");
+    if (ci <= 0) continue;
+    const k = unq(t.slice(0, ci)).toLowerCase();
+    const v = unq(t.slice(ci + 1));
+    if (inStyle) {
+      const n = parseFloat(v.replace("%", ""));
+      if (!isNaN(n)) {
+        if (k === "top") cur.top = Math.max(0, Math.min(100, n));
+        if (k === "left") cur.left = Math.max(0, Math.min(100, n));
+        if (k === "width") cur.width = Math.max(2, Math.min(20, n));
+      }
+    } else if (inStateImg) {
+      if (k === "on") document.getElementById("fp_icon_on").value = v;
+      if (k === "off") document.getElementById("fp_icon_off").value = v;
+    } else {
+      if (k === "name") cur.name = v;
+      if (k === "entity") cur.entity = v;
+    }
+  }
+  flush();
+  if (bg) {
+    const bgSel = document.getElementById("fp_bg_sel");
+    if (![...bgSel.options].some(o => o.value === bg)) {
+      const opt = document.createElement("option");
+      opt.value = bg; opt.textContent = bg.split("/").pop() || bg;
+      bgSel.appendChild(opt);
+    }
+    bgSel.value = bg;
+  }
+  FP_PINS = pins;
+  FP_SEL_IDX = pins.length ? 0 : -1;
+  fpRender();
+  if (!silent) toast(`已解析 ${pins.length} 个灯点到画布`);
+}
+
+function fpBuildYaml() {
+  const bg = document.getElementById("fp_bg_sel").value.trim();
+  const iconOn = document.getElementById("fp_icon_on").value.trim();
+  const iconOff = document.getElementById("fp_icon_off").value.trim();
+  const out = ["type: picture-elements", `image: ${bg}`, "elements:"];
+  FP_PINS.forEach(p => {
+    out.push("  - type: image");
+    out.push(`    name: ${p.name || p.entity}`);
+    out.push(`    entity: ${p.entity}`);
+    out.push("    tap_action:");
+    out.push("      action: toggle");
+    if (iconOn || iconOff) {
+      out.push("    state_image:");
+      if (iconOn) out.push(`      'on': ${iconOn}`);
+      if (iconOff) out.push(`      'off': ${iconOff}`);
+    }
+    out.push("    style:");
+    out.push(`      top: ${Number(p.top).toFixed(1)}%`);
+    out.push(`      left: ${Number(p.left).toFixed(1)}%`);
+    out.push(`      width: ${Number(p.width || 6).toFixed(1)}%`);
+  });
+  return out.join("\n");
+}
+
+function fpRender() {
+  const img = document.getElementById("fp_stage_img");
+  const bg = document.getElementById("fp_bg_sel").value.trim();
+  if (img.src !== bg) img.src = bg || "";
+  const iconOn = document.getElementById("fp_icon_on").value.trim();
+  const iconOff = document.getElementById("fp_icon_off").value.trim();
+  const previewOn = document.getElementById("fp_preview_on").checked;
+  const pinIcon = previewOn ? iconOn : iconOff;
+
+  const pinsBox = document.getElementById("fp_pins");
+  pinsBox.innerHTML = "";
+  FP_PINS.forEach((p, idx) => {
+    const el = document.createElement("div");
+    el.style.cssText = `position:absolute;left:${p.left}%;top:${p.top}%;transform:translate(-50%,-50%);cursor:grab;display:flex;flex-direction:column;align-items:center;z-index:${idx===FP_SEL_IDX?12:5}`;
+    const ring = idx === FP_SEL_IDX ? "outline:2px solid #38bdf8;outline-offset:2px;border-radius:999px;" : "";
+    const badge = pinIcon
+      ? `<img src="${esc(pinIcon)}" style="width:${Math.max(26, (p.width||6)*6.2)}px;height:auto;${ring}pointer-events:none">`
+      : `<div style="width:28px;height:28px;border-radius:999px;background:${previewOn?'rgba(251,191,36,.85)':'rgba(22,31,48,.9)'};border:2px solid ${previewOn?'#fde047':'#94a3b8'};display:flex;align-items:center;justify-content:center;font-size:14px;${ring}">💡</div>`;
+    el.innerHTML = `${badge}<span style="margin-top:2px;font-size:10px;padding:1px 5px;border-radius:5px;background:rgba(11,17,32,.86);color:${idx===FP_SEL_IDX?'#38bdf8':'#e2e8f0'};white-space:nowrap;border:1px solid ${idx===FP_SEL_IDX?'#38bdf8':'rgba(148,163,184,.3)'}">${esc(p.name || p.entity)}</span>`;
+    el.onpointerdown = ev => {
+      ev.stopPropagation();
+      FP_SEL_IDX = idx;
+      FP_DRAG_IDX = idx;
+      el.setPointerCapture(ev.pointerId);
+      fpRenderListAndEditor();
+    };
+    el.onpointermove = ev => {
+      if (FP_DRAG_IDX !== idx) return;
+      const rect = document.getElementById("fp_stage").getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      let lx = ((ev.clientX - rect.left) / rect.width) * 100;
+      let ty = ((ev.clientY - rect.top) / rect.height) * 100;
+      if (document.getElementById("fp_snap5").checked) {
+        lx = Math.round(lx / 5) * 5;
+        ty = Math.round(ty / 5) * 5;
+      }
+      p.left = Math.max(0, Math.min(100, Number(lx.toFixed(1))));
+      p.top = Math.max(0, Math.min(100, Number(ty.toFixed(1))));
+      el.style.left = p.left + "%";
+      el.style.top = p.top + "%";
+      document.getElementById("fp_coord_hint").textContent = `${p.name || p.entity}  left=${p.left}% top=${p.top}%`;
+    };
+    el.onpointerup = ev => {
+      if (FP_DRAG_IDX === idx) {
+        FP_DRAG_IDX = -1;
+        fpRender();
+      }
+    };
+    pinsBox.appendChild(el);
+  });
+
+  fpRenderListAndEditor();
+  document.getElementById("fp_yaml_out").value = fpBuildYaml();
+}
+
+function fpRenderListAndEditor() {
+  const ed = document.getElementById("fp_selected_editor");
+  const cur = FP_PINS[FP_SEL_IDX];
+  if (!cur) {
+    ed.innerHTML = `<div style="color:var(--muted);font-size:12px">点击左侧画布或下方列表选择灯点，即可修改名称、实体 ID、位置和图标大小。</div>`;
+    document.getElementById("fp_coord_hint").textContent = "未选中灯点";
+  } else {
+    document.getElementById("fp_coord_hint").textContent = `${cur.name || cur.entity}  left=${cur.left}% top=${cur.top}%`;
+    ed.innerHTML = `
+      <div class="row">
+        <div><label style="margin-top:0">显示名称</label><input type="text" value="${esc(cur.name)}" oninput="FP_PINS[FP_SEL_IDX].name=this.value;document.getElementById('fp_yaml_out').value=fpBuildYaml()"></div>
+        <div><label style="margin-top:0">宽度 (%)</label><input type="number" step="0.5" min="2" max="20" value="${cur.width||6}" oninput="FP_PINS[FP_SEL_IDX].width=parseFloat(this.value)||6;fpRender()"></div>
+      </div>
+      <label>HAOS 实体 ID</label><input type="text" value="${esc(cur.entity)}" oninput="FP_PINS[FP_SEL_IDX].entity=this.value.trim();document.getElementById('fp_yaml_out').value=fpBuildYaml()">
+      <div class="row">
+        <div><label>Left (%)</label><input type="number" step="0.5" min="0" max="100" value="${cur.left}" oninput="FP_PINS[FP_SEL_IDX].left=parseFloat(this.value)||0;fpRender()"></div>
+        <div><label>Top (%)</label><input type="number" step="0.5" min="0" max="100" value="${cur.top}" oninput="FP_PINS[FP_SEL_IDX].top=parseFloat(this.value)||0;fpRender()"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button class="sm" onclick="fpRender()">刷新画布</button>
+        <button class="sm danger" onclick="FP_PINS.splice(FP_SEL_IDX,1);FP_SEL_IDX=Math.min(FP_SEL_IDX,FP_PINS.length-1);fpRender()">删除此灯点</button>
+      </div>`;
+  }
+  const list = document.getElementById("fp_pin_list");
+  list.innerHTML = FP_PINS.map((p, i) => `
+    <div onclick="FP_SEL_IDX=${i};fpRender()" style="display:flex;justify-content:space-between;align-items:center;padding:6px 9px;border-radius:8px;cursor:pointer;background:${i===FP_SEL_IDX?'rgba(56,189,248,.18)':'var(--panel2)'};border:1px solid ${i===FP_SEL_IDX?'var(--accent)':'var(--border)'}">
+      <span style="font-size:12px;font-weight:600">${esc(p.name || p.entity)}</span>
+      <span class="mono" style="color:var(--muted)">${p.left}%, ${p.top}%</span>
+    </div>`).join("");
+}
+
+document.getElementById("fp_stage").addEventListener("click", ev => {
+  if (ev.target.id !== "fp_stage" && ev.target.id !== "fp_stage_img" && ev.target.id !== "fp_pins") return;
+  if (FP_SEL_IDX < 0 || !FP_PINS[FP_SEL_IDX]) return;
+  const rect = document.getElementById("fp_stage").getBoundingClientRect();
+  let lx = ((ev.clientX - rect.left) / rect.width) * 100;
+  let ty = ((ev.clientY - rect.top) / rect.height) * 100;
+  if (document.getElementById("fp_snap5").checked) {
+    lx = Math.round(lx / 5) * 5;
+    ty = Math.round(ty / 5) * 5;
+  }
+  FP_PINS[FP_SEL_IDX].left = Math.max(0, Math.min(100, Number(lx.toFixed(1))));
+  FP_PINS[FP_SEL_IDX].top = Math.max(0, Math.min(100, Number(ty.toFixed(1))));
+  fpRender();
+});
+
+function fpAddEmptyPin() {
+  FP_PINS.push({ name: "新灯具", entity: "light.example", left: 50, top: 50, width: 6 });
+  FP_SEL_IDX = FP_PINS.length - 1;
+  fpRender();
+}
+
+async function fpUploadAsset() {
+  const inp = document.getElementById("fp_upload_file");
+  const file = inp.files && inp.files[0];
+  if (!file) { toast("请先选择一个 PNG/JPG/WEBP 图片文件", true); return; }
+  const b64 = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result || ""));
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+  const resp = await fetchJson("/api/floorplan/upload", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ filename: file.name.replace(/[^A-Za-z0-9._-]/g, "_"), content_base64: b64 })
+  });
+  if (resp.ok) {
+    toast(`已上传 ${resp.name} (${Math.round(resp.size/1024)}KB)`);
+    inp.value = "";
+    await fpLoadTab();
+  } else {
+    toast("上传失败: " + (resp.error || "未知错误"), true);
+  }
+}
+
+async function fpFetchHaosLights() {
+  const box = document.getElementById("fp_haos_list");
+  box.textContent = "正在连接 HAOS 读取灯光实体...";
+  const resp = await fetchJson("/api/haos/lights", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      haos_url: document.getElementById("fp_haos_url").value.trim(),
+      haos_token: document.getElementById("fp_haos_tok").value.trim()
+    })
+  });
+  if (!resp.ok) {
+    box.textContent = "读取失败：" + (resp.error || "未知错误");
+    return;
+  }
+  const lights = resp.lights || [];
+  if (!lights.length) { box.textContent = "未发现可用灯光或照明开关实体。"; return; }
+  box.innerHTML = lights.map(it => {
+    const safeName = it.name.replace(/  +/g, " ").replace(/ 灯$/, "").trim();
+    return `<div onclick='fpAddFromHaos(${JSON.stringify(safeName)}, ${JSON.stringify(it.entity_id)})' style="display:flex;justify-content:space-between;padding:5px 8px;border-radius:7px;cursor:pointer;background:var(--panel2);border:1px solid var(--border)">
+      <span>${esc(safeName)}</span><span class="mono" style="color:var(--accent)">+ 添加</span></div>`;
+  }).join("");
+  toast(`已读取 ${lights.length} 个灯光实体`);
+}
+
+function fpAddFromHaos(name, entityId) {
+  const exists = FP_PINS.findIndex(p => p.entity === entityId);
+  if (exists >= 0) {
+    FP_SEL_IDX = exists;
+    toast(`「${name}」已在画布上，已为你选中`);
+  } else {
+    FP_PINS.push({ name, entity: entityId, left: 50, top: 50, width: 5.5 });
+    FP_SEL_IDX = FP_PINS.length - 1;
+    toast(`已添加「${name}」，在画布上拖拽摆位即可`);
+  }
+  fpRender();
+}
+
+function fpCopyYaml() {
+  const txt = fpBuildYaml();
+  document.getElementById("fp_yaml_out").value = txt;
+  navigator.clipboard?.writeText(txt).then(() => toast("已复制 YAML 到剪贴板")).catch(() => toast("请手动全选复制 YAML"));
+}
+
+async function fpSaveAndPush() {
+  const devId = document.getElementById("fp_device_sel").value;
+  const dev = (DEV_STATE.devices || []).find(d => d.id === devId);
+  if (!dev) { toast("请先选择一个目标平板档案", true); return; }
+  const yaml = fpBuildYaml();
+  document.getElementById("fp_yaml_out").value = yaml;
+  const ovr = Object.assign({}, dev.overrides || {}, { haosFloorplanYaml: yaml });
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: dev.id, name: dev.name, room: dev.room, use_common: dev.use_common, overrides: ovr, push: true })
+  });
+  if (res.ok) {
+    const pr = res.push_result || {};
+    toast(pr.pushed ? `已保存并实时下发到 ${pr.target}` : `已保存至 ${dev.id} (v${res.device.revision})，平板下次心跳自动生效`);
+    loadDevices();
+  } else {
+    toast("下发失败: " + (res.error || "未知错误"), true);
   }
 }
 

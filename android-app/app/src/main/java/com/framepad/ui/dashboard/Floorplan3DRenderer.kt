@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.framepad.data.haos.Box3D
+import com.framepad.data.haos.Floorplan3DModel
 import com.framepad.data.haos.Floorplan3DScene
 import com.framepad.data.haos.FloorplanLightElement
 import com.framepad.data.haos.ScreenPt
@@ -83,6 +84,7 @@ internal fun True3DFloorplanStage(
   onOrbitDrag: (dx: Float, dy: Float) -> Unit,
   onWheelZoom: (deltaZoom: Float) -> Unit = {},
   onToggleEntity: (String) -> Unit,
+  sceneModel: Floorplan3DModel = Floorplan3DScene.defaultModel,
   modifier: Modifier = Modifier
 ) {
   val density = LocalDensity.current
@@ -97,8 +99,8 @@ internal fun True3DFloorplanStage(
     label = "lamp_3d_glow"
   )
 
-  val litCountsByRoom = remember(lamps) {
-    Floorplan3DScene.rooms.associate { room ->
+  val litCountsByRoom = remember(lamps, sceneModel) {
+    sceneModel.rooms.associate { room ->
       room.id to lamps.count { (el, _, isOn) -> isOn && Floorplan3DScene.roomContains(room, el.leftPct, el.topPct) }
     }
   }
@@ -157,8 +159,8 @@ internal fun True3DFloorplanStage(
         val nx = el.leftPct / 100f
         val ny = el.topPct / 100f
         val zTop = Floorplan3DScene.lampHeight(el.name)
-        val floorPt = Floorplan3DScene.project(nx, ny, 0.004f, yawDeg, pitchDeg, zoom, wPx, hPx)
-        val bulbPt = Floorplan3DScene.project(nx, ny, zTop, yawDeg, pitchDeg, zoom, wPx, hPx)
+        val floorPt = Floorplan3DScene.project(nx, ny, 0.004f, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
+        val bulbPt = Floorplan3DScene.project(nx, ny, zTop, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
         ProjectedLamp(el, resolvedId, isOn, floorPt, bulbPt)
       }.sortedByDescending { it.bulbPt.depth }
     }
@@ -192,26 +194,35 @@ internal fun True3DFloorplanStage(
 
       // 2. Architectural Plinth Base Slab (-0.024 .. 0.0) under building
       val plinthQuads = ArrayList<RenderQuad>(16)
+      val boundsSrc = if (sceneModel.rooms.isNotEmpty()) {
+        sceneModel.rooms.map { floatArrayOf(it.x0, it.y0, it.x1, it.y1) }
+      } else {
+        sceneModel.wallBoxes.map { floatArrayOf(it.x0, it.y0, it.x1, it.y1) }
+      }
+      val minX = ((boundsSrc.minOfOrNull { it[0] } ?: 0.1f) - 0.015f).coerceAtLeast(0f)
+      val minY = ((boundsSrc.minOfOrNull { it[1] } ?: 0.1f) - 0.015f).coerceAtLeast(0f)
+      val maxX = ((boundsSrc.maxOfOrNull { it[2] } ?: 0.9f) + 0.015f).coerceAtMost(1f)
+      val maxY = ((boundsSrc.maxOfOrNull { it[3] } ?: 0.9f) + 0.015f).coerceAtMost(1f)
       val plinth = Box3D(
-        x0 = 0.105f, y0 = 0.072f, z0 = -0.024f,
-        x1 = 0.878f, y1 = 0.892f, z1 = 0f,
+        x0 = minX, y0 = minY, z0 = -0.024f,
+        x1 = maxX, y1 = maxY, z1 = 0f,
         topColor = Color(0xFF0C1322),
         sideColor = Color(0xFF17223B),
         edgeColor = Color(0xFF38BDF8).copy(alpha = 0.35f)
       )
-      appendBoxQuads(plinth, yawDeg, pitchDeg, zoom, wPx, hPx, plinthQuads)
+      appendBoxQuads(plinth, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY, plinthQuads)
       plinthQuads.sortByDescending { it.sortDepth }
       plinthQuads.forEach { drawQuad(it) }
 
       // 3. Room floor slabs (z = 0.001) + dynamic warm glow when room lamps are ON
       val floorQuads = ArrayList<RenderQuad>(16)
-      Floorplan3DScene.rooms.forEach { room ->
+      sceneModel.rooms.forEach { room ->
         val litCount = litCountsByRoom[room.id] ?: 0
         val col = Floorplan3DScene.floorColorFor(room.kind, litCount)
-        val p0 = Floorplan3DScene.project(room.x0, room.y0, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx)
-        val p1 = Floorplan3DScene.project(room.x1, room.y0, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx)
-        val p2 = Floorplan3DScene.project(room.x1, room.y1, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx)
-        val p3 = Floorplan3DScene.project(room.x0, room.y1, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx)
+        val p0 = Floorplan3DScene.project(room.x0, room.y0, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
+        val p1 = Floorplan3DScene.project(room.x1, room.y0, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
+        val p2 = Floorplan3DScene.project(room.x1, room.y1, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
+        val p3 = Floorplan3DScene.project(room.x0, room.y1, 0.001f, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY)
         floorQuads.add(
           RenderQuad(
             p0, p1, p2, p3,
@@ -245,14 +256,14 @@ internal fun True3DFloorplanStage(
 
       // 5. All 3D Walls + 3D Windows + 3D Furniture sorted strictly back-to-front (Painter's Algorithm)
       val sceneQuads = ArrayList<RenderQuad>(340)
-      Floorplan3DScene.furnitureBoxes.forEach { box ->
-        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneQuads)
+      sceneModel.furnitureBoxes.forEach { box ->
+        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY, sceneQuads)
       }
-      Floorplan3DScene.wallBoxes.forEach { box ->
-        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneQuads)
+      sceneModel.wallBoxes.forEach { box ->
+        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY, sceneQuads)
       }
-      Floorplan3DScene.windowBoxes.forEach { box ->
-        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneQuads)
+      sceneModel.windowBoxes.forEach { box ->
+        appendBoxQuads(box, yawDeg, pitchDeg, zoom, wPx, hPx, sceneModel.centerX, sceneModel.centerY, sceneQuads)
       }
       sceneQuads.sortByDescending { it.sortDepth }
       sceneQuads.forEach { drawQuad(it) }
@@ -428,20 +439,22 @@ private fun appendBoxQuads(
   zoom: Float,
   wPx: Float,
   hPx: Float,
+  centerX: Float,
+  centerY: Float,
   out: MutableList<RenderQuad>
 ) {
-  val c000 = Floorplan3DScene.project(box.x0, box.y0, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c100 = Floorplan3DScene.project(box.x1, box.y0, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c110 = Floorplan3DScene.project(box.x1, box.y1, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c010 = Floorplan3DScene.project(box.x0, box.y1, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx)
+  val c000 = Floorplan3DScene.project(box.x0, box.y0, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c100 = Floorplan3DScene.project(box.x1, box.y0, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c110 = Floorplan3DScene.project(box.x1, box.y1, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c010 = Floorplan3DScene.project(box.x0, box.y1, box.z0, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
 
-  val c001 = Floorplan3DScene.project(box.x0, box.y0, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c101 = Floorplan3DScene.project(box.x1, box.y0, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c111 = Floorplan3DScene.project(box.x1, box.y1, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx)
-  val c011 = Floorplan3DScene.project(box.x0, box.y1, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx)
+  val c001 = Floorplan3DScene.project(box.x0, box.y0, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c101 = Floorplan3DScene.project(box.x1, box.y0, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c111 = Floorplan3DScene.project(box.x1, box.y1, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
+  val c011 = Floorplan3DScene.project(box.x0, box.y1, box.z1, yawDeg, pitchDeg, zoom, wPx, hPx, centerX, centerY)
 
   // Determine which vertical sides face the camera via rotated normal components
-  val vCenter = Floorplan3DScene.viewSpaceVector((box.x0 + box.x1) * 0.5f, (box.y0 + box.y1) * 0.5f, (box.z0 + box.z1) * 0.5f, yawDeg, pitchDeg)
+  val vCenter = Floorplan3DScene.viewSpaceVector((box.x0 + box.x1) * 0.5f, (box.y0 + box.y1) * 0.5f, (box.z0 + box.z1) * 0.5f, yawDeg, pitchDeg, centerX, centerY)
   val camDir = cameraDirectionWorld(yawDeg, pitchDeg)
 
   // North face (-Y normal)

@@ -25,6 +25,15 @@ STATIC_INDEX = os.path.join(STATIC_DIR, "index.html")
 PHOTO_META = os.path.join(CACHE_DIR, "meta.json")
 PHOTO_CATALOG = os.path.join(CACHE_DIR, "catalog.txt")
 THUMBS_DIR = os.path.join(CACHE_DIR, "thumbs")
+FLOORPLAN_DIR = os.path.join(CACHE_DIR, "floorplan")
+SAFE_FP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpg|jpeg|webp|json)$", re.IGNORECASE)
+FP_MIME_MAP = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".json": "application/json; charset=utf-8",
+}
 SNMP_SCRIPT = os.path.join(SERVICES_DIR, "nas_snmp_bridge.py")
 PHOTO_SCRIPT = os.path.join(SERVICES_DIR, "photo_server.py")
 DEVICE_SCRIPT = os.path.join(SERVICES_DIR, "device_manager.py")
@@ -731,6 +740,29 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, **data})
             return
 
+        if path.startswith("/floorplan/"):
+            fname = os.path.basename(path[len("/floorplan/"):])
+            if not SAFE_FP_NAME_RE.match(fname):
+                self.send_response(404)
+                self.end_headers()
+                return
+            fpath = os.path.join(FLOORPLAN_DIR, fname)
+            if not os.path.isfile(fpath):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ext = os.path.splitext(fname)[1].lower()
+            with open(fpath, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", FP_MIME_MAP.get(ext, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self._write_sec_headers()
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         if not self._check_auth():
             return
 
@@ -829,6 +861,22 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send_json(_device_mod.export_bundle())
             return
 
+        if path == "/api/floorplan/assets":
+            os.makedirs(FLOORPLAN_DIR, exist_ok=True)
+            assets = []
+            for fn in sorted(os.listdir(FLOORPLAN_DIR)):
+                fp = os.path.join(FLOORPLAN_DIR, fn)
+                if os.path.isfile(fp) and SAFE_FP_NAME_RE.match(fn):
+                    st = os.stat(fp)
+                    assets.append({
+                        "name": fn,
+                        "size": st.st_size,
+                        "mtime": int(st.st_mtime),
+                        "url_path": f"/floorplan/{fn}",
+                    })
+            self._send_json({"ok": True, "assets": assets})
+            return
+
         if path == "/api/haos/introspect":
             try:
                 com = _device_mod.list_all_devices().get("common_config", {})
@@ -907,6 +955,29 @@ class AdminHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": True, "device": dev})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path.startswith("/floorplan/"):
+            fname = os.path.basename(path[len("/floorplan/"):])
+            if not SAFE_FP_NAME_RE.match(fname):
+                self.send_response(404)
+                self.end_headers()
+                return
+            fpath = os.path.join(FLOORPLAN_DIR, fname)
+            if not os.path.isfile(fpath):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ext = os.path.splitext(fname)[1].lower()
+            with open(fpath, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", FP_MIME_MAP.get(ext, "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self._write_sec_headers()
+            self.end_headers()
+            self.wfile.write(data)
             return
 
         if not self._check_auth():
@@ -1069,6 +1140,93 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             except KeyError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 404)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/floorplan/upload":
+            try:
+                body = self._read_json(max_bytes=16 * 1024 * 1024)
+                fname = os.path.basename(str(body.get("filename") or "").strip())
+                if not SAFE_FP_NAME_RE.match(fname):
+                    self._send_json({"ok": False, "error": "仅支持字母/数字/._-命名的 png/jpg/jpeg/webp 文件"}, 400)
+                    return
+                b64 = str(body.get("content_base64") or "").strip()
+                if "," in b64 and b64.startswith("data:"):
+                    b64 = b64.split(",", 1)[1]
+                raw = base64.b64decode(b64, validate=True)
+                if not raw or len(raw) > 10 * 1024 * 1024:
+                    self._send_json({"ok": False, "error": "文件为空或超过 10MB 限制"}, 400)
+                    return
+                os.makedirs(FLOORPLAN_DIR, exist_ok=True)
+                tmp = os.path.join(FLOORPLAN_DIR, f".{fname}.tmp")
+                dst = os.path.join(FLOORPLAN_DIR, fname)
+                with open(tmp, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, dst)
+                self._send_json({"ok": True, "name": fname, "size": len(raw), "url_path": f"/floorplan/{fname}"})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/floorplan/delete":
+            try:
+                body = self._read_json()
+                fname = os.path.basename(str(body.get("filename") or "").strip())
+                if not SAFE_FP_NAME_RE.match(fname):
+                    self._send_json({"ok": False, "error": "非法文件名"}, 400)
+                    return
+                dst = os.path.join(FLOORPLAN_DIR, fname)
+                if os.path.isfile(dst):
+                    os.remove(dst)
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/haos/lights":
+            try:
+                body = self._read_json()
+                com = _device_mod.list_all_devices().get("common_config", {})
+                haos_base = str(body.get("haos_url") or com.get("haosBaseUrl") or "").strip().rstrip("/")
+                haos_tok = str(body.get("haos_token") or com.get("haosToken") or "").strip()
+                if not haos_base or not haos_tok:
+                    self._send_json({"ok": False, "error": "请先在上方填入 HAOS 地址与长效 Token（或在公共模板中配置）"}, 400)
+                    return
+                if not haos_base.startswith(("http://", "https://")):
+                    haos_base = "http://" + haos_base
+                req_st = urllib.request.Request(
+                    f"{haos_base}/api/states",
+                    headers={"Authorization": f"Bearer {haos_tok}"},
+                )
+                with urllib.request.urlopen(req_st, timeout=10) as r:
+                    states = json.loads(r.read(16 * 1024 * 1024).decode("utf-8"))
+                if not isinstance(states, list):
+                    raise ValueError("HAOS 返回格式异常")
+                kw_yes = ("灯", "照明", "浴霸", "阳台", "客厅", "餐厅", "主卧", "次卧", "卧室", "厨房", "卫生间", "玄关", "走廊", "筒灯", "射灯", "灯带", "左键", "右键")
+                kw_no = ("指示灯", "背光", "屏显", "屏幕", "indicator_light", "screen_display")
+                items = []
+                for st in states:
+                    if not isinstance(st, dict):
+                        continue
+                    eid = str(st.get("entity_id") or "")
+                    state_val = str(st.get("state") or "")
+                    if state_val == "unavailable":
+                        continue
+                    attrs = st.get("attributes") or {}
+                    fname = str(attrs.get("friendly_name") or eid)
+                    low_id = eid.lower()
+                    if eid.startswith("light."):
+                        if any(k in low_id or k in fname for k in kw_no):
+                            continue
+                    elif eid.startswith("switch."):
+                        if not any(k in fname for k in kw_yes) or any(k in low_id or k in fname for k in kw_no):
+                            continue
+                    else:
+                        continue
+                    items.append({"entity_id": eid, "name": fname, "state": state_val})
+                items.sort(key=lambda x: (0 if x["entity_id"].startswith("light.") else 1, x["name"]))
+                self._send_json({"ok": True, "lights": items})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return

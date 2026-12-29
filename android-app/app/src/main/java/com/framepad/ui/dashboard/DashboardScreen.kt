@@ -221,6 +221,8 @@ import com.framepad.data.calendar.CalendarSummary
 import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.ApplianceRuleAction
+import com.framepad.data.haos.Floorplan3DModel
+import com.framepad.data.haos.Floorplan3DScene
 import com.framepad.data.haos.FloorplanParser
 import com.framepad.data.haos.HaosControlEntity
 import com.framepad.data.haos.HaosEnergySummary
@@ -4770,10 +4772,38 @@ private fun FloorplanLightsModal(
   onDismiss: () -> Unit
 ) {
   val parsed = remember(floorplanYaml) { FloorplanParser.parse(floorplanYaml) }
+  val isCustomFloorplan = remember(parsed) {
+    val bg = parsed?.backgroundImageUrl?.lowercase().orEmpty()
+    parsed != null && bg.isNotBlank() && "pmt_bright" !in bg && "pmt_dark" !in bg
+  }
+  var custom3DModel by remember(parsed?.backgroundImageUrl) { mutableStateOf<Floorplan3DModel?>(null) }
+  val has3DModel = !isCustomFloorplan || custom3DModel != null
+  val active3DModel = if (isCustomFloorplan) (custom3DModel ?: Floorplan3DScene.defaultModel) else Floorplan3DScene.defaultModel
   val haosData = (haosState as? SourceState.Online)?.data ?: (haosState as? SourceState.Offline)?.lastData
   val entityStates = haosData?.entityStates.orEmpty()
   var showLabels by remember { mutableStateOf(true) }
-  var mode3d by remember { mutableStateOf(true) }
+  var mode3d by remember(isCustomFloorplan) { mutableStateOf(!isCustomFloorplan) }
+  LaunchedEffect(parsed?.backgroundImageUrl, isCustomFloorplan) {
+    if (!isCustomFloorplan) {
+      custom3DModel = null
+      return@LaunchedEffect
+    }
+    val bgUrl = parsed?.backgroundImageUrl.orEmpty()
+    if (!bgUrl.startsWith("http://", true) && !bgUrl.startsWith("https://", true)) return@LaunchedEffect
+    val sceneUrl = bgUrl.substringBeforeLast('/') + "/scene-3d.json"
+    val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      runCatching {
+        val req = okhttp3.Request.Builder().url(sceneUrl).build()
+        com.framepad.data.network.HttpClientFactory.shared.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) null else resp.body?.string()?.let(Floorplan3DScene::fromJson)
+        }
+      }.getOrNull()
+    }
+    custom3DModel = loaded
+    if (loaded != null) {
+      mode3d = true
+    }
+  }
   var yawDeg by remember { mutableFloatStateOf(-28f) }
   var pitchDeg by remember { mutableFloatStateOf(38f) }
   var zoom3d by remember { mutableFloatStateOf(1.05f) }
@@ -4870,11 +4900,13 @@ private fun FloorplanLightsModal(
               }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-              FilterChip(
-                selected = mode3d,
-                onClick = { mode3d = !mode3d },
-                label = { Text(if (mode3d) "真 3D 立体" else "2D 俯视", fontSize = 11.sp) }
-              )
+              if (has3DModel) {
+                FilterChip(
+                  selected = mode3d,
+                  onClick = { mode3d = !mode3d },
+                  label = { Text(if (mode3d) "真 3D 立体" else "2D 俯视", fontSize = 11.sp) }
+                )
+              }
               if (mode3d) {
                 FilterChip(
                   selected = false,
@@ -4931,6 +4963,7 @@ private fun FloorplanLightsModal(
                   zoom3d = (zoom3d + dZoom).coerceIn(0.65f, 1.85f)
                 },
                 onToggleEntity = onToggleEntity,
+                sceneModel = active3DModel,
                 modifier = Modifier
                   .weight(0.68f)
                   .fillMaxHeight()

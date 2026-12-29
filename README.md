@@ -126,6 +126,7 @@ cd android-app
 
 ## 版本记录
 
+- **v0.5.10**（`versionCode = 28`）：3D 灯光户型图升级为**通用数据驱动架构**——`Floorplan3DScene` 新增 `Floorplan3DModel` 与 `fromJson()` 解析器，`True3DFloorplanStage` 支持动态渲染任意户型的 360° 可旋转/缩放/俯仰 3D 矢量建筑与动态底座；自定义户型图自动探测同目录 `scene-3d.json`（存在则默认开启真 3D 旋转，否则退回 2D 平面，绝不串显他人户型；兼容 `pmt_bright` / `pmt_dark`）；`framepad-server` 新增「户型灯光编排」可视化拖拽编辑器与 `/floorplan/` 静态路由（支持 `.png/.jpg/.webp/.json`）及 `/api/haos/lights` 拉取接口。
 - **v0.5.9**（`versionCode = 27`）：兼容 Android 7.0（API 24，启用 `coreLibraryDesugaring` 脱糖 `java.time.*`）；修复深色主题弹窗与设置中心默认文字变黑问题（`MainActivity` / `DenseModalScope` / `SettingsDialog` 补齐亮色 `LocalContentColor` 与 `contentColor`）；`MainActivity` 在 `onResume()` / `onWindowFocusChanged()` 重新应用沉浸式全屏；家电精控中心改为按实际 HAOS 实体动态显示 Tab（隐藏不存在的洗衣机、热水器、浴霸、净烟灶），新增 **`🔥 地暖 · 温控`** 专属操控页（支持 `5°C~35°C` 调温、模式切换及阀门/童锁联动），并真实识别喷墨打印机（如 `hannto` 中文状态）、摄像机控制实体与新风机（`air_fresh`）。
 - **v0.5.8**（`versionCode = 26`）：全栈逻辑审计与稳定性全面加固——修复服务端（配置 fail-closed、`photo_server` SQLite 并发与地理索引、`device_manager` 全量同步字段与校验、`admin_server` XSS 与代理安全、`install/uninstall` 守护与目录防护）、Win PC 探针（WebSocket 帧校验与锁竞争、ADB 参数转义、NaN/Infinity 与硬件驱动防护）、CI/Release 签名校验，以及 Android 客户端（HAOS/PVE/OMV/ICS 解析边界、网页配参持久化安全、OTA fail-closed、Compose 焦点/弹窗防嵌套缩放、相册轮播与联动规则边界修复）。
 - **v0.5.7**（`versionCode = 25`）：将 `uiScale` 统一作用于主屏与全部弹出窗口，下限扩展至 `55%`；新增 `DenseModalScope` 消除 Material3 `48dp` 隐性触控留白；将亮度/缩放、电费功率（2 列网格）、全屋空调（2 列卡片）、HAOS 控制台、设置中心、天气详情重构为高密度自适应布局；新增 [HAOS 能力全景与插件配置指南](docs/HAOS_INTEGRATION_GUIDE.md)。
