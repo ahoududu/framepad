@@ -126,6 +126,7 @@ cd android-app
 
 ## 版本记录
 
+- **v0.5.9**（`versionCode = 27`）：兼容 Android 7.0（API 24，启用 `coreLibraryDesugaring` 脱糖 `java.time.*`）；修复深色主题弹窗与设置中心默认文字变黑问题（`MainActivity` / `DenseModalScope` / `SettingsDialog` 补齐亮色 `LocalContentColor` 与 `contentColor`）；`MainActivity` 在 `onResume()` / `onWindowFocusChanged()` 重新应用沉浸式全屏；家电精控中心改为按实际 HAOS 实体动态显示 Tab（隐藏不存在的洗衣机、热水器、浴霸、净烟灶），新增 **`🔥 地暖 · 温控`** 专属操控页（支持 `5°C~35°C` 调温、模式切换及阀门/童锁联动），并真实识别喷墨打印机（如 `hannto` 中文状态）、摄像机控制实体与新风机（`air_fresh`）。
 - **v0.5.8**（`versionCode = 26`）：全栈逻辑审计与稳定性全面加固——修复服务端（配置 fail-closed、`photo_server` SQLite 并发与地理索引、`device_manager` 全量同步字段与校验、`admin_server` XSS 与代理安全、`install/uninstall` 守护与目录防护）、Win PC 探针（WebSocket 帧校验与锁竞争、ADB 参数转义、NaN/Infinity 与硬件驱动防护）、CI/Release 签名校验，以及 Android 客户端（HAOS/PVE/OMV/ICS 解析边界、网页配参持久化安全、OTA fail-closed、Compose 焦点/弹窗防嵌套缩放、相册轮播与联动规则边界修复）。
 - **v0.5.7**（`versionCode = 25`）：将 `uiScale` 统一作用于主屏与全部弹出窗口，下限扩展至 `55%`；新增 `DenseModalScope` 消除 Material3 `48dp` 隐性触控留白；将亮度/缩放、电费功率（2 列网格）、全屋空调（2 列卡片）、HAOS 控制台、设置中心、天气详情重构为高密度自适应布局；新增 [HAOS 能力全景与插件配置指南](docs/HAOS_INTEGRATION_GUIDE.md)。
 - **v0.5.6**（`versionCode = 24`）：统一 Android 正式版签名密钥（GitHub Secrets 与本地持久 Keystore 一致），并在应用内 OTA 更新前预校验 APK 签名指纹；清理历史杂乱签名旧 Release。

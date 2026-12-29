@@ -5,10 +5,13 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -43,7 +46,16 @@ class MainActivity : ComponentActivity() {
           window.attributes = lp
         }
       }
-      MaterialTheme(colorScheme = darkColorScheme()) {
+      MaterialTheme(
+        colorScheme = darkColorScheme(
+          background = Color(0xFF0B1120),
+          surface = Color(0xFF0B1120),
+          onBackground = Color(0xFFE2E8F0),
+          onSurface = Color(0xFFE2E8F0),
+          onSurfaceVariant = Color(0xFF94A3B8)
+        )
+      ) {
+        CompositionLocalProvider(LocalContentColor provides Color(0xFFE2E8F0)) {
         DashboardScreen(
           state = uiState,
           onRefresh = viewModel::refreshNow,
@@ -134,7 +146,20 @@ class MainActivity : ComponentActivity() {
           onToggleLauncherMode = viewModel::toggleLauncherMode,
           onClearFeedback = viewModel::clearFeedback
         )
+        }
       }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    configureImmersiveWindow()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      configureImmersiveWindow()
     }
   }
 

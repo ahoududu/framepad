@@ -14,10 +14,10 @@ android {
 
   defaultConfig {
     applicationId = "com.framepad"
-    minSdk = 28
+    minSdk = 24
     targetSdk = 36
-    versionCode = 26
-    versionName = "0.5.8"
+    versionCode = 27
+    versionName = "0.5.9"
   }
 
   signingConfigs {
@@ -56,6 +56,7 @@ android {
   }
 
   compileOptions {
+    isCoreLibraryDesugaringEnabled = true
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
   }
@@ -82,6 +83,7 @@ kotlin {
 
 dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
+  coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(composeBom)
 
   implementation(libs.androidx.core.ktx)

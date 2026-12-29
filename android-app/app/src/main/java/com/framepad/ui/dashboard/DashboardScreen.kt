@@ -140,6 +140,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -220,6 +222,7 @@ import com.framepad.data.calendar.EventRepeatRule
 import com.framepad.data.haos.ApplianceAutomationRule
 import com.framepad.data.haos.ApplianceRuleAction
 import com.framepad.data.haos.FloorplanParser
+import com.framepad.data.haos.HaosControlEntity
 import com.framepad.data.haos.HaosEnergySummary
 import com.framepad.data.haos.HaosLogEntry
 import com.framepad.data.haos.HaosMediaPlayer
@@ -4082,7 +4085,7 @@ private fun HaosDetailModal(
           if (state is SourceState.Online) {
             FilterChip(
               selected = false,
-              onClick = { onOpenAppliances("heater") },
+              onClick = { onOpenAppliances("spaces") },
               leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(14.dp)) },
               label = { Text("家电精控中心", fontSize = 11.sp) }
             )
@@ -6370,6 +6373,7 @@ internal fun DenseModalScope(
   CompositionLocalProvider(
     LocalDenseModalApplied provides true,
     LocalDensity provides dense,
+    LocalContentColor provides Color(0xFFE2E8F0),
     LocalMinimumInteractiveComponentSize provides 24.dp,
     content = content
   )
@@ -7288,7 +7292,7 @@ private fun AppliancesDetailModal(
   var selectedTab by remember(initialCategory) {
     val normalized = if (initialCategory == "security") "spaces" else initialCategory
     mutableStateOf(
-      if (normalized in listOf("spaces", "climate", "heater", "washer", "yuba", "kitchen_stove", "media_tv", "printer_env", "discover", "rules")) normalized else "spaces"
+      if (normalized in listOf("spaces", "floor_heat", "climate", "heater", "washer", "yuba", "kitchen_stove", "media_tv", "printer_env", "discover", "rules")) normalized else "spaces"
     )
   }
   val haptic = LocalHapticFeedback.current
@@ -7343,18 +7347,82 @@ private fun AppliancesDetailModal(
             Text("HAOS 尚未连接或离线，请先检查 HAOS 配置。", color = TextMuted, fontSize = 13.sp)
           }
         } else {
-          val tabs = listOf(
-            Triple("spaces", "🏡 空间 · 安防", "${haosData.spaceZones.size} 空间 · 网关流水"),
-            Triple("climate", "🌡 全屋空调", "分房温控与一键全关"),
-            Triple("heater", "🔥 燃气热水器", entitiesMap["heater"].orEmpty().firstOrNull { it.domain == "water_heater" }?.state ?: "精准水温"),
-            Triple("washer", "🧺 洗衣机", "${entitiesMap["washer"].orEmpty().size} 实体 · 洗完提醒"),
-            Triple("yuba", "♨ 卫生间浴霸", "暖风 / 吹风 / 照明"),
-            Triple("kitchen_stove", "🍳 净烟机 · 灶具", "风量 / PM2.5 / 定时"),
-            Triple("media_tv", "📺 电视 · 音箱", "${haosData.mediaPlayers.size} 媒体 · 手机推送"),
-            Triple("printer_env", "📷 摄像 · 打印 · 插座", "${haosData.cameras.size} 相机 · 拓竹"),
-            Triple("discover", "🧠 插件 · 自学习", "${haosData.discoveredDevices.size} 设备 Schema"),
-            Triple("rules", "🎙 小爱 · 情景", "${rules.count { it.enabled }} 条启用规则")
-          )
+          val allClimates = remember(haosData.allControllable) {
+            haosData.allControllable
+              .filter { it.domain == "climate" && it.state != "unavailable" }
+              .distinctBy { it.entityId }
+          }
+          val floorHeatClimates = remember(allClimates) { allClimates.filter(::isFloorHeatingClimate) }
+          val acClimates = remember(allClimates) { allClimates.filterNot(::isFloorHeatingClimate) }
+          val heaterEnts = entitiesMap["heater"].orEmpty()
+          val washerEnts = entitiesMap["washer"].orEmpty()
+          val yubaEnts = entitiesMap["yuba"].orEmpty()
+          val kitchenEnts = entitiesMap["kitchen_stove"].orEmpty()
+          val printerItem = haosData.appliances?.items?.firstOrNull { it.category == "printer" }
+          val printerEnvEnts = entitiesMap["printer_env"].orEmpty()
+          val plugSwitchesCount = entitiesMap["plugs"].orEmpty().count { it.domain == "switch" }
+          val fanEnts = remember(haosData.allControllable) {
+            haosData.allControllable.filter { it.domain == "fan" && it.state != "unavailable" }
+          }
+          val secCamControls = entitiesMap["security_cam"].orEmpty().filter {
+            val id = it.entityId.lowercase()
+            "camera" in id || "ptz_camera" in id || "c302" in id || "chuangmi" in id || "摄像" in it.friendlyName
+          }
+          val hasMedia = haosData.mediaPlayers.isNotEmpty() || haosData.speakers.isNotEmpty()
+          val hasPrinterEnv = haosData.cameras.isNotEmpty() || secCamControls.isNotEmpty() ||
+            printerItem != null || printerEnvEnts.isNotEmpty() || fanEnts.isNotEmpty() || plugSwitchesCount > 0
+
+          val envLabelParts = buildList {
+            if (haosData.cameras.isNotEmpty() || secCamControls.isNotEmpty()) add("摄像")
+            if (printerItem != null) add("打印")
+            if (fanEnts.any { "fresh" in it.entityId.lowercase() || "新风" in it.friendlyName }) add("新风")
+            else if (fanEnts.isNotEmpty()) add("净化")
+            if (plugSwitchesCount > 0) add("插座")
+          }
+          val envLabel = if (envLabelParts.isNotEmpty()) "📷 ${envLabelParts.joinToString(" · ")}" else "📷 环境 · 外设"
+          val envSubParts = buildList {
+            if (haosData.cameras.isNotEmpty()) add("${haosData.cameras.size} 视频流")
+            else if (secCamControls.isNotEmpty()) add("摄像控制")
+            if (printerItem != null) add(printerItem.statusText.take(6))
+            if (fanEnts.isNotEmpty()) add("${fanEnts.count { it.isActive }}/${fanEnts.size} 风机")
+            if (plugSwitchesCount > 0) add("$plugSwitchesCount 插座")
+          }
+          val envSub = envSubParts.joinToString(" · ").ifBlank { "环境与外设" }
+
+          val tabs = buildList {
+            add(Triple("spaces", "🏡 空间 · 安防", "${haosData.spaceZones.size} 空间 · 网关流水"))
+            if (floorHeatClimates.isNotEmpty()) {
+              val activeCnt = floorHeatClimates.count { it.isActive }
+              add(Triple("floor_heat", "🔥 地暖 · 温控", "${floorHeatClimates.size} 路 · $activeCnt 运行"))
+            }
+            if (acClimates.isNotEmpty()) {
+              add(Triple("climate", "❄ 全屋空调", "${acClimates.size} 台分房温控"))
+            }
+            if (heaterEnts.isNotEmpty()) {
+              add(Triple("heater", "🔥 燃气热水器", heaterEnts.firstOrNull { it.domain == "water_heater" }?.state ?: "精准水温"))
+            }
+            if (washerEnts.isNotEmpty()) {
+              add(Triple("washer", "🧺 洗衣机", "${washerEnts.size} 实体 · 洗完提醒"))
+            }
+            if (yubaEnts.isNotEmpty()) {
+              add(Triple("yuba", "♨ 卫生间浴霸", "暖风 / 吹风 / 照明"))
+            }
+            if (kitchenEnts.isNotEmpty()) {
+              add(Triple("kitchen_stove", "🍳 净烟机 · 灶具", "风量 / PM2.5 / 定时"))
+            }
+            if (hasMedia) {
+              add(Triple("media_tv", "📺 电视 · 音箱", "${haosData.mediaPlayers.size} 媒体 · 手机推送"))
+            }
+            if (hasPrinterEnv) {
+              add(Triple("printer_env", envLabel, envSub))
+            }
+            add(Triple("discover", "🧠 插件 · 自学习", "${haosData.discoveredDevices.size} 设备 Schema"))
+            add(Triple("rules", "🎙 小爱 · 情景", "${rules.count { it.enabled }} 条启用规则"))
+          }
+          val activeTab = if (tabs.any { it.first == selectedTab }) selectedTab else (tabs.firstOrNull()?.first ?: "spaces")
+          LaunchedEffect(activeTab) {
+            if (selectedTab != activeTab) selectedTab = activeTab
+          }
 
           Row(
             modifier = Modifier
@@ -7409,7 +7477,7 @@ private fun AppliancesDetailModal(
                 .verticalScroll(rememberScrollState()),
               verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-            when (selectedTab) {
+            when (activeTab) {
               "spaces", "security" -> SpaceAndSecurityTab(
                 haosData = haosData,
                 securityEntities = entitiesMap["security_cam"].orEmpty(),
@@ -7421,9 +7489,21 @@ private fun AppliancesDetailModal(
                 onBroadcastXiaoAi = onBroadcastXiaoAi,
                 onLoadLogbook = onLoadLogbook
               )
+              "floor_heat" -> FloorHeatDetailTab(
+                haosData = haosData,
+                thermostats = floorHeatClimates,
+                onToggleEntity = onToggleEntity,
+                onSetEntitySwitch = onSetEntitySwitch,
+                onSetClimateTemp = onSetClimateTemp,
+                onSetClimateMode = onSetClimateMode,
+                onSetSelectOption = onSetSelectOption,
+                onPressButton = onPressButton,
+                onTurnOffEntities = onTurnOffEntities
+              )
               "climate" -> ClimateGridTab(
                 haosData = haosData,
                 featureSwitches = entitiesMap["climate_features"].orEmpty(),
+                excludeFloorHeating = floorHeatClimates.isNotEmpty(),
                 onToggleEntity = onToggleEntity,
                 onSetEntitySwitch = onSetEntitySwitch,
                 onSetClimateTemp = onSetClimateTemp,
@@ -8403,19 +8483,185 @@ private fun SpaceAndSecurityTab(
   }
 }
 
+private fun isFloorHeatingClimate(entity: HaosControlEntity): Boolean {
+  val corpus = "${entity.entityId} ${entity.friendlyName} ${entity.areaName.orEmpty()}".lowercase()
+  return listOf("地暖", "温控器", "thermostat", "floor_heat", "underfloor", "wk168", "wkq20", "suittc", "scdvb").any { it in corpus }
+}
+
+@Composable
+private fun FloorHeatDetailTab(
+  haosData: HaosOverview,
+  thermostats: List<HaosControlEntity>,
+  onToggleEntity: (String) -> Unit,
+  onSetEntitySwitch: (String, Boolean, String) -> Unit = { _, _, _ -> },
+  onSetClimateTemp: (String, Double) -> Unit,
+  onSetClimateMode: (String, String) -> Unit,
+  onSetSelectOption: (String, String, String) -> Unit = { _, _, _ -> },
+  onPressButton: (String, String) -> Unit = { _, _ -> },
+  onTurnOffEntities: (List<String>, String) -> Unit
+) {
+  val activeIds = thermostats.filter { it.isActive }.map { it.entityId }
+  val modeNames = mapOf(
+    "off" to "关机",
+    "heat" to "制热",
+    "auto" to "自动",
+    "heat_cool" to "恒温",
+    "cool" to "制冷",
+    "dry" to "除湿",
+    "fan_only" to "送风"
+  )
+
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Text("地暖与温控器总控 (${thermostats.size} 路)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AccentAmber)
+    if (activeIds.isNotEmpty()) {
+      OutlinedButton(onClick = { onTurnOffEntities(activeIds, "全部地暖温控器") }) {
+        Text("全部关闭 (${activeIds.size})", fontSize = 11.sp, color = AccentAmber)
+      }
+    }
+  }
+  if (thermostats.isEmpty()) {
+    Text("暂未发现地暖或温控器实体。", color = TextMuted, fontSize = 12.sp)
+    return
+  }
+  thermostats.chunked(2).forEach { pair ->
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+      pair.forEach { fh ->
+        var draftTemp by remember(fh.entityId, fh.targetTempC) {
+          mutableFloatStateOf((fh.targetTempC ?: 20.0).toFloat().coerceIn(5f, 35f))
+        }
+        val cleanTitle = fh.friendlyName.replace("  ", " ").trim()
+        val devToken = fh.entityId.substringAfter('.').split('_').take(4).joinToString("_").lowercase()
+        val extraEntities = remember(haosData.discoveredDevices, fh.entityId) {
+          haosData.discoveredDevices
+            .flatMap { it.entities }
+            .filter { ent ->
+              val id = ent.entityId.lowercase()
+              ent.entityId != fh.entityId &&
+                ent.domain in setOf("switch", "button", "select") &&
+                devToken.isNotBlank() && devToken in id &&
+                !id.endsWith("_indicator_light") &&
+                "toggle" !in id && "temperature_up" !in id && "temperature_down" !in id &&
+                "calibrat" !in id && "factory" !in id
+            }
+            .distinctBy { it.entityId }
+        }
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = Color(0xFF1A161E),
+          border = BorderStroke(1.dp, if (fh.isActive) AccentAmber.copy(alpha = 0.78f) else CardBorder),
+          modifier = Modifier.weight(1f)
+        ) {
+          Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text("${fh.areaName?.let { "[$it] " }.orEmpty()}$cleanTitle", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val info = listOfNotNull(
+                  fh.currentTempC?.let { "室温 ${it}°C" },
+                  fh.targetTempC?.let { "目标 ${it.toInt()}°C" },
+                  modeNames[fh.state.lowercase()] ?: fh.state
+                ).joinToString(" · ")
+                Text(info, fontSize = 11.sp, color = if (fh.isActive) AccentAmber else TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              Switch(checked = fh.isActive, onCheckedChange = { onToggleEntity(fh.entityId) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              OutlinedButton(
+                onClick = {
+                  val next = (draftTemp.roundToInt() - 1).coerceIn(5, 35)
+                  draftTemp = next.toFloat()
+                  onSetClimateTemp(fh.entityId, next.toDouble())
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+              ) { Text("-1°", fontSize = 10.sp) }
+              Slider(
+                value = draftTemp,
+                onValueChange = { draftTemp = it },
+                onValueChangeFinished = { onSetClimateTemp(fh.entityId, draftTemp.roundToInt().coerceIn(5, 35).toDouble()) },
+                valueRange = 5f..35f,
+                steps = 29,
+                modifier = Modifier.weight(1f)
+              )
+              OutlinedButton(
+                onClick = {
+                  val next = (draftTemp.roundToInt() + 1).coerceIn(5, 35)
+                  draftTemp = next.toFloat()
+                  onSetClimateTemp(fh.entityId, next.toDouble())
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+              ) { Text("+1°", fontSize = 10.sp) }
+              Text("${draftTemp.roundToInt()}°C", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+            }
+            if (fh.hvacModes.isNotEmpty()) {
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                fh.hvacModes.forEach { m ->
+                  FilterChip(
+                    selected = fh.state.equals(m, true),
+                    onClick = { onSetClimateMode(fh.entityId, m) },
+                    label = { Text(modeNames[m.lowercase()] ?: m, fontSize = 10.sp) }
+                  )
+                }
+              }
+            }
+            val valveSelects = extraEntities.filter { it.domain == "select" && it.options.isNotEmpty() }
+            val extraButtons = extraEntities.filter { it.domain == "button" }
+            val extraSwitches = extraEntities.filter { it.domain == "switch" }
+            if (valveSelects.isNotEmpty() || extraButtons.isNotEmpty() || extraSwitches.isNotEmpty()) {
+              HorizontalDivider(color = CardBorder)
+            }
+            extraSwitches.forEach { sw ->
+              val shortName = sw.friendlyName.substringAfter("*").substringAfterLast("  ").trim().ifBlank { sw.friendlyName }
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(shortName, fontSize = 11.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Switch(checked = sw.state.equals("on", true), onCheckedChange = { onSetEntitySwitch(sw.entityId, it, shortName) })
+              }
+            }
+            if (extraButtons.isNotEmpty()) {
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                extraButtons.forEach { btn ->
+                  val shortLbl = btn.friendlyName.substringAfter("其他功能").substringAfter("*").trim().ifBlank { btn.friendlyName }
+                  OutlinedButton(onClick = { onPressButton(btn.entityId, shortLbl) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text(shortLbl, fontSize = 10.sp)
+                  }
+                }
+              }
+            }
+            valveSelects.forEach { sel ->
+              val shortLbl = sel.friendlyName.substringAfter("其他功能").substringAfter("*").trim().ifBlank { sel.friendlyName }
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("$shortLbl：${sel.state}", fontSize = 10.sp, color = TextMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                  sel.options.forEach { opt ->
+                    FilterChip(
+                      selected = sel.state == opt,
+                      onClick = { onSetSelectOption(sel.entityId, opt, shortLbl) },
+                      label = { Text(opt, fontSize = 10.sp) }
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (pair.size == 1) Spacer(Modifier.weight(1f))
+    }
+  }
+}
+
 @Composable
 private fun ClimateGridTab(
   haosData: HaosOverview,
   featureSwitches: List<HaosRichEntity> = emptyList(),
+  excludeFloorHeating: Boolean = false,
   onToggleEntity: (String) -> Unit,
   onSetEntitySwitch: (String, Boolean, String) -> Unit = { _, _, _ -> },
   onSetClimateTemp: (String, Double) -> Unit,
   onSetClimateMode: (String, String) -> Unit,
   onTurnOffEntities: (List<String>, String) -> Unit
 ) {
-  val climates = remember(haosData.allControllable) {
+  val climates = remember(haosData.allControllable, excludeFloorHeating) {
     haosData.allControllable
-      .filter { it.domain == "climate" && it.state != "unavailable" }
+      .filter { it.domain == "climate" && it.state != "unavailable" && (!excludeFloorHeating || !isFloorHeatingClimate(it)) }
       .sortedByDescending { it.hvacModes.size }
       .distinctBy { it.entityId }
   }
@@ -8449,7 +8695,9 @@ private fun ClimateGridTab(
             Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("${ac.areaName?.let { "[$it] " }.orEmpty()}${ac.friendlyName.replace(" 空调", "").trim()}空调", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  val baseName = ac.friendlyName.replace("  ", " ").trim()
+                  val displayTitle = if (isFloorHeatingClimate(ac) || "空调" in baseName || "柜机" in baseName) baseName else "$baseName 空调"
+                  Text("${ac.areaName?.let { "[$it] " }.orEmpty()}$displayTitle", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                   val roomInfo = listOfNotNull(
                     ac.currentTempC?.let { "室温 ${it}°C" },
                     ac.targetTempC?.let { "目标 ${it.toInt()}°C" },
@@ -8539,71 +8787,98 @@ private fun PrinterEnvDetailTab(
   val cams = haosData.cameras
   var selectedCamIdx by remember(cams.size) { mutableIntStateOf(0) }
   val activeCam = cams.getOrNull(selectedCamIdx)
-  val purifierFan = entities.firstOrNull { "zhimi" in it.entityId.lowercase() && it.domain == "fan" }
-  val purifierPm = entities.firstOrNull { "zhimi" in it.entityId.lowercase() && "pm25" in it.entityId.lowercase() }
+  val fanControls = remember(haosData.allControllable) {
+    haosData.allControllable.filter { it.domain == "fan" && it.state != "unavailable" }
+  }
+  val purifierPm = entities.firstOrNull { ("zhimi" in it.entityId.lowercase() || "pm25" in it.entityId.lowercase()) && "pm25" in it.entityId.lowercase() }
   val printerLights = entities.filter { it.domain == "light" }
+  val camSwitches = securityEntities.filter { it.domain == "switch" }
+  val camSensors = securityEntities.filter {
+    it.domain == "binary_sensor" && ("camera" in it.entityId.lowercase() || "ptz" in it.entityId.lowercase() || "摄像" in it.friendlyName)
+  }
 
-  Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.8.dp, AccentPurple.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
-    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      val printerDetail = printerItem?.detailText
-      Text("🖨 拓竹 A1 3D 打印机 · ${printerItem?.statusText ?: "待机"}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-      if (!printerDetail.isNullOrBlank()) {
-        Text(printerDetail, fontSize = 12.sp, color = TextMuted)
-      }
-      if (cams.isNotEmpty() && haosBaseUrl.isNotBlank() && activeCam != null) {
-        val ctx = LocalContext.current
-        var camTick by remember(activeCam.entityId) { mutableStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(activeCam.entityId) {
-          while (true) {
-            delay(3_000L)
-            camTick = System.currentTimeMillis()
-          }
+  if (printerItem != null || printerLights.isNotEmpty()) {
+    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.8.dp, AccentPurple.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val printerTitle = printerItem?.title ?: "打印机"
+        val printerStatus = printerItem?.statusText ?: "已接入"
+        val printerDetail = printerItem?.detailText
+        Text("🖨 $printerTitle · $printerStatus", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        if (!printerDetail.isNullOrBlank()) {
+          Text(printerDetail, fontSize = 12.sp, color = TextMuted)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-          cams.forEachIndexed { idx, cam ->
-            FilterChip(
-              selected = selectedCamIdx == idx,
-              onClick = { selectedCamIdx = idx },
-              label = { Text("📷 ${cam.friendlyName.take(10)}", fontSize = 11.sp) }
-            )
-          }
-          OutlinedButton(onClick = { camTick = System.currentTimeMillis() }) { Text("刷新画面", fontSize = 11.sp) }
+        printerLights.forEach { lt ->
+          RichSwitchRow(lt, "", onSetEntitySwitch)
         }
-        val cleanBase = remember(haosBaseUrl) {
-          val t = haosBaseUrl.trim().trimEnd('/')
-          if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
-        }
-        AsyncImage(
-          model = ImageRequest.Builder(ctx)
-            .data("$cleanBase/api/camera_proxy/${activeCam.entityId}?_ts=$camTick")
-            .apply { if (haosToken.isNotBlank()) addHeader("Authorization", "Bearer $haosToken") }
-            .build(),
-          contentDescription = activeCam.friendlyName,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black)
-        )
-      }
-      printerLights.forEach { lt ->
-        RichSwitchRow(lt, "", onSetEntitySwitch)
-      }
-      securityEntities.filter { it.domain == "switch" }.forEach { camSw ->
-        RichSwitchRow(camSw, "", onSetEntitySwitch)
       }
     }
   }
 
-  if (purifierFan != null) {
-    val pct = if (purifierFan.state == "off") 0 else (purifierFan.percentage ?: 50)
-    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, CardBorder), modifier = Modifier.fillMaxWidth()) {
+  if (cams.isNotEmpty() || camSwitches.isNotEmpty() || camSensors.isNotEmpty()) {
+    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.8.dp, AccentBlue.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val camTitle = if (cams.isNotEmpty()) "📷 实时监控摄像 (${cams.size} 路视频流)" else "📷 摄像机与安防控制"
+        Text(camTitle, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        if (cams.isNotEmpty() && haosBaseUrl.isNotBlank() && activeCam != null) {
+          val ctx = LocalContext.current
+          var camTick by remember(activeCam.entityId) { mutableStateOf(System.currentTimeMillis()) }
+          LaunchedEffect(activeCam.entityId) {
+            while (true) {
+              delay(3_000L)
+              camTick = System.currentTimeMillis()
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            cams.forEachIndexed { idx, cam ->
+              FilterChip(
+                selected = selectedCamIdx == idx,
+                onClick = { selectedCamIdx = idx },
+                label = { Text("📷 ${cam.friendlyName.take(10)}", fontSize = 11.sp) }
+              )
+            }
+            OutlinedButton(onClick = { camTick = System.currentTimeMillis() }) { Text("刷新画面", fontSize = 11.sp) }
+          }
+          val cleanBase = remember(haosBaseUrl) {
+            val t = haosBaseUrl.trim().trimEnd('/')
+            if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
+          }
+          AsyncImage(
+            model = ImageRequest.Builder(ctx)
+              .data("$cleanBase/api/camera_proxy/${activeCam.entityId}?_ts=$camTick")
+              .apply { if (haosToken.isNotBlank()) addHeader("Authorization", "Bearer $haosToken") }
+              .build(),
+            contentDescription = activeCam.friendlyName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black)
+          )
+        } else {
+          Text("已检测到摄像机控制/状态实体，当前 HAOS 暂未暴露实时视频流（camera.*）；如需画面快照请在 HAOS 中添加摄像机流集成。", fontSize = 11.sp, color = TextMuted)
+          camSensors.forEach { cs ->
+            Text("• ${cs.friendlyName.replace("  ", " ").trim()}：${cs.state}", fontSize = 12.sp, color = TextPrimary)
+          }
+        }
+        camSwitches.forEach { camSw ->
+          RichSwitchRow(camSw, "", onSetEntitySwitch)
+        }
+      }
+    }
+  }
+
+  fanControls.forEach { fan ->
+    val pct = if (!fan.isActive) 0 else (fan.fanPercentage ?: 50)
+    val isFresh = "fresh" in fan.entityId.lowercase() || "新风" in fan.friendlyName
+    val icon = if (isFresh) "🌬" else "🍃"
+    val cleanFanName = fan.friendlyName.replace("  ", " ").trim()
+    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF121C30), border = BorderStroke(0.7.dp, if (fan.isActive) AccentGreen.copy(alpha = 0.6f) else CardBorder), modifier = Modifier.fillMaxWidth()) {
       Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-          val pmText = purifierPm?.state?.let { " · PM2.5 $it" }.orEmpty()
-          Text("🍃 空气净化器 · ${if (purifierFan.state == "on") "运行中 ($pct%)" else "待机"}$pmText", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = AccentGreen)
-          Switch(checked = purifierFan.state == "on", onCheckedChange = { onSetFanPercentage(purifierFan.entityId, if (it) 50 else 0) })
+          val pmText = if (!isFresh) purifierPm?.state?.let { " · PM2.5 $it" }.orEmpty() else ""
+          Text("$icon $cleanFanName · ${if (fan.isActive) "运行中" else "待机"}$pmText", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (fan.isActive) AccentGreen else TextPrimary)
+          Switch(checked = fan.isActive, onCheckedChange = { onSetFanPercentage(fan.entityId, if (it) 50 else 0) })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          listOf(0 to "关机", 25 to "睡眠", 50 to "自动", 75 to "中速", 100 to "极速").forEach { (p, lbl) ->
-            FilterChip(selected = pct == p, onClick = { onSetFanPercentage(purifierFan.entityId, p) }, label = { Text(lbl, fontSize = 11.sp) })
+          listOf(0 to "关机", 25 to "低速", 50 to "自动", 75 to "中速", 100 to "高速").forEach { (p, lbl) ->
+            FilterChip(selected = pct == p, onClick = { onSetFanPercentage(fan.entityId, p) }, label = { Text(lbl, fontSize = 11.sp) })
           }
         }
       }

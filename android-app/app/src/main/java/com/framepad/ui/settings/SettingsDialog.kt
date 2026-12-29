@@ -283,6 +283,7 @@ fun SettingsDialog(
     Surface(
       shape = RoundedCornerShape(18.dp),
       color = Color(0xFF0B1120),
+      contentColor = Color(0xFFE2E8F0),
       border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.42f)),
       modifier = Modifier
         .fillMaxWidth(0.96f)

@@ -1802,7 +1802,52 @@ class HaosClient(
         nozzle?.let { "喷嘴 ${it}°C" },
         bed?.let { "热床 ${it}°C" }
       ).joinToString(" · ")
-      list.add(HaosApplianceItem("拓竹 A1 打印机", statusTxt, detail, isActive = active, category = "printer", rawState = stLower))
+      val printerTitle = printStatus.attributes.str("friendly_name")
+        ?.replace(" 打印状态", "")?.replace(" print_status", "")?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?: if ("a1_" in printStatus.entityId.lowercase()) "拓竹 A1 打印机" else "3D 打印机"
+      list.add(HaosApplianceItem(printerTitle, statusTxt, detail, isActive = active, category = "printer", rawState = stLower))
+    } else {
+      val inkjetCandidates = stateMap.values.filter { dto ->
+        val id = dto.entityId.lowercase()
+        dto.state != "unavailable" && dto.state != "unknown" &&
+          dto.entityId.startsWith("sensor.") &&
+          ("hannto_" in id || "printer_state" in id) &&
+          (id.contains("_status_p_") || id.endsWith("_printer_state") || id.contains("_printer_state_p_"))
+      }
+      val inkjetStatus = inkjetCandidates.firstOrNull { "_status_p_" in it.entityId.lowercase() }
+        ?: inkjetCandidates.firstOrNull()
+      if (inkjetStatus != null) {
+        val rawState = inkjetStatus.state.trim()
+        val stLower = rawState.lowercase()
+        val stDisplay = when (stLower) {
+          "sleep" -> "休眠"
+          "idle", "standby" -> "待机"
+          "printing", "busy", "running" -> "打印中"
+          else -> rawState
+        }
+        val active = stLower in setOf("printing", "busy", "running", "copying", "scanning") || "打印中" in rawState
+        val nameRaw = inkjetStatus.attributes.str("friendly_name").orEmpty()
+          .substringBefore('*')
+          .replace("打印机 工作状态", "")
+          .replace("工作状态", "")
+          .replace("  ", " ")
+          .trim()
+          .ifBlank { "打印机" }
+        val categoryTxt = stateMap.values.firstOrNull {
+          it.entityId.startsWith("sensor.") && "printer_category" in it.entityId.lowercase() && it.state != "unavailable"
+        }?.state?.takeIf { it != "unknown" && it.isNotBlank() }
+        list.add(
+          HaosApplianceItem(
+            title = nameRaw,
+            statusText = stDisplay,
+            detailText = categoryTxt ?: "打印机状态监测",
+            isActive = active,
+            category = "printer",
+            rawState = stLower
+          )
+        )
+      }
     }
 
     val upsStatus = validState("sensor.qnapups_status_2") ?: validState("sensor.qnapups_status")
@@ -2016,11 +2061,11 @@ class HaosClient(
       listOf("浴霸", "yuba", "bath_heater", "zinguo").any { it in corpus } ||
         ("heating" in corpus && ("ventilation" in corpus || "blow" in corpus)) -> "yuba"
       listOf("净烟机", "油烟机", "抽油烟机", "燃气灶", "灶具", "cooktop", "cykj", "left_stove", "right_stove").any { it in corpus } -> "kitchen_stove"
-      listOf("打印机", "3d打印", "nozzle_temperature", "bed_temperature", "print_status", "bambu", "空气净化器", "净化器", "purifier", "加湿器", "humidifier", "zhimi_v6").any { it in corpus } -> "printer_env"
+      listOf("打印机", "3d打印", "nozzle_temperature", "bed_temperature", "print_status", "bambu", "hannto", "空气净化器", "净化器", "purifier", "新风", "air_fresh", "加湿器", "humidifier", "zhimi_v6").any { it in corpus } -> "printer_env"
       "climate" in domains -> "climate"
       listOf("play_text", "execute_text_directive", "小爱音箱", "xiaoai", "lx06").any { it in corpus } -> "xiaoai_ctrl"
       "vacuum" in domains || "cover" in domains || "lawn_mower" in domains || listOf("扫地", "拖地", "窗帘").any { it in corpus } -> "cover_vacuum"
-      "camera" in domains || "lock" in domains || listOf("门锁", "摄像头", "门窗", "水浸", "烟雾", "人在传感器", "雨感", "chuangmi", "linp_rs1").any { it in corpus } -> "security_cam"
+      "camera" in domains || "lock" in domains || listOf("门锁", "摄像头", "摄像机", "ptz_camera", "c302", "门窗", "水浸", "烟雾", "人在传感器", "雨感", "chuangmi", "linp_rs1").any { it in corpus } -> "security_cam"
       "nut" in platforms || listOf("qnapups", "ups ", "battery_charge").any { it in corpus } -> "ups"
       "switch" in domains && (entities.any { "electric_power" in it.entityId || it.unit.equals("W", true) } || listOf("插座", "排插", "plug", "cuco_v3", "zncz01").any { it in corpus }) -> "plugs"
       else -> "other"
@@ -2159,9 +2204,16 @@ class HaosClient(
           "washer" -> ("mibx" in id || "washer" in id) && !id.endsWith("_2") && !id.endsWith("_fault") && "fault" !in id.substringAfter('.')
           "yuba" -> "zinguo_" in id && ("_cn_" !in id || "heating" in id || "blow" in id || "ventilation" in id || "_on_" in id || "_s_4_light" in id || "temperature" in id)
           "kitchen_stove" -> "cykj_" in id && !id.endsWith("_fault_p_2_2") && !id.endsWith("jyj22_27bc_switch_status")
-          "printer_env" -> ("a1_03919d" in id || "lemesh_wy0d02_43e1" in id || "zhimi_v6_a481" in id || "zhimi_cn_75293555" in id) && "_indicator_light" !in id
+          "printer_env" -> (
+            "a1_03919d" in id || "lemesh_wy0d02_43e1" in id || "zhimi_v6_a481" in id || "zhimi_cn_75293555" in id ||
+              ("hannto_" in id && dom in setOf("sensor", "select", "switch", "button")) ||
+              ("air_fresh" in id && dom == "fan")
+            ) && "_indicator_light" !in id
           "climate_features" -> ("xiaomi_rr6r00_c3b1_" in id || "lumi_mcn02_0a57_" in id || "lumi_v2_27e9_" in id || "lumi_v2_8b62_" in id) && dom == "switch" && "_switch_status" !in id
-          "security_cam" -> ("chuangmi_" in id || "isa_hlc7_" in id || "lumi_wbmcn1" in id || "isa_dw2hl" in id || "lumi_bmcn01" in id || "linp_rs1bb" in id) && dom in setOf("switch", "binary_sensor", "sensor")
+          "security_cam" -> (
+            "chuangmi_" in id || "isa_hlc7_" in id || "lumi_wbmcn1" in id || "isa_dw2hl" in id || "lumi_bmcn01" in id || "linp_rs1bb" in id ||
+              "ptz_camera" in id || ("_c302_" in id && dom in setOf("switch", "binary_sensor", "sensor", "button", "light"))
+            ) && dom in setOf("switch", "binary_sensor", "sensor", "button", "light", "camera")
           "plugs" -> ("cuco_v3_" in id || "zimi_zncz01_" in id) && dom in setOf("switch", "sensor") && ("_switch" in id || "_on_p_2_1" in id || "electric_power" in id) && "_switch_status_2" !in id && "_indicator" !in id
           "xiaoai_ctrl" -> ("xiaomi_lx06_" in id || "xiaomi_cn_570106609" in id || "xiaomi_cn_7013" in id) && dom in setOf("switch", "button", "sensor")
           else -> false
