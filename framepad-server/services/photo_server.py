@@ -39,9 +39,20 @@ if not os.path.isfile(LITE_HTML_PATH):
 DISPLAY_ADMIN_HTML_PATH = os.path.join(STATIC_DIR, "display_admin.html")
 if not os.path.isfile(DISPLAY_ADMIN_HTML_PATH):
     DISPLAY_ADMIN_HTML_PATH = os.path.join(BASE_DIR, "static", "display_admin.html")
+DISPLAY_MODALS_JS_PATH = os.path.join(STATIC_DIR, "display_modals.js")
+if not os.path.isfile(DISPLAY_MODALS_JS_PATH):
+    DISPLAY_MODALS_JS_PATH = os.path.join(BASE_DIR, "static", "display_modals.js")
 
 DISPLAY_CLIENTS_PATH = os.path.join(CACHE_DIR, "display_clients.json")
 _DISPLAY_CLIENTS_LOCK = threading.Lock()
+
+try:
+    from services import display_hub as _display_hub
+except Exception:
+    try:
+        import display_hub as _display_hub
+    except Exception:
+        _display_hub = None
 
 
 def _parse_wh(val: str) -> tuple[int, int] | None:
@@ -330,12 +341,26 @@ def _get_display_weather(force: bool = False) -> dict:
 
         forecast_out = []
         raw_fc = attrs.get("forecast")
-        today_str = datetime.date.today().isoformat()
+        today_dt = datetime.date.today()
+        today_str = today_dt.isoformat()
+        prev_dt = None
         if isinstance(raw_fc, list):
             for fitem in raw_fc:
                 if not isinstance(fitem, dict):
                     continue
                 dt_raw = str(fitem.get("datetime") or "")[:10]
+                if dt_raw:
+                    try:
+                        cur_d = datetime.date.fromisoformat(dt_raw)
+                        # Handle Caiyun/HAOS year-rollover bug (e.g. 2026-12-31 -> 2026-01-01)
+                        if prev_dt and cur_d < prev_dt and cur_d.month <= 2 and prev_dt.month >= 11:
+                            cur_d = cur_d.replace(year=prev_dt.year + 1)
+                        elif cur_d < today_dt and cur_d.month == 1 and today_dt.month == 12:
+                            cur_d = cur_d.replace(year=today_dt.year + 1)
+                        prev_dt = cur_d
+                        dt_raw = cur_d.isoformat()
+                    except ValueError:
+                        pass
                 if dt_raw and dt_raw < today_str:
                     continue
                 fs = str(fitem.get("condition") or "").strip()
@@ -348,7 +373,7 @@ def _get_display_weather(force: bool = False) -> dict:
                     "high": hi,
                     "low": lo,
                 })
-                if len(forecast_out) >= 5:
+                if len(forecast_out) >= 7:
                     break
 
         payload = {
@@ -1930,6 +1955,19 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
         qs = parse_qs(parsed.query)
 
+        if path in ("/display/display_modals.js", f"{web_prefix}/display/display_modals.js", "/display_modals.js"):
+            if not os.path.isfile(DISPLAY_MODALS_JS_PATH):
+                self.send_response(404); self.end_headers(); return
+            with open(DISPLAY_MODALS_JS_PATH, "rb") as f:
+                js_bytes = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(js_bytes)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(js_bytes)
+            return
+
         if path in ("/display", "/display/", "/display/index.html", f"{web_prefix}/display", f"{web_prefix}/display/", f"{web_prefix}/display/index.html"):
             if not os.path.isfile(DISPLAY_HTML_PATH):
                 self.send_response(404)
@@ -1962,7 +2000,84 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
 
         if path in ("/display/weather", f"{web_prefix}/display/weather", "/lite/weather", f"{web_prefix}/lite/weather"):
             force = qs.get("force", ["0"])[0] == "1"
-            self._send_json(_get_display_weather(force=force), cache_sec=60)
+            if _display_hub is not None:
+                self._send_json(_display_hub.get_weather_full(force=force), cache_sec=60)
+            else:
+                self._send_json(_get_display_weather(force=force), cache_sec=60)
+            return
+
+        if path in ("/display/hub/floorplan-img", f"{web_prefix}/display/hub/floorplan-img"):
+            if _display_hub is None:
+                self.send_response(501); self.end_headers(); return
+            res_img = _display_hub.get_floorplan_image_bytes()
+            if not res_img:
+                self.send_response(404); self.end_headers(); return
+            data, ctype = res_img
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=1800")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path in (
+            "/display/hub/history", f"{web_prefix}/display/hub/history",
+            "/display/hub/haos", f"{web_prefix}/display/hub/haos",
+            "/display/hub/energy", f"{web_prefix}/display/hub/energy",
+            "/display/hub/pve", f"{web_prefix}/display/hub/pve",
+            "/display/hub/pc", f"{web_prefix}/display/hub/pc",
+            "/display/hub/nas", f"{web_prefix}/display/hub/nas",
+            "/display/hub/events", f"{web_prefix}/display/hub/events",
+            "/display/hub/profile", f"{web_prefix}/display/hub/profile",
+            "/display/hub/notes", f"{web_prefix}/display/hub/notes",
+            "/display/hub/haos/logbook", f"{web_prefix}/display/hub/haos/logbook",
+            "/display/hub/haos/camera", f"{web_prefix}/display/hub/haos/camera",
+        ):
+            if _display_hub is None:
+                self._send_json({"ok": False, "error": "display_hub missing"}, status=501)
+                return
+            if path.endswith("/haos/camera"):
+                cam_id = (qs.get("entity_id", [""])[0] or "").strip()
+                res_cam = _display_hub.get_camera_snapshot(cam_id)
+                if not res_cam:
+                    self.send_response(404); self.end_headers(); return
+                data, ctype = res_cam
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            elif path.endswith("/notes"):
+                self._send_json(_display_hub.get_family_notes(), cache_sec=0)
+            elif path.endswith("/haos/logbook"):
+                try:
+                    lh = int(qs.get("hours", ["12"])[0] or 12)
+                except ValueError:
+                    lh = 12
+                self._send_json(_display_hub.get_haos_logbook(lh), cache_sec=0)
+            elif path.endswith("/profile"):
+                cid = (qs.get("client", ["default"])[0] or "default").strip()[:48]
+                self._send_json(_display_hub.get_client_profile(cid), cache_sec=30)
+            elif path.endswith("/nas"):
+                self._send_json(_display_hub.get_nas_details(), cache_sec=8)
+            elif path.endswith("/history"):
+                try:
+                    hrs = int(qs.get("hours", ["24"])[0] or 24)
+                except ValueError:
+                    hrs = 24
+                self._send_json(_display_hub.get_temp_history(hrs), cache_sec=60)
+            elif path.endswith("/haos"):
+                self._send_json(_display_hub.get_haos_overview(), cache_sec=0)
+            elif path.endswith("/energy"):
+                self._send_json(_display_hub.get_energy_summary(), cache_sec=10)
+            elif path.endswith("/pve"):
+                self._send_json(_display_hub.get_pve_status(), cache_sec=8)
+            elif path.endswith("/pc"):
+                self._send_json(_display_hub.get_pc_status(), cache_sec=0)
+            elif path.endswith("/events"):
+                self._send_json(_display_hub.list_events(), cache_sec=0)
             return
 
         if path in ("/display/devices", "/display/devices/", f"{web_prefix}/display/devices", f"{web_prefix}/display/devices/"):
@@ -2237,6 +2352,46 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         _, _, pcfg = CACHE.get_state()
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
 
+        if path in (
+            "/display/hub/haos/call", f"{web_prefix}/display/hub/haos/call",
+            "/display/hub/haos/assist", f"{web_prefix}/display/hub/haos/assist",
+            "/display/hub/haos/speak", f"{web_prefix}/display/hub/haos/speak",
+            "/display/hub/pc/cmd", f"{web_prefix}/display/hub/pc/cmd",
+            "/display/hub/pc/wol", f"{web_prefix}/display/hub/pc/wol",
+            "/display/hub/energy/topology", f"{web_prefix}/display/hub/energy/topology",
+            "/display/hub/events", f"{web_prefix}/display/hub/events",
+            "/display/hub/events/delete", f"{web_prefix}/display/hub/events/delete",
+        ):
+            if _display_hub is None:
+                self._send_json({"ok": False, "error": "display_hub missing"}, status=501)
+                return
+            try:
+                body = self._read_json(max_bytes=64 * 1024)
+                if path.endswith("/haos/call"):
+                    self._send_json(_display_hub.call_haos_service(
+                        body.get("domain", ""),
+                        body.get("service", ""),
+                        body.get("entity_id", ""),
+                        body.get("data") or {},
+                    ))
+                elif path.endswith("/haos/assist"):
+                    self._send_json(_display_hub.haos_assist(body.get("text", "")))
+                elif path.endswith("/haos/speak"):
+                    self._send_json(_display_hub.haos_speak(body.get("entity_id", ""), body.get("text", "")))
+                elif path.endswith("/pc/wol"):
+                    self._send_json(_display_hub.send_pc_wol())
+                elif path.endswith("/energy/topology"):
+                    self._send_json(_display_hub.save_power_topology(body))
+                elif path.endswith("/pc/cmd"):
+                    self._send_json(_display_hub.send_pc_command(body.get("cmd", ""), body.get("value")))
+                elif path.endswith("/events/delete"):
+                    self._send_json(_display_hub.delete_event(body.get("id", "")))
+                else:
+                    self._send_json(_display_hub.save_event(body))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
         if path in ("/display/report", f"{web_prefix}/display/report"):
             try:
                 body = self._read_json(max_bytes=256 * 1024)
@@ -2265,7 +2420,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     "mem_used_mb": body.get("mem_used_mb"),
                     "mem_total_mb": body.get("mem_total_mb"),
                     "temp_c": body.get("temp_c"),
-                    "modes": new_modes if (new_edid or len(new_modes) >= len(old_modes)) else old_modes,
+                    "modes": new_modes if (new_edid and new_modes) else (old_modes or new_modes),
                 }
                 entry["reported"] = rep
                 entry["updated_at"] = int(time.time())

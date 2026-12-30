@@ -73,8 +73,8 @@
       <div class="sub">自动接收显示端 EDID / 比例 / 硬件时钟上报，提供多组最优候选方案一键热切换与软件比例纠偏</div>
     </div>
     <div style="display:flex;gap:8px">
-      <a class="btn" href="/lite/" target="_blank" style="text-decoration:none">打开精简版</a>
-      <a class="btn" href="/display/" target="_blank" style="text-decoration:none">打开完整版</a>
+      <a class="btn" id="lnkLite" href="/lite/" target="_blank" style="text-decoration:none">打开精简版</a>
+      <a class="btn" id="lnkFull" href="/display/" target="_blank" style="text-decoration:none">打开完整版</a>
       <button class="btn primary" id="btnReload">刷新列表</button>
     </div>
   </header>
@@ -92,6 +92,8 @@
     return '';
   }
   const BASE = apiBase();
+  document.getElementById('lnkLite').href = BASE + '/lite/';
+  document.getElementById('lnkFull').href = BASE + '/display/';
 
   async function applyCfg(client, patch) {
     const r = await fetch(BASE + '/display/clients/apply', {

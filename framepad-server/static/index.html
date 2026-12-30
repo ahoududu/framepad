@@ -96,6 +96,7 @@
 <nav id="tabs">
   <button class="active" data-tab="overview">总览与服务控制</button>
   <button data-tab="devices">平板设备与配置下发</button>
+  <button data-tab="webdisplay">网页显示端与调优</button>
   <button data-tab="floorplan">户型灯光编排</button>
   <button data-tab="snmp">NAS SNMP 聚合参数</button>
   <button data-tab="photo">相框照片服务参数</button>
@@ -246,6 +247,23 @@
       <label>全屋公共模板完整 JSON（含 3D 户型图 haosFloorplanYaml、布局参数等；保存时会与上方输入框合并）</label>
       <textarea id="com_json" style="min-height:170px"></textarea>
     </div>
+  </section>
+
+  <section id="tab-webdisplay" class="hidden">
+    <div class="card" style="margin-bottom:14px">
+      <div class="svc-head" style="flex-wrap:wrap;gap:10px">
+        <div>
+          <h2 style="margin:0">网页版相册客户端与玩客云 / Kiosk 显示调优</h2>
+          <p style="font-size:12px;color:var(--muted);margin:4px 0 0">统一管理所有上报 EDID 的显示端（如玩客云 onecloud-1）：一键切换分辨率、软件比例纠偏、硬件加速与精简/完整版。</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a id="wdLinkLite" href="/lite/" target="_blank" style="text-decoration:none"><button type="button">打开精简版 (/lite/)</button></a>
+          <a id="wdLinkFull" href="/display/" target="_blank" style="text-decoration:none"><button type="button">打开完整版 (/display/)</button></a>
+          <a id="wdLinkTuner" href="/display/devices/" target="_blank" style="text-decoration:none"><button type="button" class="primary">独立窗口打开调优页</button></a>
+        </div>
+      </div>
+    </div>
+    <iframe id="wdIframe" style="width:100%;height:780px;border:1px solid var(--border);border-radius:12px;background:#0b0e14" loading="lazy"></iframe>
   </section>
 
   <section id="tab-floorplan" class="hidden">
@@ -554,7 +572,9 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     document.querySelectorAll("main section").forEach(s => s.classList.add("hidden"));
     document.getElementById("tab-" + btn.dataset.tab).classList.remove("hidden");
     if (btn.dataset.tab === "devices") { loadDevices(); toggleDevAutoRefresh(); }
+    if (btn.dataset.tab === "webdisplay") { initWebDisplayTab(); }
     if (btn.dataset.tab === "floorplan") { fpLoadTab(); }
+    if (btn.dataset.tab === "system") { loadUpdateStatus(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
   };
 });
@@ -1886,6 +1906,21 @@ async function saveUpdaterConfig() {
   } catch (e) {
     alert("保存失败: " + e.message);
   }
+}
+
+function initWebDisplayTab() {
+  const base = location.pathname.startsWith("/framepad-admin") ? "/framepad-photos" : "";
+  const liteUrl = base + "/lite/";
+  const fullUrl = base + "/display/";
+  const tunerUrl = base + "/display/devices/";
+  const l1 = document.getElementById("wdLinkLite");
+  const l2 = document.getElementById("wdLinkFull");
+  const l3 = document.getElementById("wdLinkTuner");
+  if (l1) l1.href = liteUrl;
+  if (l2) l2.href = fullUrl;
+  if (l3) l3.href = tunerUrl;
+  const fr = document.getElementById("wdIframe");
+  if (fr && fr.getAttribute("src") !== tunerUrl) fr.setAttribute("src", tunerUrl);
 }
 
 loadOverview();

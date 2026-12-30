@@ -431,6 +431,11 @@ location = {web_prefix}/display/ {{
     proxy_set_header X-Forwarded-Prefix {web_prefix};
 }}
 
+location = {web_prefix}/display/display_modals.js {{
+    proxy_pass http://127.0.0.1:61210/display/display_modals.js;
+    proxy_set_header Host $http_host;
+}}
+
 location = {web_prefix}/display/status {{
     proxy_pass http://127.0.0.1:61210/display/status;
     proxy_set_header Host $http_host;
@@ -467,6 +472,11 @@ location = {web_prefix}/display/devices {{
 
 location = {web_prefix}/display/devices/ {{
     proxy_pass http://127.0.0.1:61210/display/devices/;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/display/hub/ {{
+    proxy_pass http://127.0.0.1:61210;
     proxy_set_header Host $http_host;
 }}
 
@@ -659,6 +669,11 @@ location /framepad-admin/ {{
         proxy_set_header X-Forwarded-Prefix "";
     }}
 
+    location = /display/display_modals.js {{
+        proxy_pass http://127.0.0.1:61210/display/display_modals.js;
+        proxy_set_header Host $http_host;
+    }}
+
     location = /display/status {{
         proxy_pass http://127.0.0.1:61210/display/status;
         proxy_set_header Host $http_host;
@@ -695,6 +710,11 @@ location /framepad-admin/ {{
 
     location = /display/devices/ {{
         proxy_pass http://127.0.0.1:61210/display/devices/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /display/hub/ {{
+        proxy_pass http://127.0.0.1:61210;
         proxy_set_header Host $http_host;
     }}
 
