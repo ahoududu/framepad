@@ -229,14 +229,25 @@ jobs:
             framepad-server/services/admin_server.py \
             framepad-server/services/device_manager.py \
             framepad-server/services/nas_snmp_bridge.py \
-            framepad-server/services/photo_server.py
+            framepad-server/services/photo_server.py \
+            framepad-server/services/self_updater.py
           bash -n framepad-server/install.sh framepad-server/uninstall.sh
+
+          EXPECTED_VER="${TAG#v}"
+          SRV_VER="$(tr -d '[:space:]' < framepad-server/VERSION)"
+          if [ "$EXPECTED_VER" != "$SRV_VER" ]; then
+            echo "::error::Tag ${TAG} (${EXPECTED_VER}) does not match framepad-server/VERSION=${SRV_VER}!" >&2
+            exit 1
+          fi
 
           OUT_DIR="${RUNNER_TEMP}/release-linux-server"
           mkdir -p "$OUT_DIR"
           tar \
             --exclude='framepad-server/config/config.json' \
+            --exclude='framepad-server/config/devices.json' \
+            --exclude='framepad-server/config/snapshots' \
             --exclude='framepad-server/cache' \
+            --exclude='framepad-server/backups' \
             --exclude='framepad-server/logs' \
             --exclude='framepad-server/venv' \
             --exclude='**/__pycache__' \

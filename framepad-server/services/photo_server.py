@@ -28,7 +28,355 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from config.shared_config import CACHE_DIR, ensure_config, get_config_mtime
+from config.shared_config import CACHE_DIR, STATIC_DIR, ensure_config, get_config_mtime
+
+DISPLAY_HTML_PATH = os.path.join(STATIC_DIR, "display.html")
+if not os.path.isfile(DISPLAY_HTML_PATH):
+    DISPLAY_HTML_PATH = os.path.join(BASE_DIR, "static", "display.html")
+LITE_HTML_PATH = os.path.join(STATIC_DIR, "lite.html")
+if not os.path.isfile(LITE_HTML_PATH):
+    LITE_HTML_PATH = os.path.join(BASE_DIR, "static", "lite.html")
+DISPLAY_ADMIN_HTML_PATH = os.path.join(STATIC_DIR, "display_admin.html")
+if not os.path.isfile(DISPLAY_ADMIN_HTML_PATH):
+    DISPLAY_ADMIN_HTML_PATH = os.path.join(BASE_DIR, "static", "display_admin.html")
+
+DISPLAY_CLIENTS_PATH = os.path.join(CACHE_DIR, "display_clients.json")
+_DISPLAY_CLIENTS_LOCK = threading.Lock()
+
+
+def _parse_wh(val: str) -> tuple[int, int] | None:
+    m = re.match(r"^\s*(\d{3,4})\s*[xX×]\s*(\d{3,4})\s*$", str(val or ""))
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    return (w, h) if (w >= 320 and h >= 200) else None
+
+
+def _ratio_label(w: int, h: int) -> str:
+    if not (w and h):
+        return ""
+    r = w / float(h)
+    for label, target in (("16:10", 1.6), ("16:9", 16.0 / 9.0), ("3:2", 1.5), ("4:3", 4.0 / 3.0), ("5:4", 1.25), ("21:9", 21.0 / 9.0)):
+        if abs(r - target) < 0.035:
+            return label
+    return f"{r:.2f}:1"
+
+
+def _compute_correction(sig_w: int, sig_h: int, panel_w: int, panel_h: int, enabled: bool = True) -> dict:
+    if not (sig_w and sig_h and panel_w and panel_h):
+        return {"needed": False, "scale_x": 1.0, "scale_y": 1.0, "sig_ratio": "", "panel_ratio": "", "note": "缺少尺寸信息"}
+    r_sig = sig_w / float(sig_h)
+    r_pan = panel_w / float(panel_h)
+    needed = abs(r_sig - r_pan) > 0.025
+    sx, sy = 1.0, 1.0
+    note = "比例一致，无需软件校正"
+    if needed and enabled:
+        if r_sig > r_pan:
+            # e.g. 16:9 signal stretched vertically on 16:10 panel -> pre-compress Y by r_pan / r_sig
+            sy = round(r_pan / r_sig, 4)
+            note = f"信号 {_ratio_label(sig_w, sig_h)} → 面板 {_ratio_label(panel_w, panel_h)}，纵向预补偿 scaleY({sy})"
+        else:
+            sx = round(r_sig / r_pan, 4)
+            note = f"信号 {_ratio_label(sig_w, sig_h)} → 面板 {_ratio_label(panel_w, panel_h)}，横向预补偿 scaleX({sx})"
+    elif needed and not enabled:
+        note = f"比例不一致（{_ratio_label(sig_w, sig_h)} vs {_ratio_label(panel_w, panel_h)}），软件校正已关闭"
+    return {
+        "needed": needed,
+        "scale_x": sx,
+        "scale_y": sy,
+        "sig_ratio": _ratio_label(sig_w, sig_h),
+        "panel_ratio": _ratio_label(panel_w, panel_h),
+        "note": note,
+    }
+
+
+def _load_display_clients() -> dict:
+    with _DISPLAY_CLIENTS_LOCK:
+        if not os.path.isfile(DISPLAY_CLIENTS_PATH):
+            return {}
+        try:
+            with open(DISPLAY_CLIENTS_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+
+def _save_display_clients(store: dict) -> None:
+    os.makedirs(os.path.dirname(DISPLAY_CLIENTS_PATH), exist_ok=True)
+    tmp = f"{DISPLAY_CLIENTS_PATH}.{os.getpid()}.tmp"
+    with _DISPLAY_CLIENTS_LOCK:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(store, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, DISPLAY_CLIENTS_PATH)
+
+
+def _recommend_modes(reported: dict) -> list[dict]:
+    edid_wh = _parse_wh(reported.get("edid_native") or "") or _parse_wh(reported.get("current_mode") or "") or (1920, 1080)
+    pw, ph = edid_wh
+    r_pan = pw / float(ph)
+    soc = str(reported.get("soc") or "").lower()
+    is_meson_s805 = ("s805" in soc) or ("meson8b" in soc) or ("onecloud" in soc) or ("armv7" in str(reported.get("arch") or "").lower() and "meson" in str(reported.get("kernel") or "").lower())
+
+    modes = reported.get("modes") or []
+    seen = set()
+    candidates: list[dict] = []
+    for m in modes:
+        res_str = str(m.get("mode") if isinstance(m, dict) else m).strip()
+        wh = _parse_wh(res_str)
+        if not wh or res_str in seen:
+            continue
+        seen.add(res_str)
+        w, h = wh
+        r = w / float(h)
+        rates = m.get("rates") if isinstance(m, dict) else []
+        rate = 60
+        if isinstance(rates, list) and rates:
+            rate = 60 if any(abs(float(x) - 60) < 1.5 for x in rates) else round(float(rates[0]))
+        corr = _compute_correction(w, h, pw, ph, enabled=True)
+        exact_ratio = not corr["needed"]
+        is_cea_1080 = (w, h) == (1920, 1080)
+        is_cea_720 = (w, h) == (1280, 720)
+        is_native = (w, h) == (pw, ph)
+
+        score = 0
+        tag = "备选"
+        notes = []
+        if is_native and not is_meson_s805:
+            score += 100
+            tag = "原生最佳"
+            notes.append("显示器点对点原生分辨率")
+        elif is_cea_720 and is_meson_s805:
+            score += 95
+            tag = "推荐 · 最稳低频"
+            notes.append("精确 74.25MHz CEA 锁频，抗线材衰减、无绿斑")
+        elif is_cea_1080 and is_meson_s805:
+            score += 90
+            tag = "推荐 · 高清优先"
+            notes.append("精确 148.5MHz CEA 锁频（需短/高质量 HDMI 线）")
+        elif is_cea_1080:
+            score += 88
+            tag = "高清通用"
+            notes.append("标准 1080p60 CEA 模式")
+        elif is_cea_720:
+            score += 75
+            tag = "低带宽稳定"
+            notes.append("标准 720p60 CEA 模式")
+        elif exact_ratio and w >= 1280:
+            score += 55 if not is_meson_s805 else 42
+            tag = "等比试验" if is_meson_s805 else "原生比例"
+            notes.append("与面板同比例，无需软件纠偏")
+            if is_meson_s805:
+                notes.append("注意：S805 非标时钟可能出现 PLL 偏差/重影")
+        else:
+            score += 15 if w >= 1024 else 5
+
+        if exact_ratio:
+            score += 8
+        if corr["needed"]:
+            notes.append(f"建议开启比例纠偏 ({corr['note']})")
+
+        if score < 30 and not is_native:
+            continue
+        candidates.append({
+            "resolution": f"{w}x{h}",
+            "rate": rate,
+            "ratio": _ratio_label(w, h),
+            "exact_ratio": exact_ratio,
+            "needs_correction": corr["needed"],
+            "scale_x": corr["scale_x"],
+            "scale_y": corr["scale_y"],
+            "pll_safe": (is_cea_720 or is_cea_1080) if is_meson_s805 else True,
+            "tag": tag,
+            "note": "；".join(notes),
+            "score": score,
+        })
+
+    candidates.sort(key=lambda x: (-x["score"], -int(x["resolution"].split("x")[0])))
+    return candidates[:6]
+
+
+def _build_client_view(client_id: str, entry: dict) -> dict:
+    reported = entry.get("reported") or {}
+    desired = entry.get("desired") or {}
+    recs = _recommend_modes(reported) if reported else []
+    default_res = (recs[0]["resolution"] if recs else str(reported.get("current_mode") or "1280x720"))
+    res = str(desired.get("resolution") or default_res)
+    rate = int(desired.get("rate") or 60)
+    mode = "full" if str(desired.get("mode") or "lite") == "full" else "lite"
+    auto_correct = bool(desired.get("auto_correct", True))
+    use_gpu = bool(desired.get("use_gpu", True))
+    fit = "cover" if str(desired.get("fit") or "contain") == "cover" else "contain"
+    interval = max(4, min(3600, int(desired.get("interval") or 18)))
+    dual = bool(desired.get("dual", True))
+    night = str(desired.get("night") if desired.get("night") is not None else "00:00-07:00").strip()
+    panel_str = str(desired.get("panel_override") or reported.get("edid_native") or "")
+    sig_wh = _parse_wh(res) or (1280, 720)
+    pan_wh = _parse_wh(panel_str) or sig_wh
+    corr = _compute_correction(sig_wh[0], sig_wh[1], pan_wh[0], pan_wh[1], enabled=auto_correct)
+    url_prefix = "/display/" if mode == "full" else "/lite/"
+    qs_parts = [
+        f"client={quote(client_id, safe='')}",
+        f"interval={interval}",
+        f"fit={fit}",
+        f"dual={'1' if dual else '0'}",
+        f"sig={sig_wh[0]}x{sig_wh[1]}",
+        f"panel={pan_wh[0]}x{pan_wh[1]}",
+        f"correct={'1' if auto_correct else '0'}",
+    ]
+    if night:
+        qs_parts.append(f"night={quote(night, safe=':-')}")
+    if mode == "full":
+        qs_parts.append("lite=0&video=1")
+    return {
+        "client": client_id,
+        "updated_at": entry.get("updated_at", 0),
+        "reported": reported,
+        "desired": {
+            "resolution": res,
+            "rate": rate,
+            "mode": mode,
+            "auto_correct": auto_correct,
+            "use_gpu": use_gpu,
+            "fit": fit,
+            "interval": interval,
+            "dual": dual,
+            "night": night,
+            "panel_override": str(desired.get("panel_override") or ""),
+            "version": int(desired.get("version") or 1),
+        },
+        "correction": corr,
+        "recommended_url_path": f"{url_prefix}?{'&'.join(qs_parts)}",
+        "recommendations": recs,
+    }
+
+_WEATHER_CACHE_LOCK = threading.Lock()
+_WEATHER_CACHE: dict = {"at": 0.0, "payload": None}
+
+_CONDITION_ZH = {
+    "sunny": "晴",
+    "clear-night": "晴夜",
+    "partlycloudy": "多云",
+    "cloudy": "阴",
+    "fog": "雾",
+    "hail": "冰雹",
+    "lightning": "雷电",
+    "lightning-rainy": "雷阵雨",
+    "pouring": "暴雨",
+    "rainy": "雨",
+    "snowy": "雪",
+    "snowy-rainy": "雨夹雪",
+    "windy": "大风",
+    "windy-variant": "强风",
+    "exceptional": "极端天气",
+}
+
+
+def _fetch_haos_state(base: str, token: str, entity_id: str, timeout: float = 3.0) -> dict | None:
+    if not (base and token and entity_id):
+        return None
+    url = f"{base.rstrip('/')}/api/states/{quote(entity_id, safe='._-')}"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _get_display_weather(force: bool = False) -> dict:
+    now = time.time()
+    with _WEATHER_CACHE_LOCK:
+        cached = _WEATHER_CACHE.get("payload")
+        if not force and cached and (now - _WEATHER_CACHE.get("at", 0.0)) < 120.0:
+            return cached
+
+    cfg_dir = os.path.dirname(os.path.join(os.path.dirname(CACHE_DIR), "config")) if CACHE_DIR else BASE_DIR
+    candidates = [
+        os.environ.get("FRAMEPAD_DEVICES_PATH") or "",
+        os.path.join(os.path.dirname(os.path.dirname(CACHE_DIR)), "config", "devices.json"),
+        os.path.join(BASE_DIR, "config", "devices.json"),
+    ]
+    dev_path = next((p for p in candidates if p and os.path.isfile(p)), "")
+    if not dev_path:
+        return {"ok": False, "error": "weather not configured"}
+
+    try:
+        with open(dev_path, "r", encoding="utf-8") as f:
+            dev_data = json.load(f) or {}
+        cc = dev_data.get("common_config") or {}
+        base = str(cc.get("haosBaseUrl") or cc.get("haosUrl") or "").strip().rstrip("/")
+        token = str(cc.get("haosToken") or "").strip()
+        ent = str(cc.get("haosWeatherEntityId") or "").strip()
+        if not (base and token and ent):
+            return {"ok": False, "error": "haos weather entity missing"}
+
+        st = _fetch_haos_state(base, token, ent, timeout=3.5)
+        if not isinstance(st, dict):
+            raise RuntimeError("empty haos weather response")
+        attrs = st.get("attributes") or {}
+        raw_state = str(st.get("state") or "").strip()
+        cond_desc = str(attrs.get("condition_desc") or "").strip() or _CONDITION_ZH.get(raw_state, raw_state)
+        fname = str(attrs.get("friendly_name") or "").strip()
+        city = fname.replace("天气", "").strip().split()[0] if fname else ent.split(".")[-1]
+
+        outdoor_temp = None
+        out_ent = str(cc.get("haosOutdoorTempEntityId") or "").strip()
+        if out_ent:
+            try:
+                ost = _fetch_haos_state(base, token, out_ent, timeout=2.0)
+                if isinstance(ost, dict):
+                    outdoor_temp = float(ost.get("state"))
+            except Exception:
+                outdoor_temp = None
+
+        forecast_out = []
+        raw_fc = attrs.get("forecast")
+        today_str = datetime.date.today().isoformat()
+        if isinstance(raw_fc, list):
+            for fitem in raw_fc:
+                if not isinstance(fitem, dict):
+                    continue
+                dt_raw = str(fitem.get("datetime") or "")[:10]
+                if dt_raw and dt_raw < today_str:
+                    continue
+                fs = str(fitem.get("condition") or "").strip()
+                hi = fitem.get("temperature") if fitem.get("temperature") is not None else fitem.get("native_temperature")
+                lo = fitem.get("templow") if fitem.get("templow") is not None else fitem.get("native_templow")
+                forecast_out.append({
+                    "date": dt_raw,
+                    "state": fs,
+                    "condition": _CONDITION_ZH.get(fs, fs),
+                    "high": hi,
+                    "low": lo,
+                })
+                if len(forecast_out) >= 5:
+                    break
+
+        payload = {
+            "ok": True,
+            "city": city,
+            "state": raw_state,
+            "condition": cond_desc,
+            "temperature": attrs.get("temperature"),
+            "temp_high": attrs.get("temphigh"),
+            "temp_low": attrs.get("templow"),
+            "humidity": attrs.get("humidity"),
+            "wind_speed": attrs.get("wind_speed"),
+            "aqi": attrs.get("aqi"),
+            "keypoint": str(attrs.get("forecast_keypoint") or "").strip(),
+            "outdoor_temp": outdoor_temp,
+            "forecast": forecast_out,
+            "updated_at": int(now),
+        }
+        with _WEATHER_CACHE_LOCK:
+            _WEATHER_CACHE["at"] = now
+            _WEATHER_CACHE["payload"] = payload
+        return payload
+    except Exception as exc:
+        with _WEATHER_CACHE_LOCK:
+            stale = _WEATHER_CACHE.get("payload")
+        if stale:
+            return {**stale, "stale": True}
+        return {"ok": False, "error": type(exc).__name__}
 
 CATALOG_PATH = os.path.join(CACHE_DIR, "catalog.txt")
 VIDEO_CATALOG_PATH = os.path.join(CACHE_DIR, "video_catalog.txt")
@@ -128,7 +476,7 @@ def _parse_filename_time(name: str) -> str:
     # P40927-114827.jpg -> 2014-09-27 11:48
     m_p = re.match(r"P(\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])-([01]\d|2[0-3])([0-5]\d)", name)
     if m_p:
-        return f"201{m_p.group(1)}-{m.group(2)}-{m_p.group(3)} {m_p.group(4)}:{m_p.group(5)}"
+        return f"201{m_p.group(1)}-{m_p.group(2)}-{m_p.group(3)} {m_p.group(4)}:{m_p.group(5)}"
     return ""
 
 
@@ -1582,6 +1930,115 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
         qs = parse_qs(parsed.query)
 
+        if path in ("/display", "/display/", "/display/index.html", f"{web_prefix}/display", f"{web_prefix}/display/", f"{web_prefix}/display/index.html"):
+            if not os.path.isfile(DISPLAY_HTML_PATH):
+                self.send_response(404)
+                self.end_headers()
+                return
+            with open(DISPLAY_HTML_PATH, "rb") as f:
+                html_bytes = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+            return
+
+        if path in ("/lite", "/lite/", "/lite/index.html", f"{web_prefix}/lite", f"{web_prefix}/lite/", f"{web_prefix}/lite/index.html"):
+            if not os.path.isfile(LITE_HTML_PATH):
+                self.send_response(404)
+                self.end_headers()
+                return
+            with open(LITE_HTML_PATH, "rb") as f:
+                html_bytes = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+            return
+
+        if path in ("/display/weather", f"{web_prefix}/display/weather", "/lite/weather", f"{web_prefix}/lite/weather"):
+            force = qs.get("force", ["0"])[0] == "1"
+            self._send_json(_get_display_weather(force=force), cache_sec=60)
+            return
+
+        if path in ("/display/devices", "/display/devices/", f"{web_prefix}/display/devices", f"{web_prefix}/display/devices/"):
+            if not os.path.isfile(DISPLAY_ADMIN_HTML_PATH):
+                self.send_response(404)
+                self.end_headers()
+                return
+            with open(DISPLAY_ADMIN_HTML_PATH, "rb") as f:
+                html_bytes = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+            return
+
+        if path in ("/display/config", f"{web_prefix}/display/config", "/lite/config", f"{web_prefix}/lite/config"):
+            client_id = (qs.get("client", ["default"])[0] or "default").strip()[:48]
+            store = _load_display_clients()
+            entry = store.get(client_id) or {}
+            view = _build_client_view(client_id, entry)
+            self._send_json({"ok": True, **view}, cache_sec=0)
+            return
+
+        if path in ("/display/clients", f"{web_prefix}/display/clients"):
+            store = _load_display_clients()
+            clients_out = [_build_client_view(cid, ent) for cid, ent in sorted(store.items())]
+            self._send_json({"ok": True, "clients": clients_out}, cache_sec=0)
+            return
+
+        if path in ("/display/status", f"{web_prefix}/display/status"):
+            meta_obj = {}
+            if os.path.isfile(META_PATH):
+                try:
+                    with open(META_PATH, "r", encoding="utf-8") as f:
+                        meta_obj = json.load(f) or {}
+                except Exception:
+                    meta_obj = {}
+            last_scan_at = int(meta_obj.get("last_scan_at") or 0)
+            last_scan_str = (
+                datetime.datetime.fromtimestamp(last_scan_at).strftime("%Y-%m-%d %H:%M")
+                if last_scan_at > 0 else ""
+            )
+            nas_nodes: list[dict] = []
+            try:
+                cfg_all = ensure_config()
+                snmp_port = int((cfg_all.get("snmp") or {}).get("listen_port", 61208) or 61208)
+                enabled_nodes = [n for n in ((cfg_all.get("snmp") or {}).get("nodes") or []) if isinstance(n, dict) and n.get("enabled")]
+                if enabled_nodes:
+                    req = urllib.request.Request(f"http://127.0.0.1:{snmp_port}/api/4/summary", headers={"Accept": "application/json"})
+                    with urllib.request.urlopen(req, timeout=2.0) as resp:
+                        raw_nas = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(raw_nas, dict) and isinstance(raw_nas.get("nodes"), list):
+                        for n in raw_nas["nodes"][:8]:
+                            if not isinstance(n, dict):
+                                continue
+                            nas_nodes.append({
+                                "name": str(n.get("name") or "NAS"),
+                                "online": bool(n.get("ok", False)),
+                                "cpu_pct": n.get("cpu"),
+                                "mem_pct": n.get("mem"),
+                                "temp_c": None,
+                            })
+            except Exception:
+                nas_nodes = []
+            self._send_json({
+                "ok": True,
+                "total_photos": len(items),
+                "total_videos": len(videos),
+                "last_scan_at": last_scan_at,
+                "last_scan_str": last_scan_str,
+                "nas": {"nodes": nas_nodes},
+            }, cache_sec=5)
+            return
+
         thumb_rel = None
         if path.startswith("/thumb/"):
             thumb_rel = path[len("/thumb/"):]
@@ -1779,6 +2236,67 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         path = parsed.path
         _, _, pcfg = CACHE.get_state()
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+
+        if path in ("/display/report", f"{web_prefix}/display/report"):
+            try:
+                body = self._read_json(max_bytes=256 * 1024)
+                cid = str(body.get("client") or "").strip()[:48]
+                if not cid:
+                    self._send_json({"ok": False, "error": "missing client"}, status=400)
+                    return
+                store = _load_display_clients()
+                entry = store.get(cid) or {}
+                old_rep = entry.get("reported") or {}
+                new_edid = str(body.get("edid_native") or "")[:32]
+                new_modes = (body.get("modes") or [])[:40]
+                old_modes = old_rep.get("modes") or []
+                rep = {
+                    "edid_native": new_edid or str(old_rep.get("edid_native") or ""),
+                    "physical_mm": str(body.get("physical_mm") or "")[:32] or str(old_rep.get("physical_mm") or ""),
+                    "panel_ratio": str(body.get("panel_ratio") or "")[:16] or str(old_rep.get("panel_ratio") or ""),
+                    "current_mode": str(body.get("current_mode") or "")[:32],
+                    "current_rate": body.get("current_rate"),
+                    "hdmi_clock_mhz": body.get("hdmi_clock_mhz"),
+                    "vid_clock_mhz": body.get("vid_clock_mhz"),
+                    "pll_locked": body.get("pll_locked"),
+                    "soc": str(body.get("soc") or "")[:64],
+                    "arch": str(body.get("arch") or "")[:32],
+                    "kernel": str(body.get("kernel") or "")[:64],
+                    "mem_used_mb": body.get("mem_used_mb"),
+                    "mem_total_mb": body.get("mem_total_mb"),
+                    "temp_c": body.get("temp_c"),
+                    "modes": new_modes if (new_edid or len(new_modes) >= len(old_modes)) else old_modes,
+                }
+                entry["reported"] = rep
+                entry["updated_at"] = int(time.time())
+                store[cid] = entry
+                _save_display_clients(store)
+                self._send_json({"ok": True, **_build_client_view(cid, entry)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if path in ("/display/clients/apply", f"{web_prefix}/display/clients/apply"):
+            try:
+                body = self._read_json(max_bytes=64 * 1024)
+                cid = str(body.get("client") or "").strip()[:48]
+                if not cid:
+                    self._send_json({"ok": False, "error": "missing client"}, status=400)
+                    return
+                store = _load_display_clients()
+                entry = store.get(cid) or {}
+                desired = dict(entry.get("desired") or {})
+                for k in ("resolution", "rate", "mode", "auto_correct", "use_gpu", "fit", "interval", "dual", "night", "panel_override"):
+                    if k in body and body[k] is not None:
+                        desired[k] = body[k]
+                desired["version"] = int(desired.get("version") or 1) + 1
+                entry["desired"] = desired
+                store[cid] = entry
+                _save_display_clients(store)
+                self._send_json({"ok": True, **_build_client_view(cid, entry)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
 
         if path in ("/state", f"{web_prefix}/state"):
             try:

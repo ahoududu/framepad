@@ -3,6 +3,7 @@ using System.Text.Json;
 using FramePad.PcAgent.Models;
 using FramePad.PcAgent.Network;
 using FramePad.PcAgent.Sensors;
+using FramePad.PcAgent.Services;
 
 namespace FramePad.PcAgent;
 
@@ -39,7 +40,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
-            Application.Run(new TrayAppContext(WsPort, safety, authToken));
+            Application.Run(new TrayAppContext(WsPort, safety, authToken, args));
         }
         finally
         {
@@ -74,6 +75,7 @@ internal static class Program
 internal sealed class TrayAppContext : ApplicationContext
 {
     private readonly int _port;
+    private readonly string[] _launchArgs;
     private readonly HardwareMetricsCollector _collector;
     private readonly WebSocketMetricsServer _wsServer;
     private readonly DiscoveryAndAdbService _discovery;
@@ -81,13 +83,22 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly Icon? _ownedTrayIcon;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _modeItem;
+    private readonly ToolStripMenuItem _checkUpdateItem;
+    private readonly ToolStripMenuItem _autoCheckItem;
+    private readonly ToolStripMenuItem _autoApplyItem;
+    private readonly UpdaterSettings _updaterSettings;
+    private readonly SynchronizationContext? _uiContext;
     private readonly CancellationTokenSource _cts = new();
+    private bool _checkingUpdate;
     private bool _cleanedUp;
     private static readonly object _volumeLock = new();
 
-    public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null)
+    public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null, string[]? launchArgs = null)
     {
         _port = port;
+        _launchArgs = launchArgs ?? [];
+        _uiContext = SynchronizationContext.Current;
+        _updaterSettings = PcAgentUpdater.LoadSettings();
         _wsServer = new WebSocketMetricsServer(port, HandleClientCommandAsync, authToken);
         _wsServer.Start(); // Bind port BEFORE touching hardware drivers so port conflicts never strand lhm_driver.lock
 
@@ -104,9 +115,29 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _statusItem = new ToolStripMenuItem("FramePad PC Agent 启动中...") { Enabled = false };
         _modeItem = new ToolStripMenuItem($"模式: {_collector.SafetyDecision.ModeLabel} ({_collector.SafetyDecision.Reason})") { Enabled = false };
+        var versionItem = new ToolStripMenuItem($"版本: v{PcAgentUpdater.CurrentVersion}") { Enabled = false };
+        _checkUpdateItem = new ToolStripMenuItem("检查更新", null, (_, _) => _ = CheckForUpdatesAsync(interactive: true));
+        _autoCheckItem = new ToolStripMenuItem("启动与定时自动检查更新") { Checked = _updaterSettings.AutoCheck, CheckOnClick = true };
+        _autoCheckItem.CheckedChanged += (_, _) =>
+        {
+            _updaterSettings.AutoCheck = _autoCheckItem.Checked;
+            PcAgentUpdater.SaveSettings(_updaterSettings);
+        };
+        _autoApplyItem = new ToolStripMenuItem("发现新版本后自动安装并重启") { Checked = _updaterSettings.AutoApply, CheckOnClick = true };
+        _autoApplyItem.CheckedChanged += (_, _) =>
+        {
+            _updaterSettings.AutoApply = _autoApplyItem.Checked;
+            PcAgentUpdater.SaveSettings(_updaterSettings);
+        };
+
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(_modeItem);
+        menu.Items.Add(versionItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_checkUpdateItem);
+        menu.Items.Add(_autoCheckItem);
+        menu.Items.Add(_autoApplyItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApp());
 
@@ -114,7 +145,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _trayIcon = new NotifyIcon
         {
             Icon = _ownedTrayIcon ?? SystemIcons.Application,
-            Text = $"FramePad PC Agent (:{port})",
+            Text = $"FramePad PC Agent v{PcAgentUpdater.CurrentVersion} (:{port})",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -123,6 +154,92 @@ internal sealed class TrayAppContext : ApplicationContext
         Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => CleanupResources();
         _discovery.Start();
         _ = BroadcastMetricsLoopAsync(_cts.Token);
+        _ = AutoUpdateLoopAsync(_cts.Token);
+    }
+
+    private void RunOnUi(Action action)
+    {
+        if (_uiContext != null) _uiContext.Post(_ => action(), null);
+        else action();
+    }
+
+    private async Task AutoUpdateLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            while (!ct.IsCancellationRequested)
+            {
+                if (_updaterSettings.AutoCheck)
+                {
+                    await CheckForUpdatesAsync(interactive: false, ct);
+                }
+                await Task.Delay(TimeSpan.FromHours(Math.Clamp(_updaterSettings.CheckIntervalHours, 1, 168)), ct);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task CheckForUpdatesAsync(bool interactive, CancellationToken ct = default)
+    {
+        if (_checkingUpdate) return;
+        _checkingUpdate = true;
+        RunOnUi(() => { _checkUpdateItem.Enabled = false; _checkUpdateItem.Text = "正在检查更新..."; });
+        try
+        {
+            var rel = await PcAgentUpdater.CheckLatestReleaseAsync(ct);
+            if (!rel.HasNewerVersion)
+            {
+                if (interactive)
+                {
+                    RunOnUi(() => _trayIcon.ShowBalloonTip(3000, "FramePad PC Agent", $"当前已是最新版本 (v{PcAgentUpdater.CurrentVersion})", ToolTipIcon.Info));
+                }
+                return;
+            }
+
+            if (!interactive && !_updaterSettings.AutoApply)
+            {
+                RunOnUi(() => _trayIcon.ShowBalloonTip(5000, "FramePad PC Agent 有新版本", $"发现新版本 {rel.TagName}（当前 v{PcAgentUpdater.CurrentVersion}），右键托盘点击「检查更新」即可升级。", ToolTipIcon.Info));
+                return;
+            }
+
+            var shouldApply = _updaterSettings.AutoApply && !interactive;
+            if (interactive)
+            {
+                var confirmed = false;
+                var tcs = new TaskCompletionSource<bool>();
+                RunOnUi(() =>
+                {
+                    var notes = string.IsNullOrWhiteSpace(rel.ReleaseNotes) ? "" : $"\n\n更新说明：\n{(rel.ReleaseNotes.Length > 400 ? rel.ReleaseNotes[..400] + "..." : rel.ReleaseNotes)}";
+                    var dr = MessageBox.Show(
+                        $"发现新版本 {rel.TagName}（当前 v{PcAgentUpdater.CurrentVersion}）。\n更新包：{rel.AssetName}\n将执行严格 SHA256 校验、自动备份并重启。{notes}\n\n是否立即更新？",
+                        "FramePad PC Agent 更新",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question);
+                    tcs.TrySetResult(dr == DialogResult.Yes);
+                });
+                confirmed = await tcs.Task;
+                shouldApply = confirmed;
+            }
+
+            if (!shouldApply) return;
+
+            RunOnUi(() => _trayIcon.ShowBalloonTip(4000, "FramePad PC Agent", $"正在下载并校验 {rel.TagName}…", ToolTipIcon.Info));
+            await PcAgentUpdater.DownloadVerifyAndLaunchUpdateAsync(rel, _launchArgs, ct);
+            RunOnUi(ExitApp);
+        }
+        catch (Exception ex)
+        {
+            if (interactive)
+            {
+                RunOnUi(() => MessageBox.Show($"检查/更新失败：\n{ex.Message}", "FramePad PC Agent 更新", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            RunOnUi(() => { _checkUpdateItem.Enabled = true; _checkUpdateItem.Text = "检查更新"; });
+        }
     }
 
     private async Task BroadcastMetricsLoopAsync(CancellationToken ct)

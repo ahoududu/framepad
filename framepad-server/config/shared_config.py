@@ -68,6 +68,11 @@ DEFAULT_CONFIG = {
         "disable_webui": True,
         "allow_fs": "nfs,nfs4,cifs",
     },
+    "updater": {
+        "auto_check": True,
+        "auto_apply": False,
+        "check_interval_hours": 12,
+    },
 }
 
 
@@ -220,6 +225,11 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     adm["username"] = str(adm.get("username") or "admin").strip() or "admin"
     if adm.get("auth_enabled") and not str(adm.get("password") or "").strip():
         warnings.append("已勾选后台认证但密码为空，认证暂未实际生效")
+
+    upd = merged["updater"]
+    upd["auto_check"] = bool(upd.get("auto_check", True))
+    upd["auto_apply"] = bool(upd.get("auto_apply", False))
+    _clamp_int(upd, "check_interval_hours", 1, 168, 12)
 
     return merged, warnings
 

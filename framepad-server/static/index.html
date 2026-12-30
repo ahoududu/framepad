@@ -465,6 +465,25 @@
           <div><label>密码（留空则认证不生效）</label><input type="password" id="adm_pass"></div>
         </div>
       </div>
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">服务端自动更新（GitHub Releases + SHA256 校验）</h2>
+          <span id="upd_ver_badge" style="font-size:12px;color:var(--muted)">v-</span>
+        </div>
+        <p id="upd_status_msg" style="font-size:12px;color:var(--muted);margin:6px 0 10px">点击「检查更新」同步最新版本信息；更新时自动保留配置、相册缓存并备份旧代码（最多保留 3 份）。</p>
+        <div class="row" style="margin-bottom:10px">
+          <label class="chk"><input type="checkbox" id="upd_auto_check"> 启动与定时自动检查更新</label>
+          <label class="chk"><input type="checkbox" id="upd_auto_apply"> 发现新版本后自动安装并重启</label>
+          <div><label>检查间隔（小时）</label><input type="number" id="upd_interval_h" min="1" max="168" value="12"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" onclick="checkServerUpdate()">检查更新</button>
+          <button type="button" id="btn_upd_apply" class="primary" onclick="applyServerUpdate()" disabled>一键更新并重启</button>
+          <button type="button" onclick="saveUpdaterConfig()">保存更新策略</button>
+          <span id="upd_progress_txt" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+        <pre id="upd_notes" style="display:none;margin-top:10px;max-height:180px;overflow:auto;font-size:12px"></pre>
+      </div>
     </div>
   </section>
 
@@ -1786,7 +1805,91 @@ async function fpSaveAndPush() {
   }
 }
 
+let _updLatest = null;
+let _updPollTimer = null;
+
+async function loadUpdateStatus() {
+  try {
+    const res = await fetchJson("/api/update/status");
+    if (!res || !res.ok) return;
+    const badge = document.getElementById("upd_ver_badge");
+    const msg = document.getElementById("upd_status_msg");
+    const btnApply = document.getElementById("btn_upd_apply");
+    const prog = document.getElementById("upd_progress_txt");
+    const notes = document.getElementById("upd_notes");
+    if (badge) badge.textContent = "当前 v" + (res.current_version || "-");
+    if (res.updater) {
+      document.getElementById("upd_auto_check").checked = !!res.updater.auto_check;
+      document.getElementById("upd_auto_apply").checked = !!res.updater.auto_apply;
+      document.getElementById("upd_interval_h").value = res.updater.check_interval_hours || 12;
+    }
+    _updLatest = res.latest || null;
+    if (msg && res.message) msg.textContent = res.message;
+    if (prog) prog.textContent = (res.state && res.state !== "idle" && res.state !== "error") ? (`${res.state} (${res.progress || 0}%)`) : "";
+    if (btnApply) btnApply.disabled = !(_updLatest && _updLatest.has_newer && res.state !== "downloading" && res.state !== "applying");
+    if (notes) {
+      if (_updLatest && _updLatest.release_notes) {
+        notes.style.display = "block";
+        notes.textContent = `最新版本: ${_updLatest.tag_name || _updLatest.version}\n\n${_updLatest.release_notes}`;
+      } else {
+        notes.style.display = "none";
+      }
+    }
+    if (res.state === "downloading" || res.state === "verifying" || res.state === "applying") {
+      clearTimeout(_updPollTimer);
+      _updPollTimer = setTimeout(loadUpdateStatus, 1500);
+    }
+  } catch {}
+}
+
+async function checkServerUpdate() {
+  const msg = document.getElementById("upd_status_msg");
+  if (msg) msg.textContent = "正在检查 GitHub 最新版本…";
+  try {
+    await fetchJson("/api/update/check", { method: "POST" });
+  } catch (e) {
+    if (msg) msg.textContent = "检查失败: " + e.message;
+  }
+  await loadUpdateStatus();
+}
+
+async function applyServerUpdate() {
+  if (!_updLatest || !_updLatest.has_newer) return;
+  if (!confirm(`确认从 v${document.getElementById("upd_ver_badge").textContent.replace(/^当前 v/, "")} 更新至 ${_updLatest.tag_name || _updLatest.version}？\n更新期间服务将短暂重启（约 3~5 秒），配置文件与缓存会自动保留。`)) return;
+  try {
+    const res = await fetchJson("/api/update/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ latest: _updLatest }),
+    });
+    if (!res.ok) { alert(res.error || "启动更新失败"); return; }
+    clearTimeout(_updPollTimer);
+    _updPollTimer = setTimeout(loadUpdateStatus, 1000);
+  } catch (e) {
+    alert("启动更新失败: " + e.message);
+  }
+}
+
+async function saveUpdaterConfig() {
+  try {
+    const res = await fetchJson("/api/update/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        auto_check: document.getElementById("upd_auto_check").checked,
+        auto_apply: document.getElementById("upd_auto_apply").checked,
+        check_interval_hours: Number(document.getElementById("upd_interval_h").value) || 12,
+      }),
+    });
+    if (res.ok) alert("自动更新策略已保存");
+    else alert(res.error || "保存失败");
+  } catch (e) {
+    alert("保存失败: " + e.message);
+  }
+}
+
 loadOverview();
+loadUpdateStatus();
 </script>
 </body>
 </html>

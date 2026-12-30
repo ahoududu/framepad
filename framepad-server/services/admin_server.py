@@ -37,6 +37,7 @@ FP_MIME_MAP = {
 SNMP_SCRIPT = os.path.join(SERVICES_DIR, "nas_snmp_bridge.py")
 PHOTO_SCRIPT = os.path.join(SERVICES_DIR, "photo_server.py")
 DEVICE_SCRIPT = os.path.join(SERVICES_DIR, "device_manager.py")
+UPDATER_SCRIPT = os.path.join(SERVICES_DIR, "self_updater.py")
 
 MANAGED_UNITS = [
     "framepad-nas-snmp.service",
@@ -61,6 +62,37 @@ _photo_spec.loader.exec_module(_photo_mod)
 _device_spec = importlib.util.spec_from_file_location("framepad_device_manager", DEVICE_SCRIPT)
 _device_mod = importlib.util.module_from_spec(_device_spec)
 _device_spec.loader.exec_module(_device_mod)
+
+_updater_mod = None
+if os.path.isfile(UPDATER_SCRIPT):
+    _upd_spec = importlib.util.spec_from_file_location("framepad_self_updater", UPDATER_SCRIPT)
+    _updater_mod = importlib.util.module_from_spec(_upd_spec)
+    _upd_spec.loader.exec_module(_updater_mod)
+
+
+def _start_auto_update_loop() -> None:
+    if _updater_mod is None:
+        return
+
+    def _loop() -> None:
+        time.sleep(25)
+        while True:
+            try:
+                cfg_now = ensure_config()
+                uc = cfg_now.get("updater") or {}
+                if bool(uc.get("auto_check", True)):
+                    res = _updater_mod.check_latest_release()
+                    if res.get("ok") and bool(uc.get("auto_apply", False)):
+                        latest = res.get("latest") or {}
+                        if latest.get("has_newer"):
+                            _updater_mod.apply_update(latest=latest, restart_admin_async=True)
+                hours = max(1, min(168, int(uc.get("check_interval_hours", 12) or 12)))
+            except Exception as exc:
+                print(f"[auto-update] loop error: {exc}", flush=True)
+                hours = 12
+            time.sleep(hours * 3600)
+
+    threading.Thread(target=_loop, daemon=True).start()
 
 
 def run_cmd(cmd: list[str], timeout: int = 15) -> tuple[int, str, str]:
@@ -387,6 +419,109 @@ location {web_prefix}/motion/ {{
     proxy_set_header Host $http_host;
 }}
 
+location = {web_prefix}/display {{
+    return 301 {web_prefix}/display/;
+}}
+
+location = {web_prefix}/display/ {{
+    proxy_pass http://127.0.0.1:61210/display;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = {web_prefix}/display/status {{
+    proxy_pass http://127.0.0.1:61210/display/status;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/weather {{
+    proxy_pass http://127.0.0.1:61210/display/weather$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/report {{
+    proxy_pass http://127.0.0.1:61210/display/report$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/config {{
+    proxy_pass http://127.0.0.1:61210/display/config$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/clients {{
+    proxy_pass http://127.0.0.1:61210/display/clients$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/clients/apply {{
+    proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/devices {{
+    return 301 {web_prefix}/display/devices/;
+}}
+
+location = {web_prefix}/display/devices/ {{
+    proxy_pass http://127.0.0.1:61210/display/devices/;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/lite {{
+    return 301 {web_prefix}/lite/;
+}}
+
+location = {web_prefix}/lite/ {{
+    proxy_pass http://127.0.0.1:61210/lite;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix {web_prefix};
+}}
+
+location = /framepad-lite {{
+    return 301 /framepad-lite/;
+}}
+
+location = /framepad-lite/ {{
+    proxy_pass http://127.0.0.1:61210/lite;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /framepad-lite;
+}}
+
+location /framepad-lite/ {{
+    proxy_pass http://127.0.0.1:61210/;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /framepad-lite;
+}}
+
+location = /framepad-display {{
+    return 301 /framepad-display/;
+}}
+
+location = /framepad-display/ {{
+    proxy_pass http://127.0.0.1:61210/display;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /framepad-display;
+}}
+
+location /framepad-display/ {{
+    proxy_pass http://127.0.0.1:61210/;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Prefix /framepad-display;
+}}
+
 location = /framepad-admin {{
     return 301 /framepad-admin/;
 }}
@@ -509,6 +644,74 @@ location /framepad-admin/ {{
 
     location /motion/ {{
         proxy_pass http://127.0.0.1:61210;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display {{
+        return 301 /display/;
+    }}
+
+    location = /display/ {{
+        proxy_pass http://127.0.0.1:61210/display;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /display/status {{
+        proxy_pass http://127.0.0.1:61210/display/status;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/weather {{
+        proxy_pass http://127.0.0.1:61210/display/weather$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/report {{
+        proxy_pass http://127.0.0.1:61210/display/report$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/config {{
+        proxy_pass http://127.0.0.1:61210/display/config$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/clients {{
+        proxy_pass http://127.0.0.1:61210/display/clients$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/clients/apply {{
+        proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/devices {{
+        return 301 /display/devices/;
+    }}
+
+    location = /display/devices/ {{
+        proxy_pass http://127.0.0.1:61210/display/devices/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /lite {{
+        return 301 /lite/;
+    }}
+
+    location = /lite/ {{
+        proxy_pass http://127.0.0.1:61210/lite;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Prefix "";
+    }}
+
+    location = /lite/weather {{
+        proxy_pass http://127.0.0.1:61210/display/weather$is_args$args;
         proxy_set_header Host $http_host;
     }}
 
@@ -917,6 +1120,13 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if path == "/api/update/status":
+            if _updater_mod is None:
+                self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
+                return
+            self._send_json(_updater_mod.get_update_status())
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
@@ -1231,6 +1441,48 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if path == "/api/update/check":
+            if _updater_mod is None:
+                self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
+                return
+            self._send_json(_updater_mod.check_latest_release())
+            return
+
+        if path == "/api/update/apply":
+            if _updater_mod is None:
+                self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
+                return
+            try:
+                body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+            except Exception:
+                body = {}
+            latest = body.get("latest") if isinstance(body, dict) and isinstance(body.get("latest"), dict) else None
+            started = _updater_mod.start_apply_background(latest=latest)
+            if not started:
+                self._send_json({"ok": False, "error": "已有更新任务正在执行"}, 409)
+                return
+            self._send_json({"ok": True, "started": True})
+            return
+
+        if path == "/api/update/config":
+            try:
+                body = self._read_json()
+                with CONFIG_OP_LOCK:
+                    cfg = ensure_config()
+                    uc = dict(cfg.get("updater") or {})
+                    if "auto_check" in body:
+                        uc["auto_check"] = bool(body["auto_check"])
+                    if "auto_apply" in body:
+                        uc["auto_apply"] = bool(body["auto_apply"])
+                    if "check_interval_hours" in body:
+                        uc["check_interval_hours"] = max(1, min(168, int(body["check_interval_hours"] or 12)))
+                    cfg["updater"] = uc
+                    saved = save_config(cfg)
+                self._send_json({"ok": True, "updater": saved.get("updater")})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
         if path == "/api/service":
             try:
                 body = self._read_json()
@@ -1264,6 +1516,7 @@ def main() -> None:
     if args.init_nginx:
         return
 
+    _start_auto_update_loop()
     server = ThreadingHTTPServer(("127.0.0.1", 61211), AdminHandler)
     print("FramePad Server Admin listening on 127.0.0.1:61211", flush=True)
     server.serve_forever()

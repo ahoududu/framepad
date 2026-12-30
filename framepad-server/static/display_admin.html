@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>FramePad 显示端分辨率调优中心</title>
+<style>
+  :root {
+    --bg: #0b0e14; --card: #131823; --card2: #192030;
+    --border: rgba(255,255,255,0.1); --text: #f1f5f9; --muted: #94a3b8;
+    --accent: #3b82f6; --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 22px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .btn {
+    border: 1px solid var(--border); background: var(--card2); color: var(--text);
+    border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+  }
+  .btn:hover { border-color: rgba(255,255,255,0.28); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px 20px; margin-bottom: 18px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .title { font-size: 18px; font-weight: 700; }
+  .badge {
+    display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px;
+    background: rgba(59,130,246,0.18); color: #93c5fd; margin-left: 6px;
+  }
+  .badge.ok { background: rgba(34,197,94,0.18); color: #86efac; }
+  .badge.warn { background: rgba(245,158,11,0.18); color: #fcd34d; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .kv-item { background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .kv-item .k { font-size: 11.5px; color: var(--muted); }
+  .kv-item .v { font-size: 15px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .rec {
+    background: rgba(255,255,255,0.035); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+  }
+  .rec.active { border-color: var(--accent); background: rgba(59,130,246,0.1); }
+  .rec-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .rec-note { font-size: 12.5px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+  .opts label { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+  .opts select, .opts input[type="number"], .opts input[type="text"] {
+    background: var(--card2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 4px 8px; font-size: 13px;
+  }
+  .url-box {
+    margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(0,0,0,0.35);
+    border: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: 12px; color: #93c5fd; word-break: break-all;
+  }
+  #toast {
+    position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 10px;
+    background: #1e293b; border: 1px solid var(--border); color: #fff; font-size: 13px; display: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>FramePad 显示端分辨率调优中心</h1>
+      <div class="sub">自动接收显示端 EDID / 比例 / 硬件时钟上报，提供多组最优候选方案一键热切换与软件比例纠偏</div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <a class="btn" href="/lite/" target="_blank" style="text-decoration:none">打开精简版</a>
+      <a class="btn" href="/display/" target="_blank" style="text-decoration:none">打开完整版</a>
+      <button class="btn primary" id="btnReload">刷新列表</button>
+    </div>
+  </header>
+  <div id="list"><div class="card">加载中…</div></div>
+</div>
+<div id="toast"></div>
+<script>
+(() => {
+  const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const toast = (m) => { const t = document.getElementById('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._id); t._id = setTimeout(() => t.style.display = 'none', 2600); };
+
+  function apiBase() {
+    const p = location.pathname;
+    if (p.startsWith('/framepad-photos')) return '/framepad-photos';
+    return '';
+  }
+  const BASE = apiBase();
+
+  async function applyCfg(client, patch) {
+    const r = await fetch(BASE + '/display/clients/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client, ...patch }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || '应用失败');
+    toast(`已下发到 ${client}（版本 v${d.desired.version}），玩客云约 5 秒内生效`);
+    await load();
+  }
+
+  function renderClient(c) {
+    const rep = c.reported || {};
+    const des = c.desired || {};
+    const corr = c.correction || {};
+    const age = c.updated_at ? Math.max(0, Math.round(Date.now()/1000 - c.updated_at)) : null;
+    const online = age !== null && age < 90;
+    const fullUrl = location.origin + BASE + c.recommended_url_path;
+    const recs = (c.recommendations || []).map(r => {
+      const isActive = des.resolution === r.resolution;
+      return `
+        <div class="rec ${isActive ? 'active' : ''}">
+          <div>
+            <div class="rec-title">
+              ${esc(r.resolution)} @ ${r.rate}Hz
+              <span class="badge ${r.pll_safe ? 'ok' : 'warn'}">${esc(r.tag)}</span>
+            </div>
+            <div class="rec-note">${esc(r.note)}</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:12px;color:#94a3b8">比例 ${esc(r.ratio)}${r.needs_correction ? ` · 纠偏 scaleY(${r.scale_y})` : ''}</span>
+            <button class="btn ${isActive ? '' : 'primary'}" data-client="${esc(c.client)}" data-res="${esc(r.resolution)}" data-rate="${r.rate}">
+              ${isActive ? '当前已下发' : '切换到此模式'}
+            </button>
+          </div>
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <span class="title">${esc(c.client)}</span>
+            <span class="badge ${online ? 'ok' : 'warn'}">${online ? '在线' : (age != null ? age + 's 前上报' : '未上报')}</span>
+            <span class="badge">${esc(des.mode === 'full' ? '完整版' : '精简版')}</span>
+          </div>
+          <div style="font-size:12.5px;color:#94a3b8">${esc(rep.soc || '')} ${rep.temp_c != null ? `· ${rep.temp_c}°C` : ''} ${rep.mem_used_mb != null ? `· 内存 ${rep.mem_used_mb}/${rep.mem_total_mb}MB` : ''}</div>
+        </div>
+        <div class="kv">
+          <div class="kv-item"><div class="k">显示器原生 EDID</div><div class="v">${esc(rep.edid_native || '-')} (${esc(rep.panel_ratio || '-')})</div></div>
+          <div class="kv-item"><div class="k">物理尺寸</div><div class="v">${esc(rep.physical_mm || '-')}</div></div>
+          <div class="kv-item"><div class="k">当前输出模式</div><div class="v">${esc(rep.current_mode || '-')} @ ${rep.current_rate || '-'}Hz</div></div>
+          <div class="kv-item"><div class="k">HDMI / 像素时钟</div><div class="v">${rep.hdmi_clock_mhz != null ? rep.hdmi_clock_mhz + ' / ' + rep.vid_clock_mhz + ' MHz' : '-'}</div></div>
+          <div class="kv-item"><div class="k">软件比例纠偏</div><div class="v">${corr.needed ? `scaleX ${corr.scale_x} / scaleY ${corr.scale_y}` : '无需纠偏'}</div></div>
+        </div>
+        <div class="rec-grid">${recs || '<div class="sub">等待设备上报支持分辨率列表…</div>'}</div>
+        <div class="opts">
+          <label><input type="checkbox" class="opt-corr" data-client="${esc(c.client)}" ${des.auto_correct ? 'checked' : ''} /> 启用软件比例纠偏</label>
+          <label><input type="checkbox" class="opt-gpu" data-client="${esc(c.client)}" ${des.use_gpu ? 'checked' : ''} /> 硬件加速 (glamor)</label>
+          <label><input type="checkbox" class="opt-dual" data-client="${esc(c.client)}" ${des.dual ? 'checked' : ''} /> 竖图双拼</label>
+          <label>页面
+            <select class="opt-mode" data-client="${esc(c.client)}">
+              <option value="lite" ${des.mode === 'lite' ? 'selected' : ''}>精简版 (/lite/)</option>
+              <option value="full" ${des.mode === 'full' ? 'selected' : ''}>完整版 (/display/)</option>
+            </select>
+          </label>
+          <label>适应
+            <select class="opt-fit" data-client="${esc(c.client)}">
+              <option value="contain" ${des.fit === 'contain' ? 'selected' : ''}>完整 contain</option>
+              <option value="cover" ${des.fit === 'cover' ? 'selected' : ''}>铺满 cover</option>
+            </select>
+          </label>
+          <label>间隔(s) <input type="number" class="opt-int" data-client="${esc(c.client)}" min="4" max="3600" value="${des.interval || 18}" style="width:72px" /></label>
+          <button class="btn opt-save" data-client="${esc(c.client)}">保存选项</button>
+        </div>
+        <div class="url-box">${esc(fullUrl)}</div>
+      </div>`;
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(BASE + '/display/clients', { cache: 'no-store' });
+      const d = await r.json();
+      const box = document.getElementById('list');
+      if (!d.clients || !d.clients.length) {
+        box.innerHTML = '<div class="card">暂无上报的显示端设备。确保玩客云上的 <code>framepad-kiosk-agent.service</code> 正在运行。</div>';
+        return;
+      }
+      box.innerHTML = d.clients.map(renderClient).join('');
+      box.querySelectorAll('button[data-res]').forEach(btn => {
+        btn.onclick = () => applyCfg(btn.dataset.client, { resolution: btn.dataset.res, rate: Number(btn.dataset.rate) }).catch(e => toast(e.message));
+      });
+      box.querySelectorAll('.opt-save').forEach(btn => {
+        btn.onclick = () => {
+          const cid = btn.dataset.client;
+          const card = btn.closest('.card');
+          applyCfg(cid, {
+            auto_correct: card.querySelector('.opt-corr').checked,
+            use_gpu: card.querySelector('.opt-gpu').checked,
+            dual: card.querySelector('.opt-dual').checked,
+            mode: card.querySelector('.opt-mode').value,
+            fit: card.querySelector('.opt-fit').value,
+            interval: Number(card.querySelector('.opt-int').value) || 18,
+          }).catch(e => toast(e.message));
+        };
+      });
+    } catch (e) {
+      document.getElementById('list').innerHTML = `<div class="card">加载失败：${esc(e.message)}</div>`;
+    }
+  }
+  document.getElementById('btnReload').onclick = load;
+  load();
+  setInterval(load, 15000);
+})();
+</script>
+</body>
+</html>
