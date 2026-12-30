@@ -470,6 +470,13 @@ location = {web_prefix}/display/devices {{
     return 301 {web_prefix}/display/devices/;
 }}
 
+location {web_prefix}/updates/ {{
+    proxy_pass http://127.0.0.1:61210/updates/;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+}}
+
 location = {web_prefix}/display/devices/ {{
     proxy_pass http://127.0.0.1:61210/display/devices/;
     proxy_set_header Host $http_host;
@@ -706,6 +713,13 @@ location /framepad-admin/ {{
 
     location = /display/devices {{
         return 301 /display/devices/;
+    }}
+
+    location /updates/ {{
+        proxy_pass http://127.0.0.1:61210/updates/;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
     }}
 
     location = /display/devices/ {{
@@ -1147,6 +1161,13 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send_json(_updater_mod.get_update_status())
             return
 
+        if path == "/api/update/mirror/status":
+            if _updater_mod is None:
+                self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
+                return
+            self._send_json(_updater_mod.get_mirror_status())
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
@@ -1466,6 +1487,17 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
                 return
             self._send_json(_updater_mod.check_latest_release())
+            return
+
+        if path == "/api/update/mirror/sync":
+            if _updater_mod is None:
+                self._send_json({"ok": False, "error": "self_updater module missing"}, 501)
+                return
+            started = _updater_mod.start_mirror_sync_background()
+            if not started:
+                self._send_json({"ok": False, "error": "已有镜像同步任务正在执行"}, 409)
+                return
+            self._send_json({"ok": True, "started": True})
             return
 
         if path == "/api/update/apply":

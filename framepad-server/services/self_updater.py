@@ -13,6 +13,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,11 +25,16 @@ from config.shared_config import BASE_DIR as FRAMEPAD_HOME, CACHE_DIR, LOGS_DIR,
 REPO_LATEST_URL = "https://api.github.com/repos/ahoududu/framepad/releases/latest"
 VERSION_FILE = os.path.join(BASE_DIR, "VERSION")
 UPDATES_DIR = os.path.join(os.path.dirname(CACHE_DIR), "updates")
+MIRROR_DIR = os.path.join(UPDATES_DIR, "mirror")
+MIRROR_META_FILE = os.path.join(MIRROR_DIR, "latest.json")
+MIRROR_STATUS_FILE = os.path.join(MIRROR_DIR, "sync_status.json")
 BACKUPS_DIR = os.path.join(FRAMEPAD_HOME, "backups")
 STATUS_FILE = os.path.join(UPDATES_DIR, "status.json")
 
 _STATE_LOCK = threading.Lock()
 _APPLY_LOCK = threading.Lock()
+_MIRROR_LOCK = threading.Lock()
+_MIRROR_ASSET_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 
 
 def get_local_version() -> str:
@@ -185,30 +191,297 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest().lower()
 
 
-def _download_file(url: str, dst: str, progress_cb=None) -> None:
+def _download_file(url: str, dst: str, progress_cb=None, max_retries: int = 5) -> None:
+    """Resumable HTTP download with Range + exponential backoff retry.
+
+    Preserves the .tmp partial file across transient network failures so retries
+    resume from the last committed byte instead of restarting from 0.
+    """
     if not str(url).startswith("https://"):
         raise ValueError(f"拒绝非 HTTPS 下载地址: {url}")
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     tmp = dst + ".tmp"
-    req = urllib.request.Request(url, headers={"User-Agent": f"FramePad-Server/{get_local_version()}"})
+    last_err: Exception | None = None
+    for attempt in range(max_retries):
+        existing = os.path.getsize(tmp) if os.path.isfile(tmp) else 0
+        headers = {"User-Agent": f"FramePad-Server/{get_local_version()}"}
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=45.0) as resp:
+                status = getattr(resp, "status", 200)
+                if status == 206 and existing > 0:
+                    cr = str(resp.headers.get("Content-Range") or "")
+                    total = 0
+                    if "/" in cr:
+                        tail = cr.rsplit("/", 1)[-1].strip()
+                        if tail.isdigit():
+                            total = int(tail)
+                    mode = "ab"
+                    copied = existing
+                else:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    mode = "wb"
+                    copied = 0
+                with open(tmp, mode) as out:
+                    while True:
+                        chunk = resp.read(32768)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        copied += len(chunk)
+                        if total > 0 and progress_cb:
+                            progress_cb(min(99, int(copied * 100 / total)))
+                if total > 0 and copied < total:
+                    raise IOError(f"下载提前结束 ({copied}/{total} bytes)")
+            os.replace(tmp, dst)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and existing > 0:
+                cr = str(exc.headers.get("Content-Range") or "") if exc.headers else ""
+                if "/" in cr:
+                    tail = cr.rsplit("/", 1)[-1].strip()
+                    if tail.isdigit() and existing == int(tail):
+                        os.replace(tmp, dst)
+                        return
+                # Range invalid — restart cleanly next attempt
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            last_err = exc
+        except Exception as exc:
+            last_err = exc
+        if attempt + 1 < max_retries:
+            delay = min(10.0, 1.5 * (2 ** attempt))
+            time.sleep(delay)
+    raise RuntimeError(f"下载失败（已重试 {max_retries} 次，断点已保留）: {last_err}")
+
+
+def _is_mirrorable_asset(name: str) -> bool:
+    low = str(name or "").lower()
+    if "sha256sums" in low:
+        return True
+    if low.endswith("android-release.apk"):
+        return True
+    if "pc-agent-win-x64" in low and (low.endswith(".zip") or low.endswith(".exe")):
+        return True
+    if low.endswith("linux-server.tar.gz"):
+        return True
+    return False
+
+
+def resolve_mirror_file(filename: str) -> str | None:
+    fn = str(filename or "").strip()
+    if not _MIRROR_ASSET_NAME_RE.match(fn) or ".." in fn or "/" in fn or "\\" in fn:
+        return None
+    if not os.path.isdir(MIRROR_DIR):
+        return None
+    base_abs = os.path.abspath(MIRROR_DIR)
+    full = os.path.abspath(os.path.join(base_abs, fn))
+    if not full.startswith(base_abs + os.sep):
+        return None
+    if not os.path.isfile(full):
+        return None
+    return full
+
+
+def _save_mirror_status(**kwargs) -> dict:
+    os.makedirs(MIRROR_DIR, exist_ok=True)
+    cur = {}
+    if os.path.isfile(MIRROR_STATUS_FILE):
+        try:
+            cur = json.load(open(MIRROR_STATUS_FILE, "r", encoding="utf-8")) or {}
+        except Exception:
+            cur = {}
+    cur.update(kwargs)
+    cur["updated_at"] = int(time.time())
+    tmp = f"{MIRROR_STATUS_FILE}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cur, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, MIRROR_STATUS_FILE)
+    return cur
+
+
+def get_mirror_status() -> dict:
+    meta = {}
+    if os.path.isfile(MIRROR_META_FILE):
+        try:
+            meta = json.load(open(MIRROR_META_FILE, "r", encoding="utf-8")) or {}
+        except Exception:
+            meta = {}
+    st = {}
+    if os.path.isfile(MIRROR_STATUS_FILE):
+        try:
+            st = json.load(open(MIRROR_STATUS_FILE, "r", encoding="utf-8")) or {}
+        except Exception:
+            st = {}
+    files = []
+    if os.path.isdir(MIRROR_DIR):
+        for fn in sorted(os.listdir(MIRROR_DIR)):
+            if fn in ("latest.json", "sync_status.json") or fn.endswith(".tmp"):
+                continue
+            fp = os.path.join(MIRROR_DIR, fn)
+            if os.path.isfile(fp):
+                files.append({"name": fn, "size": os.path.getsize(fp)})
+    return {
+        "ok": True,
+        "tag_name": str(meta.get("tag_name") or ""),
+        "version": str(meta.get("version") or ""),
+        "synced_at": int(meta.get("synced_at") or 0),
+        "syncing": _MIRROR_LOCK.locked(),
+        "state": str(st.get("state") or "idle"),
+        "message": str(st.get("message") or ("镜像就绪" if meta.get("tag_name") else "尚未同步发布包镜像")),
+        "files": files,
+    }
+
+
+def get_mirror_latest_payload(public_base_url: str = "") -> dict:
+    if not os.path.isfile(MIRROR_META_FILE):
+        return {"ok": False, "error": "server mirror empty"}
     try:
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
-            total = int(resp.headers.get("Content-Length") or 0)
-            copied = 0
-            with open(tmp, "wb") as out:
-                while True:
-                    chunk = resp.read(32768)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    copied += len(chunk)
-                    if total > 0 and progress_cb:
-                        progress_cb(min(99, int(copied * 100 / total)))
-        os.replace(tmp, dst)
-    except Exception:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
+        meta = json.load(open(MIRROR_META_FILE, "r", encoding="utf-8")) or {}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    base = str(public_base_url or "").rstrip("/")
+    assets_out = []
+    for a in meta.get("assets") or []:
+        name = str(a.get("name") or "")
+        if not name or not resolve_mirror_file(name):
+            continue
+        local_url = f"{base}/updates/files/{name}" if base else f"/updates/files/{name}"
+        assets_out.append({
+            "name": name,
+            "size": int(a.get("size") or 0),
+            "sha256": str(a.get("sha256") or ""),
+            "browser_download_url": local_url,
+            "github_url": str(a.get("github_url") or ""),
+        })
+    if not assets_out:
+        return {"ok": False, "error": "mirror has no cached files"}
+    return {
+        "ok": True,
+        "source": "server-mirror",
+        "tag_name": str(meta.get("tag_name") or ""),
+        "version": str(meta.get("version") or ""),
+        "name": str(meta.get("name") or meta.get("tag_name") or ""),
+        "body": str(meta.get("body") or ""),
+        "synced_at": int(meta.get("synced_at") or 0),
+        "assets": assets_out,
+    }
+
+
+def sync_release_to_mirror(tag: str | None = None) -> dict:
+    if not _MIRROR_LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "已有镜像同步任务正在执行"}
+    try:
+        os.makedirs(MIRROR_DIR, exist_ok=True)
+        api_url = (
+            f"https://api.github.com/repos/ahoududu/framepad/releases/tags/{tag}"
+            if tag else REPO_LATEST_URL
+        )
+        _save_mirror_status(state="syncing", message="正在获取 GitHub 最新 Release 清单…")
+        raw = _http_get_bytes(api_url, timeout=15.0)
+        dto = json.loads(raw.decode("utf-8"))
+        rtag = str(dto.get("tag_name") or "").strip()
+        rver = rtag.lstrip("vV")
+        assets = [a for a in (dto.get("assets") or []) if _is_mirrorable_asset(a.get("name") or "")]
+        sum_asset = next((a for a in assets if "sha256sums" in str(a.get("name") or "").lower()), None)
+        if not sum_asset:
+            raise RuntimeError("Release 缺少 SHA256SUMS.txt，拒绝写入镜像")
+
+        sums_name = str(sum_asset.get("name") or "")
+        sums_url = str(sum_asset.get("browser_download_url") or "")
+        sums_path = os.path.join(MIRROR_DIR, sums_name)
+        _download_file(sums_url, sums_path, max_retries=4)
+        sums_text = open(sums_path, "r", encoding="utf-8", errors="replace").read()
+
+        cached_assets = [{
+            "name": sums_name,
+            "size": os.path.getsize(sums_path),
+            "sha256": _sha256_file(sums_path),
+            "github_url": sums_url,
+        }]
+        keep_names = {sums_name, "latest.json", "sync_status.json"}
+
+        for a in assets:
+            name = str(a.get("name") or "")
+            if name == sums_name or not _MIRROR_ASSET_NAME_RE.match(name):
+                continue
+            url = str(a.get("browser_download_url") or "")
+            dst = os.path.join(MIRROR_DIR, name)
+            expected = _parse_expected_sha256(sums_text, name)
+            if not expected:
+                continue
+            if os.path.isfile(dst) and _sha256_file(dst) == expected:
+                keep_names.add(name)
+                cached_assets.append({
+                    "name": name,
+                    "size": os.path.getsize(dst),
+                    "sha256": expected,
+                    "github_url": url,
+                })
+                continue
+            _save_mirror_status(state="syncing", message=f"正在缓存 {name}（支持断点续传）…")
+            _download_file(
+                url,
+                dst,
+                progress_cb=lambda pct, _n=name: _save_mirror_status(state="syncing", message=f"缓存 {_n} {pct}%…"),
+                max_retries=5,
+            )
+            actual = _sha256_file(dst)
+            if actual != expected:
+                os.remove(dst)
+                raise RuntimeError(f"{name} SHA256 校验失败（期望 {expected[:12]} / 实际 {actual[:12]}）")
+            keep_names.add(name)
+            cached_assets.append({
+                "name": name,
+                "size": os.path.getsize(dst),
+                "sha256": actual,
+                "github_url": url,
+            })
+
+        # Prune stale version files (keep only current release files + any in-progress .tmp)
+        for fn in os.listdir(MIRROR_DIR):
+            if fn not in keep_names and not fn.endswith(".tmp"):
+                fp = os.path.join(MIRROR_DIR, fn)
+                if os.path.isfile(fp):
+                    try:
+                        os.remove(fp)
+                    except OSError:
+                        pass
+
+        meta = {
+            "tag_name": rtag,
+            "version": rver,
+            "name": str(dto.get("name") or rtag),
+            "body": str(dto.get("body") or "")[:4000],
+            "synced_at": int(time.time()),
+            "assets": cached_assets,
+        }
+        tmp_meta = MIRROR_META_FILE + ".tmp"
+        with open(tmp_meta, "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp_meta, MIRROR_META_FILE)
+        _save_mirror_status(state="idle", message=f"已同步 {rtag}（{len(cached_assets)} 个文件，SHA256 已校验）")
+        return {"ok": True, "tag_name": rtag, "version": rver, "count": len(cached_assets)}
+    except Exception as exc:
+        err = str(exc)
+        _save_mirror_status(state="error", message=f"镜像同步失败: {err}")
+        return {"ok": False, "error": err}
+    finally:
+        _MIRROR_LOCK.release()
+
+
+def start_mirror_sync_background(tag: str | None = None) -> bool:
+    if _MIRROR_LOCK.locked():
+        return False
+    t = threading.Thread(target=sync_release_to_mirror, kwargs={"tag": tag}, daemon=True)
+    t.start()
+    return True
 
 
 def _safe_extract_tar(tar_path: str, dest_dir: str) -> str:
@@ -416,11 +689,14 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="FramePad Server 自动更新工具")
     ap.add_argument("--check", action="store_true", help="检查 GitHub 最新版本")
     ap.add_argument("--apply", action="store_true", help="下载、校验并应用更新")
+    ap.add_argument("--sync-mirror", action="store_true", help="同步最新发布包到局域网镜像目录")
     ap.add_argument("--status", action="store_true", help="打印当前版本与更新状态")
     args = ap.parse_args()
 
     if args.apply:
         res = apply_update(restart_admin_async=False)
+    elif args.sync_mirror:
+        res = sync_release_to_mirror()
     elif args.check:
         res = check_latest_release()
     else:

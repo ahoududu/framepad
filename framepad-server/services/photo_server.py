@@ -2095,6 +2095,89 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(html_bytes)
             return
 
+        if path in ("/updates/latest", f"{web_prefix}/updates/latest"):
+            try:
+                from services import self_updater as _su
+            except Exception:
+                import importlib.util as _ilu
+                _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "self_updater.py")
+                _sp = _ilu.spec_from_file_location("fp_mirror_su", _p)
+                _su = _ilu.module_from_spec(_sp)
+                _sp.loader.exec_module(_su)
+            proto = str(self.headers.get("X-Forwarded-Proto") or "http").split(",", 1)[0].strip() or "http"
+            host = str(self.headers.get("Host") or "").strip()
+            prefix = web_prefix if path.startswith(f"{web_prefix}/") else ""
+            base_url = f"{proto}://{host}{prefix}" if host else prefix
+            payload = _su.get_mirror_latest_payload(base_url)
+            self._send_json(payload, status=200 if payload.get("ok") else 404, cache_sec=0)
+            return
+
+        if path.startswith("/updates/files/") or path.startswith(f"{web_prefix}/updates/files/"):
+            try:
+                from services import self_updater as _su
+            except Exception:
+                import importlib.util as _ilu
+                _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "self_updater.py")
+                _sp = _ilu.spec_from_file_location("fp_mirror_su", _p)
+                _su = _ilu.module_from_spec(_sp)
+                _sp.loader.exec_module(_su)
+            fname = urllib.parse.unquote(path.rsplit("/updates/files/", 1)[-1])
+            fp = _su.resolve_mirror_file(fname)
+            if not fp:
+                self._send_json({"ok": False, "error": "file not found"}, status=404, cache_sec=0)
+                return
+            fsize = os.path.getsize(fp)
+            start = 0
+            end = fsize - 1
+            rng = str(self.headers.get("Range") or "").strip()
+            is_partial = False
+            if rng.startswith("bytes=") and fsize > 0:
+                spec = rng[6:].split(",", 1)[0].strip()
+                if "-" in spec:
+                    s_part, e_part = spec.split("-", 1)
+                    try:
+                        if s_part:
+                            start = int(s_part)
+                            end = int(e_part) if e_part else fsize - 1
+                        elif e_part:
+                            start = max(0, fsize - int(e_part))
+                        if start < 0 or start >= fsize or end < start:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{fsize}")
+                            self.end_headers()
+                            return
+                        end = min(end, fsize - 1)
+                        is_partial = True
+                    except ValueError:
+                        start, end, is_partial = 0, fsize - 1, False
+            ctype = "application/vnd.android.package-archive" if fname.lower().endswith(".apk") else (
+                "application/zip" if fname.lower().endswith(".zip") else (
+                    "text/plain; charset=utf-8" if fname.lower().endswith(".txt") else "application/octet-stream"
+                )
+            )
+            send_len = (end - start + 1) if fsize > 0 else 0
+            self.send_response(206 if is_partial else 200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(fp)}"')
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            if is_partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{fsize}")
+            self.send_header("Content-Length", str(send_len))
+            self.end_headers()
+            with open(fp, "rb") as f:
+                if start > 0:
+                    f.seek(start)
+                left = send_len
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            return
+
         if path in ("/display/config", f"{web_prefix}/display/config", "/lite/config", f"{web_prefix}/lite/config"):
             client_id = (qs.get("client", ["default"])[0] or "default").strip()[:48]
             store = _load_display_clients()

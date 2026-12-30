@@ -501,6 +501,13 @@
           <span id="upd_progress_txt" style="font-size:12px;color:var(--muted)"></span>
         </div>
         <pre id="upd_notes" style="display:none;margin-top:10px;max-height:180px;overflow:auto;font-size:12px"></pre>
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:13px">局域网互补镜像（供 Android / PC Agent 高速下载，支持断点续传）</strong>
+            <button type="button" onclick="syncUpdateMirror()">同步最新包到本机镜像</button>
+          </div>
+          <p id="upd_mirror_msg" style="font-size:12px;color:var(--muted);margin:6px 0 0">读取镜像状态中…</p>
+        </div>
       </div>
     </div>
   </section>
@@ -1923,8 +1930,35 @@ function initWebDisplayTab() {
   if (fr && fr.getAttribute("src") !== tunerUrl) fr.setAttribute("src", tunerUrl);
 }
 
+async function loadMirrorStatus() {
+  try {
+    const m = await fetchJson("/api/update/mirror/status");
+    const el = document.getElementById("upd_mirror_msg");
+    if (!el || !m || !m.ok) return;
+    const url = location.protocol + "//" + location.hostname + ":61209/updates/latest";
+    const files = (m.files || []).map(f => `${f.name} (${(f.size / 1048576).toFixed(2)}MB)`).join(" · ");
+    el.textContent = `${m.tag_name ? "已缓存 " + m.tag_name + " · " : ""}${m.message || ""}${files ? " | " + files : ""} | 镜像地址：${url}`;
+    if (m.syncing) {
+      setTimeout(loadMirrorStatus, 1800);
+    }
+  } catch {}
+}
+
+async function syncUpdateMirror() {
+  const el = document.getElementById("upd_mirror_msg");
+  if (el) el.textContent = "正在启动镜像同步（支持断点续传与 SHA256 校验）…";
+  try {
+    const res = await fetchJson("/api/update/mirror/sync", { method: "POST" });
+    if (!res.ok) alert(res.error || "启动镜像同步失败");
+  } catch (e) {
+    alert("启动镜像同步失败: " + e.message);
+  }
+  setTimeout(loadMirrorStatus, 900);
+}
+
 loadOverview();
 loadUpdateStatus();
+loadMirrorStatus();
 </script>
 </body>
 </html>

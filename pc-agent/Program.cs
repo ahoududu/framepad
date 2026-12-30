@@ -129,6 +129,7 @@ internal sealed class TrayAppContext : ApplicationContext
             _updaterSettings.AutoApply = _autoApplyItem.Checked;
             PcAgentUpdater.SaveSettings(_updaterSettings);
         };
+        var setMirrorItem = new ToolStripMenuItem("设置更新镜像服务器...", null, (_, _) => PromptServerMirrorUrl());
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
@@ -136,6 +137,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(versionItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_checkUpdateItem);
+        menu.Items.Add(setMirrorItem);
         menu.Items.Add(_autoCheckItem);
         menu.Items.Add(_autoApplyItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -180,6 +182,35 @@ internal sealed class TrayAppContext : ApplicationContext
         catch (OperationCanceledException) { }
     }
 
+    private void PromptServerMirrorUrl()
+    {
+        using var form = new Form
+        {
+            Text = "设置更新镜像服务器",
+            Width = 440,
+            Height = 165,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterScreen,
+            MaximizeBox = false,
+            MinimizeBox = false,
+        };
+        var lbl = new Label { Left = 14, Top = 14, Width = 396, Text = "局域网镜像基址（如 http://10.1.1.31:61209，留空仅使用 GitHub）：" };
+        var box = new TextBox { Left = 14, Top = 40, Width = 396, Text = _updaterSettings.ServerMirrorUrl };
+        var ok = new Button { Text = "保存", Left = 240, Top = 78, Width = 80, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "取消", Left = 330, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
+        form.Controls.AddRange([lbl, box, ok, cancel]);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        if (form.ShowDialog() == DialogResult.OK)
+        {
+            _updaterSettings.ServerMirrorUrl = box.Text.Trim();
+            PcAgentUpdater.SaveSettings(_updaterSettings);
+            _trayIcon.ShowBalloonTip(2500, "FramePad PC Agent",
+                string.IsNullOrEmpty(_updaterSettings.ServerMirrorUrl) ? "已清空镜像地址，仅使用 GitHub" : $"镜像已设为：{_updaterSettings.ServerMirrorUrl}",
+                ToolTipIcon.Info);
+        }
+    }
+
     private async Task CheckForUpdatesAsync(bool interactive, CancellationToken ct = default)
     {
         if (_checkingUpdate) return;
@@ -210,9 +241,10 @@ internal sealed class TrayAppContext : ApplicationContext
                 var tcs = new TaskCompletionSource<bool>();
                 RunOnUi(() =>
                 {
+                    var srcLabel = rel.Source == "server" ? "服务器镜像" : "GitHub";
                     var notes = string.IsNullOrWhiteSpace(rel.ReleaseNotes) ? "" : $"\n\n更新说明：\n{(rel.ReleaseNotes.Length > 400 ? rel.ReleaseNotes[..400] + "..." : rel.ReleaseNotes)}";
                     var dr = MessageBox.Show(
-                        $"发现新版本 {rel.TagName}（当前 v{PcAgentUpdater.CurrentVersion}）。\n更新包：{rel.AssetName}\n将执行严格 SHA256 校验、自动备份并重启。{notes}\n\n是否立即更新？",
+                        $"发现新版本 {rel.TagName}（当前 v{PcAgentUpdater.CurrentVersion}）。\n更新渠道：{srcLabel}（支持断点续传与双渠道互补）\n更新包：{rel.AssetName}\n将执行严格 SHA256 校验、自动备份并重启。{notes}\n\n是否立即更新？",
                         "FramePad PC Agent 更新",
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question);

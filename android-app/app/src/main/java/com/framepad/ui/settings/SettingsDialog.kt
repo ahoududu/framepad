@@ -1210,15 +1210,20 @@ fun SettingsDialog(
                         enabled = !updateChecking && !updateDownloading,
                         onClick = {
                           updateChecking = true
-                          updateStatusMsg = "正在查询 GitHub Releases..."
+                          updateStatusMsg = "正在查询服务器镜像与 GitHub Releases..."
                           uiScope.launch {
-                            AppUpdateHelper.checkLatestRelease(currentAppVersion)
+                            AppUpdateHelper.checkLatestRelease(
+                              currentVersionName = currentAppVersion,
+                              serverSyncUrl = serverSyncUrl,
+                              photoBaseUrl = photoSourceUrl
+                            )
                               .onSuccess { rel ->
                                 latestRelease = rel
+                                val srcLbl = if (rel.source == "server") "服务器镜像" else "GitHub"
                                 updateStatusMsg = if (rel.hasNewerVersion) {
-                                  "发现新版本 ${rel.tagName}（${String.format(java.util.Locale.US, "%.1f", rel.apkSizeBytes / (1024f * 1024f))} MB）"
+                                  "发现新版本 ${rel.tagName}（来源：$srcLbl，${String.format(java.util.Locale.US, "%.1f", rel.apkSizeBytes / (1024f * 1024f))} MB）"
                                 } else {
-                                  "已是最新版本 (${rel.tagName})"
+                                  "已是最新版本 (${rel.tagName} · 来源：$srcLbl)"
                                 }
                               }
                               .onFailure { err ->
@@ -1228,7 +1233,7 @@ fun SettingsDialog(
                           }
                         }
                       ) {
-                        Text(if (updateChecking) "检查中..." else "检查 GitHub 新版本", fontSize = 11.sp)
+                        Text(if (updateChecking) "检查中..." else "检查更新", fontSize = 11.sp)
                       }
                       if (latestRelease?.hasNewerVersion == true && !updateDownloading) {
                         Button(
@@ -1236,9 +1241,14 @@ fun SettingsDialog(
                             val rel = latestRelease ?: return@Button
                             updateDownloading = true
                             updateProgress = 0f
-                            updateStatusMsg = "正在下载 ${rel.apkName}..."
+                            val srcLbl = if (rel.source == "server") "服务器镜像" else "GitHub"
+                            updateStatusMsg = "正在从 $srcLbl 下载 ${rel.apkName}（支持断点续传与自动重试）..."
                             uiScope.launch {
-                              AppUpdateHelper.downloadAndInstallApk(appCtx, rel.apkDownloadUrl) { p ->
+                              AppUpdateHelper.downloadAndInstallApk(
+                                context = appCtx,
+                                downloadUrl = rel.apkDownloadUrl,
+                                fallbackUrl = rel.fallbackDownloadUrl
+                              ) { p ->
                                 updateProgress = p
                               }.onSuccess {
                                 updateStatusMsg = "下载完成，已拉起系统安装器（如签名不同请先卸载旧版）"
