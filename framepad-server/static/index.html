@@ -323,7 +323,7 @@
           <button type="button" class="sm" onclick="runAdminOps('backup_now')">💾 立即备份</button>
           <button type="button" class="sm" onclick="runAdminOps('backup_offsite')">☁️ 异地同步</button>
           <button type="button" class="sm" onclick="runAdminOps('push_digest')">📊 推送周报</button>
-          <button type="button" class="sm" onclick="location.href='/api/admin/export-config'">⬇️ 导出配置</button>
+          <button type="button" class="sm" onclick="location.href=apiUrl('/api/admin/export-config')">⬇️ 导出配置</button>
         </div>
       </div>
       <div class="row" id="healthKpiRow" style="margin-top:8px">
@@ -1016,7 +1016,7 @@
               <option value="glances.service">glances</option>
               <option value="nginx.service">nginx</option>
             </select>
-            <button class="sm" onclick="loadLogs()">刷新</button>
+            <input type="text" id="logFilterInput" placeholder="🔎 筛选日志关键词..." style="width:180px;margin:0;padding:5px 9px" oninput="applyLogFilter()"><button class="sm" onclick="loadLogs()">刷新</button>
           </div>
         </div>
         <pre id="logsPre">点击“刷新”查看</pre>
@@ -1056,7 +1056,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     if (btn.dataset.tab === "webdisplay") { initWebDisplayTab(); }
     if (btn.dataset.tab === "floorplan") { fpLoadTab(); }
     if (btn.dataset.tab === "photo") { loadAiConfig(); }
-    if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); loadAdminAlerts(); loadAdminAutoRules(); }
+    if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); loadAdminAlerts(); loadAdminAutoRules(); if (!_HAOS_ENT_LOADED) loadAdminHaosEntities(); }
     if (btn.dataset.tab === "system") { loadUpdateStatus(); loadMirrorStatus(); loadAlertsSecurity(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
     document.querySelector("main").style.paddingBottom = (btn.dataset.tab === "debug") ? "14px" : "48px";
@@ -1352,6 +1352,15 @@ async function saveAllConfig() {
     if (typeof COMMON_EDITING_DIRTY !== "undefined" && COMMON_EDITING_DIRTY) {
       await saveCommonTemplate();
     }
+    const alTab = document.getElementById("tab-alerts");
+    const sysTab = document.getElementById("tab-system");
+    if ((alTab && !alTab.classList.contains("hidden")) || (sysTab && !sysTab.classList.contains("hidden"))) {
+      if (typeof saveAlertsSecurity === "function") await saveAlertsSecurity(true);
+    }
+    const phTab = document.getElementById("tab-photo");
+    if (phTab && !phTab.classList.contains("hidden") && typeof saveAiConfig === "function") {
+      await saveAiConfig(true);
+    }
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -1443,7 +1452,8 @@ async function loadProbeJson() {
 async function loadLogs() {
   const unit = document.getElementById("logUnit").value;
   const res = await fetchJson("/api/logs?lines=80&unit=" + encodeURIComponent(unit));
-  document.getElementById("logsPre").textContent = res.logs || "(空)";
+  _RAW_LOG_TEXT = res.logs || "(空)";
+  applyLogFilter();
 }
 
 function escHtml(s) {
@@ -1765,6 +1775,7 @@ function openNewDeviceEditor() {
   document.getElementById("dev_ovr_json").value = "{}";
   renderVisualEditor("dev");
   document.getElementById("deviceEditorCard").classList.remove("hidden");
+  if (!_HAOS_ENT_LOADED) loadAdminHaosEntities();
 }
 
 
@@ -2067,6 +2078,7 @@ function editDeviceByIdx(idx) {
   document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
   renderVisualEditor("dev");
   document.getElementById("deviceEditorCard").classList.remove("hidden");
+  if (!_HAOS_ENT_LOADED) loadAdminHaosEntities();
   document.getElementById("deviceEditorCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -2959,7 +2971,7 @@ async function loadAlertsSecurity() {
   } catch {}
 }
 
-async function saveAlertsSecurity() {
+async function saveAlertsSecurity(silent=false) {
   const valOrKeep = id => { const v = (document.getElementById(id)?.value || "").trim(); return v ? v : "__KEEP__"; };
   try {
     const r = await fetchJson("/api/alerts/config", {
@@ -3008,7 +3020,7 @@ async function saveAlertsSecurity() {
         },
       }),
     });
-    if (r.ok) { alert("告警与安全设置已保存"); loadAlertsSecurity(); }
+    if (r.ok) { if (!silent) toast("告警、存在感应与安全设置已保存"); loadAlertsSecurity(); }
     else alert(r.error || "保存失败");
   } catch (e) { alert("保存失败: " + e.message); }
 }
@@ -3059,7 +3071,7 @@ async function loadAiConfig() {
   } catch {}
 }
 
-async function saveAiConfig() {
+async function saveAiConfig(silent=false) {
   try {
     const r = await fetchJson("/api/ai/config", {
       method: "POST",
@@ -3070,19 +3082,20 @@ async function saveAiConfig() {
         sface_threshold: Number(document.getElementById("ai_thresh").value) || 0.363,
       }),
     });
-    if (r.ok) { alert("AI 与核显配置已保存，生效后端：" + ((r.hardware?.active_backend || "cpu").toUpperCase())); loadAiConfig(); }
+    if (r.ok) { if (!silent) toast("AI 与核显配置已保存，生效后端：" + ((r.hardware?.active_backend || "cpu").toUpperCase())); loadAiConfig(); }
     else alert(r.error || "保存失败");
   } catch (e) { alert("保存失败: " + e.message); }
 }
 
     document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
-  a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
+  const pathPart = a.getAttribute("href").replace("http://10.1.1.31:61209", "");
+  a.href = location.pathname.startsWith("/framepad-admin") ? ("/framepad-photos" + pathPart) : (`${location.protocol}//${location.hostname}:61209${pathPart}`);
 });
 
 // ===== v0.5.29 Admin Power-Tools =====
 let _RAW_LOG_TEXT = "";
 window.applyLogFilter = function() {
-  const pre = document.getElementById("logBox") || document.getElementById("logOut") || document.querySelector("#tab-debug pre:last-of-type");
+  const pre = document.getElementById("logsPre");
   if (!pre) return;
   if (!_RAW_LOG_TEXT) _RAW_LOG_TEXT = pre.textContent || "";
   const q = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
@@ -3124,6 +3137,7 @@ window.copyOverridesToAnotherDevice = async function() {
   if (res.ok) loadDevices();
 };
 
+let _HAOS_ENT_LOADED = false;
 window.loadAdminHaosEntities = async function() {
   try {
     const r = await fetchJson("/api/admin/haos-entities");
@@ -3132,6 +3146,7 @@ window.loadAdminHaosEntities = async function() {
     if (dl) {
       dl.innerHTML = (r.entities || []).map(e => `<option value="${escHtml(e.entity_id)}">${escHtml(e.name)} [${escHtml(e.state)}]</option>`).join("");
     }
+    _HAOS_ENT_LOADED = true;
     toast(`已加载 ${r.count || 0} 个 HAOS 实体，点击输入框即可下拉筛选`);
   } catch (e) { toast("拉取失败: " + e.message, true); }
 };
@@ -3233,7 +3248,6 @@ window.deleteAdminAutoRule = async function(id) {
 };
 
 loadAdminHealthSummary();
-loadAdminHaosEntities();
 
 window.togglePw = function(id) {
   const el = document.getElementById(id);

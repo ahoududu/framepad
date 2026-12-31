@@ -1065,7 +1065,10 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self._write_sec_headers()
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> dict:
         try:
@@ -1498,13 +1501,33 @@ class AdminHandler(BaseHTTPRequestHandler):
         if path == "/api/admin/export-config":
             try:
                 cfg = ensure_config()
+                include_secrets = qs.get("include_secrets", ["0"])[0] == "1"
+                if not include_secrets:
+                    import copy
+                    cfg = copy.deepcopy(cfg)
+                    def _redact(obj):
+                        if isinstance(obj, dict):
+                            for k, v in list(obj.items()):
+                                kl = k.lower()
+                                if isinstance(v, (dict, list)):
+                                    _redact(v)
+                                elif v and any(s in kl for s in ("password", "token", "secret", "sendkey", "serverchan_key", "bark_url", "wecom_webhook", "amap_key", "display_pin", "auth_pass", "priv_pass", "community")):
+                                    obj[k] = "***"
+                        elif isinstance(obj, list):
+                            for it in obj:
+                                _redact(it)
+                    _redact(cfg)
                 body = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="framepad-server-config.json"')
+                fname = "framepad-server-config.json" if include_secrets else "framepad-server-config-redacted.json"
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return

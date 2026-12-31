@@ -722,7 +722,7 @@ def _compute_dhash(img: Image.Image) -> str:
     """Computes a fast 64-bit difference hash (16 hex chars) for burst deduplication."""
     try:
         small = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
-        px = list(small.getdata())
+        px = list(small.get_flattened_data()) if hasattr(small, "get_flattened_data") else list(small.getdata())
         bits = 0
         for row in range(8):
             off = row * 9
@@ -747,7 +747,7 @@ def _analyze_pil_image(img: Image.Image, rel_norm: str, pcfg: dict) -> dict:
     paper_ratio = 0.0
     try:
         rgb = img.convert("RGB").resize((48, 48), Image.Resampling.BILINEAR)
-        pixels = list(rgb.getdata())
+        pixels = list(rgb.get_flattened_data()) if hasattr(rgb, "get_flattened_data") else list(rgb.getdata())
         cell_scores = [0.0] * 64
         sat_sum = 0.0
         vivid_cnt = 0

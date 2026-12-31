@@ -1221,7 +1221,7 @@
       </div>`;
     } else {
       right = `<div class="field"><label>Client ID</label><input id="sClient" type="text" value="${esc(cfg.client)}"/></div>
-        <div class="hint" style="margin-bottom:10px">点击「从服务端同步平板参数」会拉取 10.1.1.31 devices.json 中对应的全部非敏感参数；比例纠偏会自动从 /display/config 同步。</div>
+        <div class="hint" style="margin-bottom:10px">点击「从服务端同步平板参数」会拉取服务端 devices.json 中对应的全部非敏感参数；比例纠偏会自动从 /display/config 同步。</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="mbtn pri" onclick="pullServerProfile()">从服务端同步平板参数</button>
           <a class="mbtn" style="text-decoration:none" href="${esc(api('/display/devices/'))}" target="_blank">打开分辨率调优页</a>
