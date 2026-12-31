@@ -605,7 +605,10 @@
     <div class="card" style="margin-top:14px">
       <div class="svc-head">
         <h3 style="margin:0">实时生成的 picture-elements YAML</h3>
-        <button class="sm" onclick="fpParseYamlBox()">从下方 YAML 反解析到画布</button>
+        <div class="actions">
+          <button class="sm" onclick="fpParseYamlBox()">从下方 YAML 反解析到画布</button>
+          <button class="sm primary" onclick="fpSaveAndPush()">保存并下发到平板</button>
+        </div>
       </div>
       <textarea id="fp_yaml_out" style="min-height:180px;font-size:12px"></textarea>
     </div>
@@ -1295,172 +1298,14 @@ async function saveAllConfig() {
   if (res.ok) {
     const warn = (res.warnings || []).join("；");
     toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
-    document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
-  a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
-});
-
-// ===== v0.5.29 Admin Power-Tools =====
-let _RAW_LOG_TEXT = "";
-window.applyLogFilter = function() {
-  const pre = document.getElementById("logBox") || document.getElementById("logOut") || document.querySelector("#tab-debug pre:last-of-type");
-  if (!pre) return;
-  if (!_RAW_LOG_TEXT) _RAW_LOG_TEXT = pre.textContent || "";
-  const q = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
-  if (!q) { pre.textContent = _RAW_LOG_TEXT; return; }
-  const lines = _RAW_LOG_TEXT.split(/\r?\n/).filter(l => l.toLowerCase().includes(q));
-  pre.textContent = lines.join("\n") || "(无匹配日志行)";
-};
-
-window.resetSingleVisualField = function(ns, key) {
-  delete VISUAL_STATE[ns].obj[key];
-  const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
-  const jEl = document.getElementById(jId);
-  if (jEl) jEl.value = JSON.stringify(VISUAL_STATE[ns].obj, null, 2);
-  if (ns === "com") { COMMON_EDITING_DIRTY = true; updateCommonDirtyBadge(); }
-  renderVisualEditor(ns);
-  toast(`已恢复 ${key} ${ns === "dev" ? "继承公共模板" : "为未设定"}`);
-};
-
-window.copyOverridesToAnotherDevice = async function() {
-  const srcId = document.getElementById("dev_id").value.trim();
-  const others = (DEV_STATE.devices || []).filter(d => d.id !== srcId);
-  if (!others.length) { toast("没有其他可复制的目标设备", true); return; }
-  const names = others.map(d => `${d.id} (${d.name || d.id})`).join("\n");
-  const dstId = prompt(`将当前 ${srcId} 的全部覆盖配置复制到哪台设备？\n可选：\n${names}\n请输入目标设备 ID：`, others[0].id);
-  if (!dstId) return;
-  const target = others.find(d => d.id === dstId.trim());
-  if (!target) { toast("未找到目标设备 ID: " + dstId, true); return; }
-  const res = await fetchJson("/api/devices/save", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: target.id, name: target.name, room: target.room,
-      use_common: document.getElementById("dev_use_common").checked,
-      overrides: JSON.parse(JSON.stringify(VISUAL_STATE.dev.obj || {})),
-      push: false,
-    }),
-  });
-  toast(res.ok ? `已复制配置到 ${target.name || target.id} (v${res.device?.revision || "-"})` : (res.error || "复制失败"), !res.ok);
-  if (res.ok) loadDevices();
-};
-
-window.loadAdminHaosEntities = async function() {
-  try {
-    const r = await fetchJson("/api/admin/haos-entities");
-    if (!r.ok) { toast(r.error || "拉取 HAOS 实体失败", true); return; }
-    const dl = document.getElementById("fp_haos_datalist");
-    if (dl) {
-      dl.innerHTML = (r.entities || []).map(e => `<option value="${escHtml(e.entity_id)}">${escHtml(e.name)} [${escHtml(e.state)}]</option>`).join("");
+    loadOverview();
+    const fpTab = document.getElementById("tab-floorplan");
+    if (fpTab && !fpTab.classList.contains("hidden")) {
+      await fpSaveAndPush();
     }
-    toast(`已加载 ${r.count || 0} 个 HAOS 实体，点击输入框即可下拉筛选`);
-  } catch (e) { toast("拉取失败: " + e.message, true); }
-};
-
-window.loadAdminHealthSummary = async function() {
-  try {
-    const r = await fetchJson("/api/admin/health-summary");
-    if (!r || !r.ok) return;
-    const t = r.transcoder || {}, dm = (r.digest && r.digest.metrics) || {};
-    const alEl = document.getElementById("kpiAlerts");
-    if (alEl) {
-      alEl.textContent = r.active_alert_count ?? 0;
-      alEl.style.color = (r.active_alert_count > 0) ? "var(--amber)" : "var(--green)";
+    if (typeof COMMON_EDITING_DIRTY !== "undefined" && COMMON_EDITING_DIRTY) {
+      await saveCommonTemplate();
     }
-    if (document.getElementById("kpiVideoCache")) document.getElementById("kpiVideoCache").textContent = `${t.video_cache_mb ?? 0} MB`;
-    if (document.getElementById("kpiRecaps")) document.getElementById("kpiRecaps").textContent = `${t.recap_count ?? 0} 部`;
-    if (document.getElementById("kpiPhotos")) document.getElementById("kpiPhotos").textContent = `${(dm.photo_total ?? 0).toLocaleString()} 张`;
-    if (document.getElementById("kpiDisk")) document.getElementById("kpiDisk").textContent = `${dm.disk_used_gb ?? "-"} / ${dm.disk_total_gb ?? "-"}G`;
-    const note = document.getElementById("healthSummaryNote");
-    if (note) note.textContent = `VAAPI 硬解：${t.vaapi_enabled ? "已就绪 ✓" : "CPU 回退"} · 转码文件 ${t.video_cache_files ?? 0} 个 · 本地备份 ${r.health?.backup_count ?? "-"} 份`;
-  } catch {}
-};
-
-window.runAdminOps = async function(action) {
-  toast("正在执行运维操作...");
-  try {
-    const r = await fetchJson("/api/admin/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    toast(r.ok ? `操作完成：${action}` : (r.error || "执行失败 / 尚未配置"), !r.ok);
-    loadAdminHealthSummary();
-  } catch (e) { toast("执行失败: " + e.message, true); }
-};
-
-window.loadAdminAlerts = async function() {
-  const box = document.getElementById("adminAlertsList");
-  if (!box) return;
-  try {
-    const r = await fetchJson("/api/admin/alerts");
-    const list = (r && r.alerts) || [];
-    if (!list.length) { box.innerHTML = `<span style="color:var(--green)">✓ 当前无活动告警</span>`; return; }
-    box.innerHTML = list.map(a => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
-      <div><strong>${escHtml(a.title)}</strong><div class="svc-meta" style="margin:2px 0 0">${escHtml(a.message)}</div></div>
-      <button type="button" class="sm" onclick="dismissAdminAlert('${escHtml(a.id)}')">忽略</button>
-    </div>`).join("");
-  } catch { box.textContent = "加载失败"; }
-};
-
-window.dismissAdminAlert = async function(id) {
-  await fetchJson("/api/admin/alerts/dismiss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
-  loadAdminAlerts();
-  loadAdminHealthSummary();
-};
-
-window.loadAdminAutoRules = async function() {
-  const box = document.getElementById("adminAutoRulesList");
-  if (!box) return;
-  try {
-    const r = await fetchJson("/api/admin/auto-rules");
-    const list = (r && r.rules) || [];
-    if (!list.length) { box.innerHTML = `暂无自定义自动化规则。`; return; }
-    box.innerHTML = list.map(x => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
-      <div><strong>${escHtml(x.name)}</strong> <span class="badge ${x.enabled?"ok":"warn"}">${x.enabled?"启用":"停用"}</span>
-      <div class="svc-meta mono" style="margin:2px 0 0">IF ${escHtml(x.trigger_kind)} ${escHtml(x.entity_id || "")} (${x.threshold}) → ${escHtml(x.action_kind)}: ${escHtml(x.action_text || "")}</div></div>
-      <button type="button" class="sm danger" onclick="deleteAdminAutoRule('${escHtml(x.id)}')">删除</button>
-    </div>`).join("");
-  } catch { box.textContent = "加载失败"; }
-};
-
-window.saveAdminAutoRule = async function() {
-  const name = (document.getElementById("ar_name")?.value || "").trim();
-  if (!name) { toast("请输入规则名称", true); return; }
-  const r = await fetchJson("/api/admin/auto-rules", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name,
-      enabled: true,
-      trigger_kind: document.getElementById("ar_trigger").value,
-      entity_id: (document.getElementById("ar_eid")?.value || "").trim(),
-      threshold: Number(document.getElementById("ar_thresh").value || 0),
-      action_kind: document.getElementById("ar_action").value,
-      action_text: (document.getElementById("ar_text")?.value || "").trim(),
-    }),
-  });
-  if (r.ok) {
-    document.getElementById("ar_name").value = "";
-    document.getElementById("ar_text").value = "";
-    toast("自动化规则已保存");
-    loadAdminAutoRules();
-  } else toast(r.error || "保存失败", true);
-};
-
-window.deleteAdminAutoRule = async function(id) {
-  await fetchJson("/api/admin/auto-rules/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
-  loadAdminAutoRules();
-};
-
-loadAdminHealthSummary();
-loadAdminHaosEntities();
-
-window.togglePw = function(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.type = el.type === "password" ? "text" : "password";
-};
-loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -2383,7 +2228,11 @@ function fpBgChanged() {
   fpRender();
 }
 
-function fpLoadFromSelectedDevice() {
+async function fpLoadFromSelectedDevice() {
+  try {
+    const dr = await fetchJson("/api/devices");
+    if (dr && dr.ok) DEV_STATE = dr;
+  } catch {}
   const id = document.getElementById("fp_device_sel").value;
   const dev = (DEV_STATE.devices || []).find(d => d.id === id);
   const yaml = dev?.effective_config?.haosFloorplanYaml || dev?.overrides?.haosFloorplanYaml || "";
@@ -2679,9 +2528,16 @@ async function fpSaveAndPush() {
     body: JSON.stringify({ id: dev.id, name: dev.name, room: dev.room, use_common: dev.use_common, overrides: ovr, push: true })
   });
   if (res.ok) {
+    if (res.device) {
+      const idx = (DEV_STATE.devices || []).findIndex(x => x.id === dev.id);
+      if (idx >= 0) DEV_STATE.devices[idx] = res.device;
+    } else {
+      dev.overrides = ovr;
+      dev.effective_config = Object.assign({}, dev.effective_config || {}, { haosFloorplanYaml: yaml });
+    }
     const pr = res.push_result || {};
-    toast(pr.pushed ? `已保存并实时下发到 ${pr.target}` : `已保存至 ${dev.id} (v${res.device.revision})，平板下次心跳自动生效`);
-    loadDevices();
+    toast(pr.pushed ? `户型图已保存并实时下发到 ${pr.target}` : `户型图已保存至 ${dev.id} (v${res.device?.revision || "-"})`);
+    await loadDevices();
   } else {
     toast("下发失败: " + (res.error || "未知错误"), true);
   }
@@ -2975,6 +2831,172 @@ async function saveAiConfig() {
     else alert(r.error || "保存失败");
   } catch (e) { alert("保存失败: " + e.message); }
 }
+
+    document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
+  a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
+});
+
+// ===== v0.5.29 Admin Power-Tools =====
+let _RAW_LOG_TEXT = "";
+window.applyLogFilter = function() {
+  const pre = document.getElementById("logBox") || document.getElementById("logOut") || document.querySelector("#tab-debug pre:last-of-type");
+  if (!pre) return;
+  if (!_RAW_LOG_TEXT) _RAW_LOG_TEXT = pre.textContent || "";
+  const q = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
+  if (!q) { pre.textContent = _RAW_LOG_TEXT; return; }
+  const lines = _RAW_LOG_TEXT.split(/\r?\n/).filter(l => l.toLowerCase().includes(q));
+  pre.textContent = lines.join("\n") || "(无匹配日志行)";
+};
+
+window.resetSingleVisualField = function(ns, key) {
+  delete VISUAL_STATE[ns].obj[key];
+  const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
+  const jEl = document.getElementById(jId);
+  if (jEl) jEl.value = JSON.stringify(VISUAL_STATE[ns].obj, null, 2);
+  if (ns === "com") { COMMON_EDITING_DIRTY = true; updateCommonDirtyBadge(); }
+  renderVisualEditor(ns);
+  toast(`已恢复 ${key} ${ns === "dev" ? "继承公共模板" : "为未设定"}`);
+};
+
+window.copyOverridesToAnotherDevice = async function() {
+  const srcId = document.getElementById("dev_id").value.trim();
+  const others = (DEV_STATE.devices || []).filter(d => d.id !== srcId);
+  if (!others.length) { toast("没有其他可复制的目标设备", true); return; }
+  const names = others.map(d => `${d.id} (${d.name || d.id})`).join("\n");
+  const dstId = prompt(`将当前 ${srcId} 的全部覆盖配置复制到哪台设备？\n可选：\n${names}\n请输入目标设备 ID：`, others[0].id);
+  if (!dstId) return;
+  const target = others.find(d => d.id === dstId.trim());
+  if (!target) { toast("未找到目标设备 ID: " + dstId, true); return; }
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: target.id, name: target.name, room: target.room,
+      use_common: document.getElementById("dev_use_common").checked,
+      overrides: JSON.parse(JSON.stringify(VISUAL_STATE.dev.obj || {})),
+      push: false,
+    }),
+  });
+  toast(res.ok ? `已复制配置到 ${target.name || target.id} (v${res.device?.revision || "-"})` : (res.error || "复制失败"), !res.ok);
+  if (res.ok) loadDevices();
+};
+
+window.loadAdminHaosEntities = async function() {
+  try {
+    const r = await fetchJson("/api/admin/haos-entities");
+    if (!r.ok) { toast(r.error || "拉取 HAOS 实体失败", true); return; }
+    const dl = document.getElementById("fp_haos_datalist");
+    if (dl) {
+      dl.innerHTML = (r.entities || []).map(e => `<option value="${escHtml(e.entity_id)}">${escHtml(e.name)} [${escHtml(e.state)}]</option>`).join("");
+    }
+    toast(`已加载 ${r.count || 0} 个 HAOS 实体，点击输入框即可下拉筛选`);
+  } catch (e) { toast("拉取失败: " + e.message, true); }
+};
+
+window.loadAdminHealthSummary = async function() {
+  try {
+    const r = await fetchJson("/api/admin/health-summary");
+    if (!r || !r.ok) return;
+    const t = r.transcoder || {}, dm = (r.digest && r.digest.metrics) || {};
+    const alEl = document.getElementById("kpiAlerts");
+    if (alEl) {
+      alEl.textContent = r.active_alert_count ?? 0;
+      alEl.style.color = (r.active_alert_count > 0) ? "var(--amber)" : "var(--green)";
+    }
+    if (document.getElementById("kpiVideoCache")) document.getElementById("kpiVideoCache").textContent = `${t.video_cache_mb ?? 0} MB`;
+    if (document.getElementById("kpiRecaps")) document.getElementById("kpiRecaps").textContent = `${t.recap_count ?? 0} 部`;
+    if (document.getElementById("kpiPhotos")) document.getElementById("kpiPhotos").textContent = `${(dm.photo_total ?? 0).toLocaleString()} 张`;
+    if (document.getElementById("kpiDisk")) document.getElementById("kpiDisk").textContent = `${dm.disk_used_gb ?? "-"} / ${dm.disk_total_gb ?? "-"}G`;
+    const note = document.getElementById("healthSummaryNote");
+    if (note) note.textContent = `VAAPI 硬解：${t.vaapi_enabled ? "已就绪 ✓" : "CPU 回退"} · 转码文件 ${t.video_cache_files ?? 0} 个 · 本地备份 ${r.health?.backup_count ?? "-"} 份`;
+  } catch {}
+};
+
+window.runAdminOps = async function(action) {
+  toast("正在执行运维操作...");
+  try {
+    const r = await fetchJson("/api/admin/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    toast(r.ok ? `操作完成：${action}` : (r.error || "执行失败 / 尚未配置"), !r.ok);
+    loadAdminHealthSummary();
+  } catch (e) { toast("执行失败: " + e.message, true); }
+};
+
+window.loadAdminAlerts = async function() {
+  const box = document.getElementById("adminAlertsList");
+  if (!box) return;
+  try {
+    const r = await fetchJson("/api/admin/alerts");
+    const list = (r && r.alerts) || [];
+    if (!list.length) { box.innerHTML = `<span style="color:var(--green)">✓ 当前无活动告警</span>`; return; }
+    box.innerHTML = list.map(a => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
+      <div><strong>${escHtml(a.title)}</strong><div class="svc-meta" style="margin:2px 0 0">${escHtml(a.message)}</div></div>
+      <button type="button" class="sm" onclick="dismissAdminAlert('${escHtml(a.id)}')">忽略</button>
+    </div>`).join("");
+  } catch { box.textContent = "加载失败"; }
+};
+
+window.dismissAdminAlert = async function(id) {
+  await fetchJson("/api/admin/alerts/dismiss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  loadAdminAlerts();
+  loadAdminHealthSummary();
+};
+
+window.loadAdminAutoRules = async function() {
+  const box = document.getElementById("adminAutoRulesList");
+  if (!box) return;
+  try {
+    const r = await fetchJson("/api/admin/auto-rules");
+    const list = (r && r.rules) || [];
+    if (!list.length) { box.innerHTML = `暂无自定义自动化规则。`; return; }
+    box.innerHTML = list.map(x => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
+      <div><strong>${escHtml(x.name)}</strong> <span class="badge ${x.enabled?"ok":"warn"}">${x.enabled?"启用":"停用"}</span>
+      <div class="svc-meta mono" style="margin:2px 0 0">IF ${escHtml(x.trigger_kind)} ${escHtml(x.entity_id || "")} (${x.threshold}) → ${escHtml(x.action_kind)}: ${escHtml(x.action_text || "")}</div></div>
+      <button type="button" class="sm danger" onclick="deleteAdminAutoRule('${escHtml(x.id)}')">删除</button>
+    </div>`).join("");
+  } catch { box.textContent = "加载失败"; }
+};
+
+window.saveAdminAutoRule = async function() {
+  const name = (document.getElementById("ar_name")?.value || "").trim();
+  if (!name) { toast("请输入规则名称", true); return; }
+  const r = await fetchJson("/api/admin/auto-rules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name,
+      enabled: true,
+      trigger_kind: document.getElementById("ar_trigger").value,
+      entity_id: (document.getElementById("ar_eid")?.value || "").trim(),
+      threshold: Number(document.getElementById("ar_thresh").value || 0),
+      action_kind: document.getElementById("ar_action").value,
+      action_text: (document.getElementById("ar_text")?.value || "").trim(),
+    }),
+  });
+  if (r.ok) {
+    document.getElementById("ar_name").value = "";
+    document.getElementById("ar_text").value = "";
+    toast("自动化规则已保存");
+    loadAdminAutoRules();
+  } else toast(r.error || "保存失败", true);
+};
+
+window.deleteAdminAutoRule = async function(id) {
+  await fetchJson("/api/admin/auto-rules/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  loadAdminAutoRules();
+};
+
+loadAdminHealthSummary();
+loadAdminHaosEntities();
+
+window.togglePw = function(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.type = el.type === "password" ? "text" : "password";
+};
 
 loadOverview();
 loadUpdateStatus();
