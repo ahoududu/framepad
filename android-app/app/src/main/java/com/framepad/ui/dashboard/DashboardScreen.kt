@@ -643,89 +643,162 @@ fun DashboardScreen(
             .padding(12.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          val splitLeft = state.config.frameSplitRatio.coerceIn(0.45f, 0.70f)
-          val splitRight = (1f - splitLeft).coerceAtLeast(0.30f)
+          var liveSplit by remember(state.config.frameSplitRatio) {
+            mutableFloatStateOf(state.config.frameSplitRatio.coerceIn(0.38f, 0.78f))
+          }
+          var draggingSplit by remember { mutableStateOf(false) }
           val frameOnRight = state.config.stackedFramePosition == StackedFramePosition.RIGHT
-          Row(
+          BoxWithConstraints(
             modifier = Modifier
               .weight(1f)
-              .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+              .fillMaxWidth()
           ) {
-            if (frameOnRight) {
-              StackedWidgetColumn(
-                state = state,
-                callbacks = widgetCallbacks,
+            val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val splitLeft = liveSplit.coerceIn(0.38f, 0.78f)
+            val splitRight = (1f - splitLeft).coerceAtLeast(0.22f)
+            val splitterHandle: @Composable () -> Unit = {
+              Box(
                 modifier = Modifier
-                  .weight(splitRight)
+                  .width(12.dp)
                   .fillMaxHeight()
-              )
-              PhotoFramePanel(
-                state = state,
-                isFloatingCanvas = false,
-                modifier = Modifier
-                  .weight(splitLeft)
-                  .fillMaxHeight(),
-                onDoubleTap = {
-                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                  onTogglePureFrame()
-                },
-                onFloatingCanvasTap = null,
-                onNextPhoto = onNextPhoto,
-                onPrevPhoto = onPrevPhoto,
-                onStepPhoto = onStepPhoto,
-                onClearPhotoFilter = { onSetPhotoFilter("") },
-                onFilterByLocation = { loc -> onSetPhotoFilter("loc:$loc") },
-                onPhotoLoadSuccess = onPhotoLoadSuccess,
-                onPhotoLoadError = onPhotoLoadError,
-                onTogglePause = onTogglePhotoPause,
-                onToggleVideoMute = onToggleVideoMute,
-                onToggleFavorite = onToggleFavoritePhoto,
-                onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
-                onOpenPhotoWall = { showPhotoGridWall = true },
-                onCycleTransition = onCyclePhotoTransition,
-                onCycleFrameStyle = onCyclePhotoFrameStyle,
-                onToggleBgm = onTogglePhotoBgm,
-                onClearPinnedPhoto = onClearPinnedPhoto,
-                onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
-              )
-            } else {
-              PhotoFramePanel(
-                state = state,
-                isFloatingCanvas = false,
-                modifier = Modifier
-                  .weight(splitLeft)
-                  .fillMaxHeight(),
-                onDoubleTap = {
-                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                  onTogglePureFrame()
-                },
-                onFloatingCanvasTap = null,
-                onNextPhoto = onNextPhoto,
-                onPrevPhoto = onPrevPhoto,
-                onStepPhoto = onStepPhoto,
-                onClearPhotoFilter = { onSetPhotoFilter("") },
-                onFilterByLocation = { loc -> onSetPhotoFilter("loc:$loc") },
-                onPhotoLoadSuccess = onPhotoLoadSuccess,
-                onPhotoLoadError = onPhotoLoadError,
-                onTogglePause = onTogglePhotoPause,
-                onToggleVideoMute = onToggleVideoMute,
-                onToggleFavorite = onToggleFavoritePhoto,
-                onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
-                onOpenPhotoWall = { showPhotoGridWall = true },
-                onCycleTransition = onCyclePhotoTransition,
-                onCycleFrameStyle = onCyclePhotoFrameStyle,
-                onToggleBgm = onTogglePhotoBgm,
-                onClearPinnedPhoto = onClearPinnedPhoto,
-                onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
-              )
-              StackedWidgetColumn(
-                state = state,
-                callbacks = widgetCallbacks,
-                modifier = Modifier
-                  .weight(splitRight)
-                  .fillMaxHeight()
-              )
+                  .pointerInput(frameOnRight, totalWidthPx, state.config.guestLockEnabled) {
+                    if (state.config.guestLockEnabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                      onDragStart = { draggingSplit = true },
+                      onDragEnd = {
+                        draggingSplit = false
+                        val saved = liveSplit.coerceIn(0.38f, 0.78f)
+                        onSaveConfig(state.config.copy(frameSplitRatio = saved))
+                      },
+                      onDragCancel = { draggingSplit = false },
+                      onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val delta = (if (frameOnRight) -dragAmount else dragAmount) / totalWidthPx
+                        liveSplit = (liveSplit + delta).coerceIn(0.38f, 0.78f)
+                      }
+                    )
+                  }
+                  .pointerInput(state.config.guestLockEnabled) {
+                    if (state.config.guestLockEnabled) return@pointerInput
+                    detectTapGestures(
+                      onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        liveSplit = 0.57f
+                        onSaveConfig(state.config.copy(frameSplitRatio = 0.57f))
+                      }
+                    )
+                  },
+                contentAlignment = Alignment.Center
+              ) {
+                Box(
+                  modifier = Modifier
+                    .width(if (draggingSplit) 4.dp else 3.dp)
+                    .height(if (draggingSplit) 84.dp else 48.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                      if (draggingSplit) AccentBlue else Color.White.copy(alpha = 0.22f)
+                    )
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxSize(),
+              horizontalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+              if (frameOnRight) {
+                StackedWidgetColumn(
+                  state = state,
+                  callbacks = widgetCallbacks,
+                  modifier = Modifier
+                    .weight(splitRight)
+                    .fillMaxHeight()
+                )
+                splitterHandle()
+                PhotoFramePanel(
+                  state = state,
+                  isFloatingCanvas = false,
+                  modifier = Modifier
+                    .weight(splitLeft)
+                    .fillMaxHeight(),
+                  onDoubleTap = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onTogglePureFrame()
+                  },
+                  onFloatingCanvasTap = null,
+                  onNextPhoto = onNextPhoto,
+                  onPrevPhoto = onPrevPhoto,
+                  onStepPhoto = onStepPhoto,
+                  onClearPhotoFilter = { onSetPhotoFilter("") },
+                  onFilterByLocation = { loc -> onSetPhotoFilter("loc:$loc") },
+                  onPhotoLoadSuccess = onPhotoLoadSuccess,
+                  onPhotoLoadError = onPhotoLoadError,
+                  onTogglePause = onTogglePhotoPause,
+                  onToggleVideoMute = onToggleVideoMute,
+                  onToggleFavorite = onToggleFavoritePhoto,
+                  onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
+                  onOpenPhotoWall = { showPhotoGridWall = true },
+                  onCycleTransition = onCyclePhotoTransition,
+                  onCycleFrameStyle = onCyclePhotoFrameStyle,
+                  onToggleBgm = onTogglePhotoBgm,
+                  onClearPinnedPhoto = onClearPinnedPhoto,
+                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
+                )
+              } else {
+                PhotoFramePanel(
+                  state = state,
+                  isFloatingCanvas = false,
+                  modifier = Modifier
+                    .weight(splitLeft)
+                    .fillMaxHeight(),
+                  onDoubleTap = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onTogglePureFrame()
+                  },
+                  onFloatingCanvasTap = null,
+                  onNextPhoto = onNextPhoto,
+                  onPrevPhoto = onPrevPhoto,
+                  onStepPhoto = onStepPhoto,
+                  onClearPhotoFilter = { onSetPhotoFilter("") },
+                  onFilterByLocation = { loc -> onSetPhotoFilter("loc:$loc") },
+                  onPhotoLoadSuccess = onPhotoLoadSuccess,
+                  onPhotoLoadError = onPhotoLoadError,
+                  onTogglePause = onTogglePhotoPause,
+                  onToggleVideoMute = onToggleVideoMute,
+                  onToggleFavorite = onToggleFavoritePhoto,
+                  onShowPhotoInfo = { detailTarget = DashboardDetailTarget.PHOTO },
+                  onOpenPhotoWall = { showPhotoGridWall = true },
+                  onCycleTransition = onCyclePhotoTransition,
+                  onCycleFrameStyle = onCyclePhotoFrameStyle,
+                  onToggleBgm = onTogglePhotoBgm,
+                  onClearPinnedPhoto = onClearPinnedPhoto,
+                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
+                )
+                splitterHandle()
+                StackedWidgetColumn(
+                  state = state,
+                  callbacks = widgetCallbacks,
+                  modifier = Modifier
+                    .weight(splitRight)
+                    .fillMaxHeight()
+                )
+              }
+            }
+            if (draggingSplit) {
+              val pct = (splitLeft * 100f).toInt()
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xE60F172A),
+                border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.65f)),
+                modifier = Modifier.align(Alignment.Center)
+              ) {
+                Text(
+                  text = "相册 $pct% · 组件 ${100 - pct}%",
+                  color = Color(0xFFE0F2FE),
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+              }
             }
           }
 

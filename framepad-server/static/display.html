@@ -156,7 +156,7 @@
   body.trans-kenburns .layer.active img { animation: kenburns 16s linear forwards; }
 
   #frameMeta {
-    position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 6;
+    position: absolute; left: 12px; right: 112px; bottom: 10px; z-index: 6;
     display: flex; justify-content: space-between; align-items: flex-end; gap: 8px;
     pointer-events: none;
     text-shadow: 0 1px 6px rgba(0,0,0,0.9);
@@ -169,9 +169,10 @@
   #nextCountdownBadge {
     position: absolute; right: 12px; bottom: 10px; z-index: 9;
     font-size: 11px; font-weight: 600; color: #e2e8f0;
-    background: rgba(10,16,31,0.72); border: 1px solid rgba(148,163,184,0.28);
+    background: rgba(10,16,31,0.78); border: 1px solid rgba(148,163,184,0.32);
     border-radius: 999px; padding: 2px 9px; pointer-events: none;
     font-variant-numeric: tabular-nums; backdrop-filter: blur(4px);
+    white-space: nowrap;
   }
   #pinBadge {
     position: absolute; top: 10px; left: 10px; z-index: 8; display: none;
@@ -1920,7 +1921,7 @@
         <div class="field"><label>布局模式 (layoutMode)</label><select id="sLayout"><option value="STACKED" ${cfg.layoutMode==='STACKED'?'selected':''}>STACKED 堆叠双栏</option><option value="FLOATING" ${cfg.layoutMode==='FLOATING'?'selected':''}>FLOATING 浮动全屏</option></select></div>
         <div class="field"><label>相框位置 (stackedFramePosition)</label><select id="sPos"><option value="LEFT" ${cfg.stackedFramePosition==='LEFT'?'selected':''}>左侧 LEFT</option><option value="RIGHT" ${cfg.stackedFramePosition==='RIGHT'?'selected':''}>右侧 RIGHT</option></select></div>
         <div class="field"><label>全局缩放 uiScale (0.55~1.35)</label><input id="sScale" type="number" step="0.05" min="0.55" max="1.35" value="${cfg.uiScale}"/></div>
-        <div class="field"><label>分栏比例 frameSplitRatio (0.45~0.70)</label><input id="sSplit" type="number" step="0.02" min="0.45" max="0.70" value="${cfg.frameSplitRatio}"/></div>
+        <div class="field"><label>分栏比例 frameSplitRatio (0.38~0.78，也可直接拖拽)</label><input id="sSplit" type="number" step="0.02" min="0.38" max="0.78" value="${cfg.frameSplitRatio}"/></div>
         <div class="field"><label>轮播间隔 photoIntervalSec (秒)</label><input id="sInt" type="number" min="5" max="300" value="${cfg.photoIntervalSec}"/></div>
         <div class="field"><label>相框样式 photoFrameStyle</label><select id="sFStyle">${['AMBIENT_BLUR','CLEAN_MATTE','POLAROID_CARD','CINEMA_LETTERBOX'].map(v => `<option ${cfg.photoFrameStyle===v?'selected':''}>${v}</option>`).join('')}</select></div>
         <div class="field"><label>过渡动画 photoTransitionStyle</label><select id="sTrans">${['CROSSFADE','KEN_BURNS_PAN','SLIDE_CLEAN','INSTANT'].map(v => `<option ${cfg.photoTransitionStyle===v?'selected':''}>${v}</option>`).join('')}</select></div>
@@ -1949,7 +1950,7 @@
     cfg.layoutMode = $('sLayout').value;
     cfg.stackedFramePosition = $('sPos').value;
     cfg.uiScale = Math.max(0.55, Math.min(1.35, parseFloat($('sScale').value) || 1));
-    cfg.frameSplitRatio = Math.max(0.45, Math.min(0.70, parseFloat($('sSplit').value) || 0.57));
+    cfg.frameSplitRatio = Math.max(0.38, Math.min(0.78, parseFloat($('sSplit').value) || 0.57));
     cfg.photoIntervalSec = Math.max(5, Math.min(300, parseInt($('sInt').value, 10) || 15));
     cfg.photoFrameStyle = $('sFStyle').value;
     cfg.photoTransitionStyle = $('sTrans').value;

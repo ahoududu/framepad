@@ -212,7 +212,7 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.batteryMaxPct] = maxBatt
       prefs[Keys.pollIntervalSec] = next.pollIntervalSec.coerceIn(2, 60)
       prefs[Keys.keepScreenOn] = next.keepScreenOn
-      prefs[Keys.frameSplitRatio] = next.frameSplitRatio.let { if (it.isFinite()) it.coerceIn(0.45f, 0.70f) else 0.57f }
+      prefs[Keys.frameSplitRatio] = next.frameSplitRatio.let { if (it.isFinite()) it.coerceIn(0.38f, 0.78f) else 0.57f }
       prefs[Keys.showCalendarCard] = next.showCalendarCard
       prefs[Keys.showPcCard] = next.showPcCard
       prefs[Keys.showPveCard] = next.showPveCard
@@ -347,7 +347,7 @@ class SettingsRepository(private val context: Context) {
       batteryMaxPct = (prefs[Keys.batteryMaxPct] ?: defaults.batteryMaxPct).coerceIn(20, 98),
       pollIntervalSec = (prefs[Keys.pollIntervalSec] ?: defaults.pollIntervalSec).coerceIn(2, 60),
       keepScreenOn = prefs[Keys.keepScreenOn] ?: defaults.keepScreenOn,
-      frameSplitRatio = (prefs[Keys.frameSplitRatio] ?: defaults.frameSplitRatio).let { if (it.isFinite()) it.coerceIn(0.45f, 0.70f) else 0.57f },
+      frameSplitRatio = (prefs[Keys.frameSplitRatio] ?: defaults.frameSplitRatio).let { if (it.isFinite()) it.coerceIn(0.38f, 0.78f) else 0.57f },
       showCalendarCard = prefs[Keys.showCalendarCard] ?: defaults.showCalendarCard,
       showPcCard = prefs[Keys.showPcCard] ?: defaults.showPcCard,
       showPveCard = prefs[Keys.showPveCard] ?: defaults.showPveCard,

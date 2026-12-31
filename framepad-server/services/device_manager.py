@@ -53,7 +53,7 @@ INT_RANGES = {
     "configRevision": (0, 9999999),
 }
 FLOAT_RANGES = {
-    "frameSplitRatio": (0.45, 0.70),
+    "frameSplitRatio": (0.38, 0.78),
     "floatingBgAlpha": (0.15, 0.80),
     "floatingCardScale": (0.80, 1.30),
     "uiScale": (0.55, 1.35),

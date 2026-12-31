@@ -823,23 +823,20 @@
   let _lastStickerId = '';
   let _lastSyncSeq = -1;
   function mountExtQuickLinks() {
-    if (document.getElementById('fpExtQuickBar')) return;
-    const dock = document.querySelector('#bottomDock, .bottom-dock, .dock');
-    const bar = document.createElement('div');
-    bar.id = 'fpExtQuickBar';
-    bar.style.cssText = 'position:fixed;top:10px;right:10px;z-index:60;display:flex;gap:6px;opacity:0.42;transition:opacity .2s;';
-    bar.onmouseenter = () => bar.style.opacity = '0.96';
-    bar.onmouseleave = () => bar.style.opacity = '0.42';
-    const mk = (href, txt) => {
-      const a = document.createElement('a');
-      a.href = api(href);
-      a.textContent = txt;
-      a.style.cssText = 'font-size:11px;color:#e2e8f0;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.3);padding:4px 9px;border-radius:999px;text-decoration:none;backdrop-filter:blur(6px);';
-      return a;
-    };
-    bar.appendChild(mk('/studio/', '✨ 扩展'));
-    bar.appendChild(mk('/remote/', '📱 遥控'));
-    if (dock || document.body) document.body.appendChild(bar);
+    if (document.getElementById('fpExtRemoteBtn')) return;
+    const dock = document.querySelector('#dock .dock-left, #dock .dock-right, #bottomDock, .bottom-dock, .dock');
+    const anchor = document.querySelector('#fpExtDockBtn') || document.querySelector('#dock .dock-right');
+    const a = document.createElement('a');
+    a.id = 'fpExtRemoteBtn';
+    a.href = api('/remote/');
+    a.textContent = '📱 遥控';
+    a.className = 'dock-btn';
+    a.style.cssText = 'text-decoration:none;display:inline-flex;align-items:center;gap:4px;';
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(a, anchor.nextSibling);
+    } else if (dock) {
+      dock.appendChild(a);
+    }
   }
   async function pollPresenceAndStickers() {
     try {
