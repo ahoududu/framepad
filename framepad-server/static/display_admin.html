@@ -397,5 +397,21 @@
   setInterval(load, 15000);
 })();
 </script>
+<script>
+if (window.self !== window.top) {
+  document.documentElement.classList.add('embedded');
+  const st = document.createElement('style');
+  st.textContent = 'html,body{overflow:hidden!important}body{padding:12px!important}header{display:none!important}';
+  document.head.appendChild(st);
+  const sendH = () => {
+    const h = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
+    window.parent.postMessage({ type: 'fp-iframe-height', h }, '*');
+  };
+  window.addEventListener('load', sendH);
+  window.addEventListener('resize', sendH);
+  new MutationObserver(sendH).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(sendH, 800);
+}
+</script>
 </body>
 </html>

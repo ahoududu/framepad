@@ -187,7 +187,7 @@
     background: #060a12; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
     overflow: auto; max-height: 440px; font-size: 12px; line-height: 1.5; color: #cbd5e1;
   }
-  #tab-debug pre { height: calc(100vh - 205px); min-height: 420px; max-height: none; }
+  #tab-debug pre { height: calc(100vh - 236px); min-height: 360px; max-height: none; margin: 0; }
   .toast {
     position: fixed; right: 22px; bottom: 22px; z-index: 60; padding: 11px 16px;
     border-radius: 11px; background: #0f172a; border: 1px solid var(--accent); color: var(--text);
@@ -525,7 +525,7 @@
         </div>
       </div>
     </div>
-    <iframe id="wdIframe" style="width:100%;height:calc(100vh - 190px);min-height:760px;border:1px solid var(--border);border-radius:12px;background:#0b0e14" loading="lazy"></iframe>
+    <iframe id="wdIframe" style="width:100%;min-height:560px;border:1px solid var(--border);border-radius:12px;background:#0b0e14;display:block;overflow:hidden" scrolling="no" loading="lazy"></iframe>
   </section>
 
   <section id="tab-floorplan" class="hidden">
@@ -1015,6 +1015,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); loadAdminAlerts(); loadAdminAutoRules(); }
     if (btn.dataset.tab === "system") { loadUpdateStatus(); loadMirrorStatus(); loadAlertsSecurity(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
+    document.querySelector("main").style.paddingBottom = (btn.dataset.tab === "debug") ? "14px" : "48px";
   };
 });
 
