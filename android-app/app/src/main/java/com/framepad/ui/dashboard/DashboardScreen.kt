@@ -151,6 +151,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -1562,17 +1563,24 @@ private fun PhotoFramePanel(
           val targetScale = if (state.config.photoScaleMode == PhotoScaleMode.CROP) Scale.FILL else Scale.FIT
           listOf(1, 2, 3, items.size - 1).distinct().forEach { offset ->
             val preloadItem = items[(state.photoIndex + offset) % items.size]
-            if (preloadItem.mediaType == MediaType.IMAGE) {
+            val prefW = if (state.config.photoUseTranscodedVideos) 1280 else 2048
+            val rawPreloadUrl = if (preloadItem.mediaType == MediaType.VIDEO) preloadItem.thumbUrl else preloadItem.url
+            val sizedPreloadUrl = if (rawPreloadUrl.contains("/thumb/")) {
+              rawPreloadUrl + (if (rawPreloadUrl.contains("?")) "&" else "?") + "w=$prefW"
+            } else rawPreloadUrl
+            if (sizedPreloadUrl.isNotBlank()) {
               val req = ImageRequest.Builder(preloadCtx)
-                .data(preloadItem.url)
-                .diskCacheKey(preloadItem.url)
+                .data(sizedPreloadUrl)
+                .diskCacheKey(sizedPreloadUrl)
                 .apply { preloadItem.headers.forEach { (k, v) -> addHeader(k, v) } }
-                .size(1920, 1200)
+                .size(if (state.config.photoUseTranscodedVideos) 1280 else 1920, if (state.config.photoUseTranscodedVideos) 800 else 1200)
                 .scale(targetScale)
                 .listener(onSuccess = { _, result ->
-                  val dw = result.drawable.intrinsicWidth
-                  val dh = result.drawable.intrinsicHeight
-                  if (dw > 0 && dh > 0) knownPortraitMap[preloadItem.url] = dh > dw
+                  if (preloadItem.mediaType == MediaType.IMAGE) {
+                    val dw = result.drawable.intrinsicWidth
+                    val dh = result.drawable.intrinsicHeight
+                    if (dw > 0 && dh > 0) knownPortraitMap[preloadItem.url] = dh > dw
+                  }
                 })
                 .build()
               loader.enqueue(req)
@@ -1627,8 +1635,22 @@ private fun PhotoFramePanel(
               }
           ) {
             if (photo.mediaType == MediaType.VIDEO) {
+              val useTx = state.config.photoUseTranscodedVideos && photo.transcodeUrl.isNotBlank() && !failedTranscodeUrls.contains(photo.transcodeUrl)
+              val txUrl = if (useTx) {
+                val txH = state.config.photoTranscodeMaxHeight.coerceIn(480, 1080)
+                val txT = state.config.photoVideoMaxSec.coerceIn(0, 300)
+                photo.transcodeUrl
+                  .replace(Regex("([?&])h=\\d+"), "$1h=$txH")
+                  .replace(Regex("([?&])t=\\d+"), "$1t=$txT")
+              } else ""
+              val sizedPoster = if (photo.thumbUrl.contains("/thumb/")) {
+                val pw = if (state.config.photoUseTranscodedVideos) 1280 else 2048
+                photo.thumbUrl + (if (photo.thumbUrl.contains("?")) "&" else "?") + "w=$pw"
+              } else photo.thumbUrl
               VideoMediaPlayer(
-                url = photo.url,
+                url = if (useTx) txUrl else photo.url,
+                fallbackUrl = if (useTx) photo.url else "",
+                posterUrl = sizedPoster,
                 headers = photo.headers,
                 scaleMode = state.config.photoScaleMode,
                 paused = state.isPhotoEffectivelyPaused || photo.url != current.url,
@@ -2268,6 +2290,9 @@ private fun PhotoFramePanel(
             if (current != null && isVideoWithDuration) {
               val dispPos = if (isScrubbingVideo) scrubPosMs else videoProgress.first
               val durMs = videoProgress.second.coerceAtLeast(1L)
+              val maxCapMs = if (state.config.photoVideoMaxSec > 0) state.config.photoVideoMaxSec.coerceIn(10, 300) * 1000L else durMs
+              val effectiveSwitchMs = minOf(durMs, maxCapMs).coerceAtLeast(1L)
+              val remainSec = ((effectiveSwitchMs - dispPos + 999L) / 1000L).coerceAtLeast(0L)
               val sliderVal = (dispPos.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2296,18 +2321,18 @@ private fun PhotoFramePanel(
                   modifier = Modifier.weight(1f).height(22.dp)
                 )
                 Text(
-                  text = formatDurationMs(durMs),
+                  text = "${formatDurationMs(durMs)} · 切换 ${remainSec}s",
                   color = Color(0xFFCBD5E1),
-                  fontSize = 10.sp
+                  fontSize = 10.sp,
+                  maxLines = 1,
+                  softWrap = false
                 )
               }
             } else if (current != null && state.photoLibrary.items.size > 1) {
-              val progress = (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
-              LinearProgressIndicator(
-                progress = { progress },
-                color = if (state.isPhotoEffectivelyPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
-                trackColor = Color(0x33FFFFFF),
-                modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+              SlideCountdownBar(
+                itemKey = "${current.url}|${state.photoIndex}",
+                intervalSec = state.config.photoIntervalSec,
+                paused = state.isPhotoEffectivelyPaused
               )
             }
           }
@@ -2358,6 +2383,9 @@ private fun PhotoFramePanel(
           if (current != null && isVideoWithDuration) {
             val dispPos = if (isScrubbingVideo) scrubPosMs else videoProgress.first
             val durMs = videoProgress.second.coerceAtLeast(1L)
+            val maxCapMs = if (state.config.photoVideoMaxSec > 0) state.config.photoVideoMaxSec.coerceIn(10, 300) * 1000L else durMs
+            val effectiveSwitchMs = minOf(durMs, maxCapMs).coerceAtLeast(1L)
+            val remainSec = ((effectiveSwitchMs - dispPos + 999L) / 1000L).coerceAtLeast(0L)
             val sliderVal = (dispPos.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -2380,20 +2408,63 @@ private fun PhotoFramePanel(
                 },
                 modifier = Modifier.weight(1f).height(22.dp)
               )
-              Text(formatDurationMs(durMs), color = Color(0xFFCBD5E1), fontSize = 10.sp)
+              Text("${formatDurationMs(durMs)} · 切换 ${remainSec}s", color = Color(0xFFCBD5E1), fontSize = 10.sp, maxLines = 1, softWrap = false)
             }
           } else if (current != null && state.photoLibrary.items.size > 1) {
-            val progress = (state.photoIndex + 1).toFloat() / state.photoLibrary.items.size.toFloat()
-            LinearProgressIndicator(
-              progress = { progress },
-              color = if (state.isPhotoEffectivelyPaused) AccentAmber else AccentBlue.copy(alpha = 0.7f),
-              trackColor = Color(0x33FFFFFF),
-              modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp))
+            SlideCountdownBar(
+              itemKey = "${current.url}|${state.photoIndex}",
+              intervalSec = state.config.photoIntervalSec,
+              paused = state.isPhotoEffectivelyPaused
             )
           }
         }
       }
     }
+  }
+}
+
+private val failedTranscodeUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+@Composable
+private fun SlideCountdownBar(
+  itemKey: String,
+  intervalSec: Int,
+  paused: Boolean,
+  modifier: Modifier = Modifier
+) {
+  val totalMs = intervalSec.coerceIn(5, 300) * 1000L
+  var elapsedMs by remember(itemKey, totalMs) { mutableLongStateOf(0L) }
+  LaunchedEffect(itemKey, totalMs, paused) {
+    if (paused) return@LaunchedEffect
+    var lastTick = android.os.SystemClock.elapsedRealtime()
+    while (elapsedMs < totalMs) {
+      delay(200L)
+      val now = android.os.SystemClock.elapsedRealtime()
+      elapsedMs = (elapsedMs + (now - lastTick)).coerceAtMost(totalMs)
+      lastTick = now
+    }
+  }
+  val progress = (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+  val remainSec = ((totalMs - elapsedMs + 999L) / 1000L).coerceAtLeast(0L)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier.fillMaxWidth()
+  ) {
+    LinearProgressIndicator(
+      progress = { progress },
+      color = if (paused) AccentAmber else AccentBlue,
+      trackColor = Color(0x38FFFFFF),
+      modifier = Modifier.weight(1f).height(3.5.dp).clip(RoundedCornerShape(2.dp))
+    )
+    Text(
+      text = if (paused) "已暂停" else "下一张 ${remainSec}s",
+      color = if (paused) AccentAmber else Color(0xFFE2E8F0),
+      fontSize = 10.sp,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      softWrap = false
+    )
   }
 }
 
@@ -2407,6 +2478,8 @@ private fun VideoMediaPlayer(
   muted: Boolean,
   loop: Boolean = false,
   isMotionOverlay: Boolean = false,
+  fallbackUrl: String = "",
+  posterUrl: String = "",
   seekRequest: Pair<Int, Long>? = null,
   onPrepared: () -> Unit,
   onProgress: (Long, Long) -> Unit,
@@ -2423,14 +2496,17 @@ private fun VideoMediaPlayer(
   val latestMuted by rememberUpdatedState(muted)
   val latestLoop by rememberUpdatedState(loop)
   val latestScale by rememberUpdatedState(scaleMode)
+  val latestFallbackUrl by rememberUpdatedState(fallbackUrl)
 
-  var buffering by remember(url) { mutableStateOf(true) }
-  var textureRef by remember(url) { mutableStateOf<TextureView?>(null) }
-  var videoSize by remember(url) { mutableStateOf(0 to 0) }
-  var isPrepared by remember(url) { mutableStateOf(false) }
-  var slotABitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-  var slotBBitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-  var showSlotA by remember(url) { mutableStateOf(true) }
+  var activeUrl by remember(url, fallbackUrl) { mutableStateOf(url) }
+  var usedFallback by remember(url, fallbackUrl) { mutableStateOf(false) }
+  var buffering by remember(activeUrl) { mutableStateOf(true) }
+  var textureRef by remember(activeUrl) { mutableStateOf<TextureView?>(null) }
+  var videoSize by remember(activeUrl) { mutableStateOf(0 to 0) }
+  var isPrepared by remember(activeUrl) { mutableStateOf(false) }
+  var slotABitmap by remember(activeUrl) { mutableStateOf<ImageBitmap?>(null) }
+  var slotBBitmap by remember(activeUrl) { mutableStateOf<ImageBitmap?>(null) }
+  var showSlotA by remember(activeUrl) { mutableStateOf(true) }
   val blendAlpha by animateFloatAsState(
     targetValue = if (showSlotA) 1f else 0f,
     animationSpec = tween(durationMillis = 420),
@@ -2461,7 +2537,7 @@ private fun VideoMediaPlayer(
     tv.setTransform(matrix)
   }
 
-  val exoPlayer = remember(url, headers) {
+  val exoPlayer = remember(activeUrl, headers) {
     val httpFactory = DefaultHttpDataSource.Factory()
       .setAllowCrossProtocolRedirects(true)
       .apply {
@@ -2474,12 +2550,12 @@ private fun VideoMediaPlayer(
         repeatMode = if (latestLoop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         volume = if (latestMuted) 0f else 1f
         playWhenReady = !latestPaused
-        setMediaItem(ExoMediaItem.fromUri(Uri.parse(url)))
+        setMediaItem(ExoMediaItem.fromUri(Uri.parse(activeUrl)))
         prepare()
       }
   }
 
-  DisposableEffect(url, exoPlayer) {
+  DisposableEffect(activeUrl, exoPlayer) {
     val listener = object : Player.Listener {
       override fun onPlaybackStateChanged(playbackState: Int) {
         when (playbackState) {
@@ -2502,8 +2578,16 @@ private fun VideoMediaPlayer(
       }
 
       override fun onPlayerError(error: PlaybackException) {
-        buffering = false
-        latestOnError()
+        if (!usedFallback && latestFallbackUrl.isNotBlank() && activeUrl != latestFallbackUrl) {
+          if (failedTranscodeUrls.size > 120) failedTranscodeUrls.clear()
+          failedTranscodeUrls.add(activeUrl.substringBefore("?").ifBlank { activeUrl })
+          failedTranscodeUrls.add(url)
+          usedFallback = true
+          activeUrl = latestFallbackUrl
+        } else {
+          buffering = false
+          latestOnError()
+        }
       }
     }
     exoPlayer.addListener(listener)
@@ -2566,12 +2650,17 @@ private fun VideoMediaPlayer(
     if (dur > 0L) latestOnProgress(targetMs, dur)
   }
 
-  LaunchedEffect(url, buffering) {
+  LaunchedEffect(activeUrl, buffering) {
     if (buffering) {
       delay(16_000L)
       if (buffering && !isPrepared) {
-        buffering = false
-        latestOnError()
+        if (!usedFallback && latestFallbackUrl.isNotBlank() && activeUrl != latestFallbackUrl) {
+          usedFallback = true
+          activeUrl = latestFallbackUrl
+        } else {
+          buffering = false
+          latestOnError()
+        }
       }
     }
   }
@@ -2636,26 +2725,46 @@ private fun VideoMediaPlayer(
       Modifier.fillMaxSize()
     }
 
-    AndroidView(
-      factory = { context ->
-        TextureView(context).apply {
-          isOpaque = !isMotionOverlay
-          textureRef = this
-          exoPlayer.setVideoTextureView(this)
-        }
-      },
-      update = { tv ->
-        textureRef = tv
-        if (videoSize.first > 0 && videoSize.second > 0) {
-          updateTransform(tv, videoSize.first, videoSize.second, scaleMode)
-        }
-      },
-      modifier = videoModifier
-    )
+    key(activeUrl) {
+      AndroidView(
+        factory = { context ->
+          TextureView(context).apply {
+            isOpaque = !isMotionOverlay
+            textureRef = this
+            exoPlayer.setVideoTextureView(this)
+          }
+        },
+        update = { tv ->
+          textureRef = tv
+          if (videoSize.first > 0 && videoSize.second > 0) {
+            updateTransform(tv, videoSize.first, videoSize.second, scaleMode)
+          }
+        },
+        modifier = videoModifier
+      )
+    }
 
     if (buffering && !isMotionOverlay) {
+      if (posterUrl.isNotBlank()) {
+        val posterReq = remember(posterUrl, headers) {
+          ImageRequest.Builder(ctx)
+            .data(posterUrl)
+            .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+            .crossfade(true)
+            .build()
+        }
+        AsyncImage(
+          model = posterReq,
+          contentDescription = null,
+          contentScale = if (scaleMode == PhotoScaleMode.CROP) ContentScale.Crop else ContentScale.Fit,
+          modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.85f }
+        )
+      }
       Column(
-        modifier = Modifier.align(Alignment.Center),
+        modifier = Modifier
+          .align(Alignment.Center)
+          .background(Color(0x66000000), RoundedCornerShape(12.dp))
+          .padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
@@ -2666,7 +2775,11 @@ private fun VideoMediaPlayer(
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           Icon(Icons.Outlined.Videocam, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(14.dp))
-          Text("视频缓冲中...", color = TextPrimary, fontSize = 11.sp)
+          Text(
+            if (fallbackUrl.isNotBlank() && !usedFallback) "VAAPI 转码缓冲中..." else "视频缓冲中...",
+            color = TextPrimary,
+            fontSize = 11.sp
+          )
         }
       }
     }

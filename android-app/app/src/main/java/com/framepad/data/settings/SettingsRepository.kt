@@ -42,6 +42,9 @@ class SettingsRepository(private val context: Context) {
     val photoIncludeVideos = booleanPreferencesKey("photo_include_videos")
     val photoVideoMuted = booleanPreferencesKey("photo_video_muted")
     val photoVideoMaxSec = intPreferencesKey("photo_video_max_sec")
+    val photoUseTranscodedVideos = booleanPreferencesKey("photo_use_transcoded_videos")
+    val photoTranscodeMaxHeight = intPreferencesKey("photo_transcode_max_height")
+    val preferServerHubCache = booleanPreferencesKey("prefer_server_hub_cache")
     val photoHiddenUrlsJson = stringPreferencesKey("photo_hidden_urls_json")
     val photoFavoritesJson = stringPreferencesKey("photo_favorites_json")
     val photoFilterText = stringPreferencesKey("photo_filter_text")
@@ -155,6 +158,9 @@ class SettingsRepository(private val context: Context) {
       prefs[Keys.photoIncludeVideos] = next.photoIncludeVideos
       prefs[Keys.photoVideoMuted] = next.photoVideoMuted
       prefs[Keys.photoVideoMaxSec] = next.photoVideoMaxSec.coerceIn(0, 300)
+      prefs[Keys.photoUseTranscodedVideos] = next.photoUseTranscodedVideos
+      prefs[Keys.photoTranscodeMaxHeight] = next.photoTranscodeMaxHeight.coerceIn(480, 1080)
+      prefs[Keys.preferServerHubCache] = next.preferServerHubCache
       prefs[Keys.photoHiddenUrlsJson] = next.photoHiddenUrlsJson
       prefs[Keys.photoFavoritesJson] = next.photoFavoritesJson
       prefs[Keys.photoFilterText] = next.photoFilterText.trim()
@@ -288,6 +294,9 @@ class SettingsRepository(private val context: Context) {
       photoIncludeVideos = prefs[Keys.photoIncludeVideos] ?: defaults.photoIncludeVideos,
       photoVideoMuted = prefs[Keys.photoVideoMuted] ?: defaults.photoVideoMuted,
       photoVideoMaxSec = (prefs[Keys.photoVideoMaxSec] ?: defaults.photoVideoMaxSec).coerceIn(0, 300),
+      photoUseTranscodedVideos = prefs[Keys.photoUseTranscodedVideos] ?: defaults.photoUseTranscodedVideos,
+      photoTranscodeMaxHeight = (prefs[Keys.photoTranscodeMaxHeight] ?: defaults.photoTranscodeMaxHeight).coerceIn(480, 1080),
+      preferServerHubCache = prefs[Keys.preferServerHubCache] ?: defaults.preferServerHubCache,
       photoHiddenUrlsJson = prefs[Keys.photoHiddenUrlsJson] ?: defaults.photoHiddenUrlsJson,
       photoFavoritesJson = prefs[Keys.photoFavoritesJson] ?: defaults.photoFavoritesJson,
       photoFilterText = prefs[Keys.photoFilterText] ?: defaults.photoFilterText,

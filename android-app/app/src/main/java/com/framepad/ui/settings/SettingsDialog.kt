@@ -147,6 +147,9 @@ fun SettingsDialog(
   var photoIncludeVideos by remember(formConfig) { mutableStateOf(config.photoIncludeVideos) }
   var photoVideoMuted by remember(formConfig) { mutableStateOf(config.photoVideoMuted) }
   var photoVideoMaxSec by remember(formConfig) { mutableStateOf(config.photoVideoMaxSec.toString()) }
+  var photoUseTranscodedVideos by remember(formConfig) { mutableStateOf(config.photoUseTranscodedVideos) }
+  var photoTranscodeMaxHeight by remember(formConfig) { mutableStateOf(config.photoTranscodeMaxHeight.toString()) }
+  var preferServerHubCache by remember(formConfig) { mutableStateOf(config.preferServerHubCache) }
   var photoFilterText by remember(formConfig) { mutableStateOf(config.photoFilterText) }
   var photoAutoCollage by remember(formConfig) { mutableStateOf(config.photoAutoCollage) }
   var photoPlayMotion by remember(formConfig) { mutableStateOf(config.photoPlayMotion) }
@@ -341,6 +344,9 @@ fun SettingsDialog(
                   photoIncludeVideos = photoIncludeVideos,
                   photoVideoMuted = photoVideoMuted,
                   photoVideoMaxSec = (photoVideoMaxSec.toIntOrNull() ?: 30).coerceIn(0, 300),
+                  photoUseTranscodedVideos = photoUseTranscodedVideos,
+                  photoTranscodeMaxHeight = (photoTranscodeMaxHeight.toIntOrNull() ?: 720).coerceIn(480, 1080),
+                  preferServerHubCache = preferServerHubCache,
                   photoFilterText = photoFilterText.trim(),
                   photoAutoCollage = photoAutoCollage,
                   photoPlayMotion = photoPlayMotion,
@@ -547,6 +553,27 @@ fun SettingsDialog(
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = photoVideoMuted, onCheckedChange = { photoVideoMuted = it })
                 Text("视频默认静音轮播（可在相框随时开启声音）", fontSize = 12.sp)
+              }
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Checkbox(checked = photoUseTranscodedVideos, onCheckedChange = { photoUseTranscodedVideos = it })
+                Text("视频走服务端 VAAPI 转码流（推荐老平板，失败自动回退原片）", fontSize = 12.sp, modifier = Modifier.weight(1f))
+              }
+              if (photoUseTranscodedVideos) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text("转码档位：", fontSize = 12.sp)
+                  listOf(480, 720, 1080).forEach { h ->
+                    val sel = (photoTranscodeMaxHeight.toIntOrNull() ?: 720) == h
+                    FilterChip(
+                      selected = sel,
+                      onClick = { photoTranscodeMaxHeight = h.toString() },
+                      label = { Text("${h}p", fontSize = 11.sp) }
+                    )
+                  }
+                }
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = preferServerHubCache, onCheckedChange = { preferServerHubCache = it })
+                Text("优先使用 10.1.1.31 聚合缓存（多平板省电省连接）", fontSize = 12.sp)
               }
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = photoAutoCollage, onCheckedChange = { photoAutoCollage = it })

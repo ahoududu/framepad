@@ -802,6 +802,7 @@ class PhotoSourceClient(
     val rel: String = "",
     val url: String = "",
     val thumbUrl: String = "",
+    val transcodeUrl: String = "",
     val title: String = "",
     val subtitle: String = "",
     val mediaType: String = "IMAGE",
@@ -843,6 +844,7 @@ class PhotoSourceClient(
         isFavorite = isFavorite,
         burstGroup = burstGroup,
         thumbUrl = thumbUrl,
+        transcodeUrl = transcodeUrl,
         relPath = rel
       )
     }

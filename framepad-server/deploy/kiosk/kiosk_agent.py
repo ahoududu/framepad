@@ -11,7 +11,7 @@ import urllib.request
 
 SERVER_BASE = os.environ.get("FRAMEPAD_SERVER_BASE", "http://10.1.1.31:61209").rstrip("/")
 CLIENT_ID = os.environ.get("FRAMEPAD_CLIENT_ID", "onecloud-1").strip()
-AGENT_VERSION = "0.5.19"
+AGENT_VERSION = "0.5.21"
 XORG_CONF = "/etc/X11/xorg.conf.d/20-framepad-display.conf"
 ENV_FILE = "/etc/framepad-kiosk.env"
 START_SH = "/opt/framepad-kiosk/start-kiosk.sh"

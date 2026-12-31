@@ -31,12 +31,18 @@
   }
   #app {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 390px;
+    grid-template-columns: minmax(0, 1fr) 8px var(--side-w, 390px);
     width: 100%; height: 100%;
     background: var(--bg);
   }
-  body.hide-side #app { grid-template-columns: minmax(0, 1fr) 0px; }
-  body.hide-side #sidebar { display: none; }
+  #liteSplit {
+    cursor: col-resize; touch-action: none; display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.03);
+  }
+  #liteSplit::after { content: ''; width: 2px; height: 42px; border-radius: 99px; background: rgba(255,255,255,0.18); }
+  #liteSplit:hover::after, #liteSplit.dragging::after { width: 3px; height: 76px; background: var(--accent); }
+  body.hide-side #app { grid-template-columns: minmax(0, 1fr) 0px 0px; }
+  body.hide-side #sidebar, body.hide-side #liteSplit { display: none; }
 
   /* Left photo stage */
   #stage {
@@ -87,11 +93,15 @@
     background: rgba(37, 99, 235, 0.88); color: #fff; font-size: 14px;
   }
   #pinTip.show { display: block; }
-  #progress {
-    position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 6;
-    background: rgba(255,255,255,0.1);
+  #progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; z-index: 6; background: rgba(255,255,255,0.14); }
+  #progressFill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), #34d399); transition: width .25s linear; }
+  #progressFill.paused { background: #f59e0b; }
+  #nextCd {
+    position: absolute; right: 12px; bottom: 10px; z-index: 7;
+    font-size: 11px; font-weight: 600; color: #e2e8f0;
+    background: rgba(10,16,31,0.72); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 999px; padding: 2px 9px; font-variant-numeric: tabular-nums;
   }
-  #progressFill { height: 100%; width: 0%; background: var(--accent); }
   #pauseTag {
     position: absolute; top: 18px; right: 18px; z-index: 6; display: none;
     padding: 5px 12px; border-radius: 999px; font-size: 13px;
@@ -326,8 +336,11 @@
         <div id="metaCap"></div>
         <div id="metaSub"></div>
       </div>
+      <div id="nextCd">--</div>
       <div id="progress"><div id="progressFill"></div></div>
     </main>
+
+    <div id="liteSplit" title="拖拽调整相册与侧栏宽度（双击恢复）"></div>
 
     <aside id="sidebar">
       <section class="card" id="clockCard">
@@ -783,7 +796,8 @@
     // Preload next
     if (cursor + 1 < queue.length) {
       const n = queue[cursor + 1];
-      preloadImg.src = mediaUrl(n.thumbUrl || n.url);
+      const nu = mediaUrl(n.thumbUrl || n.url);
+      preloadImg.src = nu.includes('/thumb/') ? (nu + (nu.includes('?') ? '&' : '?') + 'w=720') : nu;
     }
     restartTimer();
   }
@@ -791,15 +805,21 @@
   function restartTimer() {
     clearTimeout(slideTimer);
     clearInterval(progressTick);
-    $('progressFill').style.width = '0%';
+    const fill = $('progressFill');
+    const cd = $('nextCd');
+    if (fill) { fill.style.width = '0%'; fill.classList.toggle('paused', !playing); }
+    if (cd) cd.textContent = playing ? `${Math.ceil(INTERVAL_MS / 1000)}s` : '已暂停';
     if (!playing) return;
     startedAt = Date.now();
     slideTimer = setTimeout(next, INTERVAL_MS);
     progressTick = setInterval(() => {
       if (!playing || $('blackout').classList.contains('show')) return;
-      const pct = Math.min(100, ((Date.now() - startedAt) / INTERVAL_MS) * 100);
-      $('progressFill').style.width = pct.toFixed(1) + '%';
-    }, 500);
+      const elapsed = Date.now() - startedAt;
+      const pct = Math.min(100, (elapsed / INTERVAL_MS) * 100);
+      const rem = Math.max(0, Math.ceil((INTERVAL_MS - elapsed) / 1000));
+      if (fill) fill.style.width = pct.toFixed(1) + '%';
+      if (cd) cd.textContent = `下一张 ${rem}s`;
+    }, 250);
   }
 
   async function next() {
@@ -965,6 +985,28 @@
       }
     } catch {}
   }
+  // Drag-to-resize sidebar width
+  (function() {
+    const h = document.getElementById('liteSplit');
+    if (!h) return;
+    const saved = parseInt(localStorage.getItem('fp_lite_side_w') || '0', 10);
+    if (saved >= 260 && saved <= 640) document.documentElement.style.setProperty('--side-w', saved + 'px');
+    let drag = false, curW = saved || 390;
+    const move = x => {
+      curW = Math.max(260, Math.min(Math.round(window.innerWidth * 0.52), Math.round(window.innerWidth - x)));
+      document.documentElement.style.setProperty('--side-w', curW + 'px');
+    };
+    const end = () => {
+      if (!drag) return;
+      drag = false; h.classList.remove('dragging');
+      try { localStorage.setItem('fp_lite_side_w', String(curW)); } catch {}
+    };
+    h.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); drag = true; h.classList.add('dragging'); h.setPointerCapture?.(e.pointerId); move(e.clientX); });
+    h.addEventListener('pointermove', e => { if (drag) { e.preventDefault(); move(e.clientX); } });
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+    h.addEventListener('dblclick', e => { e.stopPropagation(); curW = 390; document.documentElement.style.setProperty('--side-w', '390px'); try { localStorage.removeItem('fp_lite_side_w'); } catch {} });
+  })();
+
   _pollLiteExtras();
   setInterval(_pollLiteExtras, 60000);
 })();

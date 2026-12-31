@@ -55,6 +55,7 @@ data class PhotoItem(
   val isFavorite: Boolean = false,
   val burstGroup: String = "",
   val thumbUrl: String = "",
+  val transcodeUrl: String = "",
   val relPath: String = ""
 )
 

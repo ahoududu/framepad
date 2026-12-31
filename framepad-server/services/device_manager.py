@@ -31,6 +31,7 @@ INT_RANGES = {
     "pcPort": (1, 65535),
     "photoIntervalSec": (5, 300),
     "photoVideoMaxSec": (0, 300),
+    "photoTranscodeMaxHeight": (480, 1080),
     "photoOnThisDayWindowDays": (0, 15),
     "photoBgmVolumePct": (0, 100),
     "dayStartHour": (5, 11),
@@ -69,6 +70,7 @@ ENUM_SETS = {
 }
 BOOL_KEYS = {
     "pcAutoDiscover", "pveTrustSelfSigned", "photoIncludeVideos", "photoVideoMuted",
+    "photoUseTranscodedVideos", "preferServerHubCache",
     "photoAutoCollage", "photoPlayMotion", "photoAmbientPalette", "photoFilterNonScenic",
     "photoCollapseBursts", "photoGuestSafeMode", "photoPauseWhenUnoccupied",
     "photoWelcomeOnThisDay", "photoBgmEnabled", "photoSyncServerState", "haosProactiveAlerts",

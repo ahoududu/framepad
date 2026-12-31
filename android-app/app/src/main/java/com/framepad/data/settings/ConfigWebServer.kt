@@ -187,6 +187,8 @@ class ConfigWebServer(
           photoIncludeVideos = params["photoIncludeVideos"] == "on",
           photoVideoMuted = params["photoVideoMuted"] == "on",
           photoVideoMaxSec = params["photoVideoMaxSec"]?.toIntOrNull() ?: cur.photoVideoMaxSec,
+          photoUseTranscodedVideos = params["photoUseTranscodedVideos"] == "on",
+          photoTranscodeMaxHeight = (params["photoTranscodeMaxHeight"]?.toIntOrNull() ?: cur.photoTranscodeMaxHeight).coerceIn(480, 1080),
           photoFilterText = params["photoFilterText"] ?: cur.photoFilterText,
           photoAutoCollage = params["photoAutoCollage"] == "on",
           photoPlayMotion = params["photoPlayMotion"] == "on",
@@ -466,6 +468,7 @@ class ConfigWebServer(
       buildDatalist("dl_ctl", HaosPickerCategory.CONTROLLABLE)
     val vidChecked = if (cfg.photoIncludeVideos) "checked" else ""
     val vidMuteChecked = if (cfg.photoVideoMuted) "checked" else ""
+    val vidTranscodeChecked = if (cfg.photoUseTranscodedVideos) "checked" else ""
     val collageChecked = if (cfg.photoAutoCollage) "checked" else ""
     val motionChecked = if (cfg.photoPlayMotion) "checked" else ""
     val alertsChecked = if (cfg.haosProactiveAlerts) "checked" else ""
@@ -530,6 +533,8 @@ class ConfigWebServer(
           <div><label>视频单段上限（秒，0=播完）</label><input type='number' name='photoVideoMaxSec' value='${cfg.photoVideoMaxSec}'></div></div>
           <label><input type='checkbox' name='photoIncludeVideos' $vidChecked> 启用相框视频混播</label>
           <label><input type='checkbox' name='photoVideoMuted' $vidMuteChecked> 视频默认静音播放</label>
+          <label><input type='checkbox' name='photoUseTranscodedVideos' $vidTranscodeChecked> 视频优先走服务端 VAAPI 转码流（老平板更流畅）</label>
+          <label>转码视频最大高度（480 / 720 / 1080）</label><input type='number' name='photoTranscodeMaxHeight' value='${cfg.photoTranscodeMaxHeight}'>
           <label><input type='checkbox' name='photoAutoCollage' $collageChecked> 两张连续竖图自动双拼同屏</label>
           <label><input type='checkbox' name='photoPlayMotion' $motionChecked> LIVE 动态照片微动播放</label>
           <label>相册过滤关键词（留空显示全部，填 ★ 只看收藏）</label><input type='text' name='photoFilterText' value='${esc(cfg.photoFilterText)}'>

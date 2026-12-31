@@ -58,12 +58,35 @@
   #mainArea {
     flex: 1 1 auto; min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, var(--split)) minmax(0, 1fr);
-    gap: 10px;
+    grid-template-columns: minmax(0, var(--split)) 10px minmax(0, 1fr);
+    gap: 0;
   }
-  body.frame-right #mainArea { grid-template-columns: minmax(0, 1fr) minmax(0, var(--split)); }
+  #framePane { order: 0; }
+  #splitHandle {
+    order: 1; position: relative; cursor: col-resize; touch-action: none;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent; user-select: none; z-index: 15;
+  }
+  #splitHandle::after {
+    content: ''; width: 3px; height: 48px; border-radius: 99px;
+    background: rgba(148,163,184,0.22); transition: all .18s;
+  }
+  #splitHandle:hover::after, #splitHandle.dragging::after {
+    width: 4px; height: 84px; background: #38bdf8; box-shadow: 0 0 10px rgba(56,189,248,0.65);
+  }
+  #splitTip {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    z-index: 9999; display: none; padding: 7px 14px; border-radius: 999px;
+    background: rgba(15,23,42,0.92); border: 1px solid rgba(56,189,248,0.55);
+    color: #e0f2fe; font-size: 13px; font-weight: 600; pointer-events: none;
+    font-variant-numeric: tabular-nums; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+  }
+  #widgetCol { order: 2; }
+  body.frame-right #mainArea { grid-template-columns: minmax(0, 1fr) 10px minmax(0, var(--split)); }
   body.frame-right #framePane { order: 2; }
-  body.frame-right #widgetCol { order: 1; }
+  body.frame-right #splitHandle { order: 1; }
+  body.frame-right #widgetCol { order: 0; }
+  body.mode-floating #splitHandle { display: none !important; }
 
   /* Floating mode */
   body.mode-floating #scaleRoot { padding: 0; gap: 0; }
@@ -140,8 +163,16 @@
   }
   #frameMeta .cap { font-size: 15px; font-weight: 600; color: #fff; }
   #frameMeta .sub { font-size: 12px; color: rgba(243,246,250,0.82); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  #frameProgress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; z-index: 7; background: rgba(255,255,255,0.08); }
-  #frameProgressFill { height: 100%; width: 0%; background: var(--sky); }
+  #frameProgress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; z-index: 7; background: rgba(255,255,255,0.14); }
+  #frameProgressFill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--sky), #38bdf8, #34d399); transition: width 0.25s linear; }
+  #frameProgressFill.paused { background: #f59e0b; }
+  #nextCountdownBadge {
+    position: absolute; right: 12px; bottom: 10px; z-index: 9;
+    font-size: 11px; font-weight: 600; color: #e2e8f0;
+    background: rgba(10,16,31,0.72); border: 1px solid rgba(148,163,184,0.28);
+    border-radius: 999px; padding: 2px 9px; pointer-events: none;
+    font-variant-numeric: tabular-nums; backdrop-filter: blur(4px);
+  }
   #pinBadge {
     position: absolute; top: 10px; left: 10px; z-index: 8; display: none;
     padding: 4px 10px; border-radius: 999px; font-size: 12px;
@@ -363,7 +394,8 @@
   }
   #toast.show { display: block; }
   @media (max-width: 960px) {
-    #mainArea { grid-template-columns: 1fr !important; grid-template-rows: 46% 1fr; }
+    #mainArea { grid-template-columns: 1fr !important; grid-template-rows: 46% 1fr; gap: 10px; }
+    #splitHandle { display: none !important; }
     #framePane { order: 1 !important; }
     #widgetCol { order: 2 !important; }
   }
@@ -409,8 +441,11 @@
         <input id="vidScrubRange" type="range" min="0" max="1000" value="0" oninput="scrubCurVideo(this.value)" />
         <span id="vidTimeDur">00:00</span>
       </div>
+      <div id="nextCountdownBadge">--</div>
       <div id="frameProgress"><div id="frameProgressFill"></div></div>
     </section>
+
+    <div id="splitHandle" title="左右拖拽调整相册/组件宽度比例（双击恢复 57%）"></div>
 
     <!-- Right Stacked Widgets Column -->
     <aside id="widgetCol">
@@ -636,7 +671,7 @@
 
   function applyLayout() {
     document.documentElement.style.setProperty('--ui-scale', String(Math.max(0.55, Math.min(1.35, cfg.uiScale || 1))));
-    document.documentElement.style.setProperty('--split', `${Math.round(Math.max(0.45, Math.min(0.70, cfg.frameSplitRatio || 0.57)) * 100)}%`);
+    document.documentElement.style.setProperty('--split', `${Math.round(Math.max(0.38, Math.min(0.78, cfg.frameSplitRatio || 0.57)) * 1000) / 10}%`);
     document.documentElement.style.setProperty('--float-alpha', String(Math.max(0.15, Math.min(0.85, cfg.floatingBgAlpha || 0.52))));
     document.documentElement.style.setProperty('--float-scale', String(Math.max(0.6, Math.min(1.3, cfg.floatingCardScale || 1))));
     document.body.classList.toggle('lite', IS_LITE);
@@ -939,15 +974,26 @@
       if ((it.mediaType || 'IMAGE').toUpperCase() === 'VIDEO') {
         isVideo = true;
         const v = document.createElement('video');
-        v.src = mediaUrl(it.url);
+        const origUrl = mediaUrl(it.url);
+        const txUrl = it.transcodeUrl ? mediaUrl(it.transcodeUrl) : '';
+        let triedOrig = !txUrl;
+        v.src = txUrl || origUrl;
+        if (it.thumbUrl) {
+          const pu = mediaUrl(it.thumbUrl);
+          v.poster = pu + (pu.includes('?') ? '&' : '?') + 'w=' + (IS_LITE ? '720' : '1280');
+        }
         v.autoplay = true; v.playsInline = true; v.muted = !!cfg.photoVideoMuted;
         v.onloadedmetadata = () => { if (isFinite(v.duration) && v.duration > 0) { curDurMs = Math.min(180000, v.duration * 1000); startedAt = Date.now(); } };
         v.onended = () => { if (playing) nextPhoto(); };
-        v.onerror = () => { if (playing) nextPhoto(); };
+        v.onerror = () => {
+          if (!triedOrig) { triedOrig = true; v.src = origUrl; v.load(); v.play().catch(() => {}); }
+          else if (playing) nextPhoto();
+        };
         wrap.appendChild(v);
         dur = 60000;
       } else {
-        const u = mediaUrl(it.thumbUrl || it.url);
+        const baseU = mediaUrl(it.thumbUrl || it.url);
+        const u = baseU.includes('/thumb/') ? (baseU + (baseU.includes('?') ? '&' : '?') + 'w=' + (IS_LITE ? '720' : '1280')) : baseU;
         if (!firstUrl) firstUrl = u;
         const img = document.createElement('img');
         img.src = u; img.alt = it.title || ''; img.decoding = 'async';
@@ -958,7 +1004,7 @@
         } else if (!IS_LITE && cfg.photoPlayMotion && it.hasMotion && it.motionUrl) {
           wrap.appendChild(img);
           const mv = document.createElement('video');
-          mv.src = mediaUrl(it.motionUrl); mv.muted = true; mv.loop = true; mv.autoplay = true; mv.playsInline = true;
+          mv.src = mediaUrl(it.motionUrl) + '?tx=1'; mv.muted = true; mv.loop = true; mv.autoplay = true; mv.playsInline = true;
           mv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:' + (cfg.photoScaleMode === 'CROP' ? 'cover' : 'contain') + ';opacity:0;transition:opacity .3s';
           mv.oncanplay = () => { mv.style.opacity = '1'; };
           mv.onerror = () => mv.remove();
@@ -1017,27 +1063,41 @@
   }
   function restartTimer(isVideo = false) {
     clearTimeout(slideTimer); clearInterval(progTick);
-    $('frameProgressFill').style.width = '0%';
+    const fill = $('frameProgressFill');
+    const badge = $('nextCountdownBadge');
+    if (fill) { fill.style.width = '0%'; fill.classList.toggle('paused', !playing); }
+    if (badge) badge.textContent = !playing ? '已暂停' : (isVideo ? '视频缓冲中...' : `${Math.ceil(curDurMs / 1000)}s`);
     const sb = $('vidScrubBar');
     if (sb) sb.style.display = isVideo ? 'flex' : 'none';
     if (!playing) return;
     startedAt = Date.now();
     if (!isVideo) slideTimer = setTimeout(nextPhoto, curDurMs);
     progTick = setInterval(() => {
-      if (!playing) return;
+      if (!playing) {
+        if (fill) fill.classList.add('paused');
+        if (badge) badge.textContent = '已暂停';
+        return;
+      }
+      if (fill) fill.classList.remove('paused');
       if (isVideo) {
         const v = document.querySelector('#layer' + (activeLayer === 0 ? 'A' : 'B') + ' video');
         if (v && isFinite(v.duration) && v.duration > 0) {
           const pct = Math.min(100, (v.currentTime / v.duration) * 100);
-          $('frameProgressFill').style.width = pct.toFixed(1) + '%';
+          const rem = Math.max(0, Math.ceil(v.duration - v.currentTime));
+          if (fill) fill.style.width = pct.toFixed(1) + '%';
+          if (badge) badge.textContent = `切换 ${rem}s`;
           const rng = $('vidScrubRange'); if (rng) rng.value = Math.round(pct * 10);
           const tc = $('vidTimeCur'); if (tc) tc.textContent = fmtVidTime(v.currentTime);
           const td = $('vidTimeDur'); if (td) td.textContent = fmtVidTime(v.duration);
         }
         return;
       }
-      $('frameProgressFill').style.width = Math.min(100, ((Date.now() - startedAt) / Math.max(1000, curDurMs)) * 100).toFixed(1) + '%';
-    }, 300);
+      const elapsed = Date.now() - startedAt;
+      const tot = Math.max(1000, curDurMs);
+      const rem = Math.max(0, Math.ceil((tot - elapsed) / 1000));
+      if (fill) fill.style.width = Math.min(100, (elapsed / tot) * 100).toFixed(1) + '%';
+      if (badge) badge.textContent = `下一张 ${rem}s`;
+    }, 200);
   }
 
   async function nextPhoto() {
@@ -1945,6 +2005,58 @@
     else if (e.key.toLowerCase() === 'm') openModal('haos', 'floorplan');
     else if (e.key.toLowerCase() === 's') window.favCurrent();
   });
+
+  // Direct drag-to-resize splitter between photo frame and widget column
+  (function initSplitResize() {
+    const handle = $('splitHandle');
+    const main = $('mainArea');
+    if (!handle || !main) return;
+    const tip = document.createElement('div');
+    tip.id = 'splitTip';
+    document.body.appendChild(tip);
+    let dragging = false;
+    const onMove = (clientX) => {
+      const rect = main.getBoundingClientRect();
+      if (rect.width <= 100) return;
+      const isRight = document.body.classList.contains('frame-right');
+      let ratio = isRight ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
+      ratio = Math.max(0.38, Math.min(0.78, ratio));
+      cfg.frameSplitRatio = Math.round(ratio * 1000) / 1000;
+      const pct = Math.round(ratio * 100);
+      document.documentElement.style.setProperty('--split', `${Math.round(ratio * 1000) / 10}%`);
+      tip.textContent = `相册 ${pct}% · 组件 ${100 - pct}%`;
+      tip.style.display = 'block';
+    };
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      handle.classList.remove('dragging');
+      document.body.style.cursor = '';
+      tip.style.display = 'none';
+      saveCfg();
+      toast(`已保存分栏比例：相册 ${Math.round((cfg.frameSplitRatio || 0.57) * 100)}%`);
+    };
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      handle.classList.add('dragging');
+      handle.setPointerCapture?.(e.pointerId);
+      document.body.style.cursor = 'col-resize';
+      onMove(e.clientX);
+    });
+    handle.addEventListener('pointermove', e => { if (dragging) { e.preventDefault(); onMove(e.clientX); } });
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      cfg.frameSplitRatio = 0.57;
+      document.documentElement.style.setProperty('--split', '57%');
+      saveCfg();
+      toast('已恢复默认比例：相册 57% · 组件 43%');
+    });
+  })();
 
   // Boot
   applyLayout();

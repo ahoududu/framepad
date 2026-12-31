@@ -173,6 +173,17 @@
         const verTag = x.version && x.version !== '-' && x.version !== 'agent' ? `v${x.version}` : (x.version || '-');
         const chk = x.kind === 'kiosk' ? `<input type="checkbox" class="canary-chk" value="${esc(x.id)}" style="margin-right:6px" />` : '';
         const pcUpd = x.kind === 'pc-agent' && x.online ? `<button class="btn" style="padding:2px 8px;font-size:11px;margin-top:6px" onclick="triggerPcUpdate()">⬆ 远程更新 PC</button>` : '';
+        const nmLow = String(x.name || x.id || '').toLowerCase();
+        const isWeak = nmLow.includes('sm-t510') || nmLow.includes('mitv') || nmLow.includes('onecloud') || nmLow.includes('mibox');
+        const capTip = x.kind === 'android'
+          ? (isWeak ? '推荐：VAAPI 720p + 1280px 缩略图' : '推荐：原片直出 + 2048px 缩略图')
+          : (x.kind === 'kiosk' ? '推荐：VAAPI 720p + 720px 缩略图' : '');
+        const capBtn = x.kind === 'android'
+          ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+               <button class="btn" style="padding:2px 8px;font-size:11px" onclick="applyAndroidProfile('${esc(x.id)}', true)">启用 VAAPI 720p</button>
+               <button class="btn" style="padding:2px 8px;font-size:11px" onclick="applyAndroidProfile('${esc(x.id)}', false)">原片直出</button>
+             </div>`
+          : '';
         return `
         <div class="kv-item">
           <div style="display:flex;justify-content:space-between;align-items:center">
@@ -180,11 +191,24 @@
             <span class="badge ${x.online ? 'ok' : 'warn'}">${x.online ? '在线' : '离线'}</span>
           </div>
           <div class="k" style="margin-top:4px">${kindLabel} · ${esc(x.room || '未设房间')} · ${esc(verTag)}${x.ip ? ' · ' + esc(x.ip) : ''}</div>
-          ${pcUpd}
+          ${capTip ? `<div class="k" style="margin-top:3px;color:#7dd3fc">${capTip}</div>` : ''}
+          ${capBtn}${pcUpd}
         </div>`;
       }).join('') || '<div class="sub">暂无纳管设备</div>';
     } catch {}
   }
+
+  window.applyAndroidProfile = async (devId, useTx) => {
+    try {
+      const admBase = location.pathname.startsWith('/framepad-photos') ? '/framepad-admin' : '';
+      const r = await fetch(admBase + '/api/fleet/capability', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: devId, photoUseTranscodedVideos: !!useTx, photoTranscodeMaxHeight: useTx ? 720 : 1080 }),
+      });
+      const d = await r.json();
+      toast(d.ok ? `已更新 ${devId}：${useTx ? 'VAAPI 720p 转码' : '原片直出'}` : (d.error || '更新失败'));
+    } catch (e) { toast(e.message); }
+  };
 
   window.triggerPcUpdate = async () => {
     try {

@@ -14,12 +14,17 @@ import uuid
 
 from config.shared_config import CACHE_DIR, ensure_config
 
+from concurrent.futures import ThreadPoolExecutor
+
 VIDEO_CACHE_DIR = os.path.join(CACHE_DIR, "video_cache")
 RECAP_DIR = os.path.join(CACHE_DIR, "recap_reels")
 _TRANSCODE_LOCKS: dict[str, threading.Lock] = {}
 _LOCK_GUARD = threading.Lock()
 _RECAP_JOBS: dict[str, dict] = {}
 _RECAP_LOCK = threading.Lock()
+_PREWARM_EXEC = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fp-vaapi-warm")
+_PREWARM_INFLIGHT: set[str] = set()
+_PREWARM_LOCK = threading.Lock()
 
 
 def _get_file_lock(key: str) -> threading.Lock:
@@ -109,8 +114,10 @@ def transcode_video_cached(
     if not src_path or not os.path.isfile(src_path):
         return None, {"error": "source video not found"}
 
-    max_height = 1080 if int(max_height or 720) >= 900 else 720
-    max_sec = max(0, min(180, int(max_sec or 20)))
+    h_raw = int(720 if max_height is None else max_height)
+    max_height = 1080 if h_raw >= 900 else (480 if h_raw <= 540 else 720)
+    t_raw = int(20 if max_sec is None else max_sec)
+    max_sec = max(0, min(300, t_raw))
     st = os.stat(src_path)
     sig = f"{rel_key}|{st.st_size}|{int(st.st_mtime)}|{max_height}|{max_sec}|{int(mute)}"
     hkey = hashlib.sha256(sig.encode("utf-8")).hexdigest()[:20]
@@ -189,7 +196,7 @@ def transcode_video_cached(
         if not enc_used:
             return None, {"error": last_err or "transcode failed"}
 
-        max_mb = int(((ensure_config().get("photo") or {}).get("video_cache_max_mb") or 1024))
+        max_mb = int(((ensure_config().get("photo") or {}).get("video_cache_max_mb") or 1536))
         _prune_dir(VIDEO_CACHE_DIR, max_mb)
         return out_path, {
             "cached": False,
@@ -197,6 +204,41 @@ def transcode_video_cached(
             "elapsed_sec": round(time.time() - t0, 2),
             "size": os.path.getsize(out_path),
         }
+
+
+def prewarm_video_async(src_path: str, rel_key: str, max_height: int = 720, max_sec: int = 30, mute: bool = False) -> bool:
+    """Queue a single background VAAPI transcode so the next video plays instantaneously."""
+    if not src_path or not os.path.isfile(src_path):
+        return False
+    if not _vaapi_ready():
+        return False
+    dedup = f"{rel_key}|{max_height}|{max_sec}|{int(mute)}"
+    with _PREWARM_LOCK:
+        if dedup in _PREWARM_INFLIGHT or len(_PREWARM_INFLIGHT) >= 4:
+            return False
+        _PREWARM_INFLIGHT.add(dedup)
+
+    def _job() -> None:
+        try:
+            transcode_video_cached(src_path, rel_key, max_height=max_height, max_sec=max_sec, mute=mute)
+        except Exception:
+            pass
+        finally:
+            with _PREWARM_LOCK:
+                _PREWARM_INFLIGHT.discard(dedup)
+
+    _PREWARM_EXEC.submit(_job)
+    return True
+
+
+def enforce_storage_budgets() -> dict:
+    """Enforce disk budgets across thumbs, video_cache, and recap_reels."""
+    pcfg = (ensure_config().get("photo") or {})
+    v_max = int(pcfg.get("video_cache_max_mb") or 1536)
+    r_max = int(pcfg.get("recap_cache_max_mb") or 512)
+    _prune_dir(VIDEO_CACHE_DIR, v_max)
+    _prune_dir(RECAP_DIR, r_max)
+    return get_transcoder_status()
 
 
 def list_recap_jobs() -> dict:

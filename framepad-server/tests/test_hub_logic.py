@@ -94,6 +94,20 @@ class TestFramePadHubLogic(unittest.TestCase):
         self.assertEqual(vo._extract_city("镇江市 · 京口区"), "镇江")
         self.assertEqual(vo._extract_city("江苏南京玄武湖"), "南京")
 
+    def test_thumb_width_bucketing(self):
+        from services import photo_server as ps
+        self.assertEqual(ps._bucket_thumb_width(360, 2048), 480)
+        self.assertEqual(ps._bucket_thumb_width(720, 2048), 720)
+        self.assertEqual(ps._bucket_thumb_width(1200, 2048), 1280)
+        self.assertEqual(ps._bucket_thumb_width(3000, 1500), 1500)
+        self.assertEqual(ps._bucket_thumb_width(None, 2048), 2048)
+
+    def test_storage_budget_status(self):
+        from services import video_transcoder as vt
+        st = vt.enforce_storage_budgets()
+        self.assertTrue(st["ok"])
+        self.assertIn("video_cache_mb", st)
+
 
 if __name__ == "__main__":
     unittest.main()

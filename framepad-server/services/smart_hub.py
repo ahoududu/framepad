@@ -1203,6 +1203,8 @@ def start_daily_backup_daemon() -> None:
             if cur_day != last_day:
                 try:
                     run_data_backup(keep=7)
+                    from services import video_transcoder as _vt
+                    _vt.enforce_storage_budgets()
                     last_day = cur_day
                 except Exception:
                     pass

@@ -1923,6 +1923,27 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if path == "/api/fleet/capability":
+            try:
+                body = self._read_json()
+                dev_id = str(body.get("id") or "").strip()
+                if not dev_id:
+                    self._send_json({"ok": False, "error": "missing id"}, 400)
+                    return
+                all_d = _device_mod.list_all_devices().get("devices") or []
+                target = next((x for x in all_d if x.get("id") == dev_id), None)
+                if not target:
+                    self._send_json({"ok": False, "error": "device not found"}, 404)
+                    return
+                ovr = dict(target.get("overrides") or {})
+                ovr["photoUseTranscodedVideos"] = bool(body.get("photoUseTranscodedVideos", False))
+                ovr["photoTranscodeMaxHeight"] = int(body.get("photoTranscodeMaxHeight", 720) or 720)
+                _device_mod.save_device_profile({**target, "overrides": ovr})
+                self._send_json({"ok": True, "id": dev_id, "photoUseTranscodedVideos": ovr["photoUseTranscodedVideos"], "photoTranscodeMaxHeight": ovr["photoTranscodeMaxHeight"]})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if path == "/api/service":
             try:
                 body = self._read_json()

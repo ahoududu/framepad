@@ -1280,21 +1280,36 @@ def _extract_video_poster_vaapi(src: str, dst_jpg: str, max_w: int = 1280) -> bo
     return False
 
 
-def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None:
+def _bucket_thumb_width(req_w: int | None, cfg_max_w: int) -> int:
+    if not req_w or req_w <= 0:
+        return cfg_max_w
+    for b in (480, 720, 1280, 2048, 3840):
+        if req_w <= b:
+            return min(b, cfg_max_w)
+    return cfg_max_w
+
+
+def get_or_build_thumb(rel_encoded: str, pcfg: dict, req_w: int | None = None, prefer_webp: bool = False) -> tuple[bytes, str] | None:
     src, _ = resolve_any_media_file(rel_encoded, pcfg)
     if not src:
         return None
     st = os.stat(src)
-    max_w = max(480, min(3840, int(pcfg.get("thumb_max_width", 2048) or 2048)))
+    cfg_max_w = max(480, min(3840, int(pcfg.get("thumb_max_width", 2048) or 2048)))
+    max_w = _bucket_thumb_width(req_w, cfg_max_w)
     quality = max(50, min(95, int(pcfg.get("thumb_quality", 84) or 84)))
-    key = hashlib.sha1(f"{src}|{st.st_mtime_ns}|{max_w}|{quality}".encode("utf-8")).hexdigest()
-    thumb_path = os.path.join(THUMB_DIR, key[:2], f"{key}.jpg")
+    ext_low = os.path.splitext(src)[1].lower()
+    is_vid_file = ext_low in (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+    use_webp = bool(prefer_webp and not is_vid_file)
+    fmt_tag = "webp" if use_webp else "jpg"
+    mime_out = "image/webp" if use_webp else "image/jpeg"
+    key = hashlib.sha1(f"{src}|{st.st_mtime_ns}|{max_w}|{quality}|{fmt_tag}".encode("utf-8")).hexdigest()
+    thumb_path = os.path.join(THUMB_DIR, key[:2], f"{key}.{fmt_tag}")
 
     if os.path.isfile(thumb_path):
         try:
             os.utime(thumb_path, None)
             with open(thumb_path, "rb") as f:
-                return f.read(), "image/jpeg"
+                return f.read(), mime_out
         except FileNotFoundError:
             pass
 
@@ -1303,12 +1318,10 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
         if os.path.isfile(thumb_path):
             try:
                 with open(thumb_path, "rb") as f:
-                    return f.read(), "image/jpeg"
+                    return f.read(), mime_out
             except FileNotFoundError:
                 pass
         tmp = f"{thumb_path}.{os.getpid()}.{threading.get_ident()}.tmp"
-        ext_low = os.path.splitext(src)[1].lower()
-        is_vid_file = ext_low in (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
         try:
             os.makedirs(os.path.dirname(thumb_path), exist_ok=True)
             if is_vid_file:
@@ -1328,7 +1341,10 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
                 vis = _analyze_pil_image(img, unquote(rel_encoded).lstrip("/"), pcfg)
                 if max(img.size) > max_w:
                     img.thumbnail((max_w, max_w), Image.Resampling.LANCZOS)
-                img.save(tmp, format="JPEG", quality=quality, optimize=True, progressive=True)
+                if use_webp:
+                    img.save(tmp, format="WEBP", quality=max(60, quality - 4), method=4)
+                else:
+                    img.save(tmp, format="JPEG", quality=quality, optimize=True, progressive=True)
             os.replace(tmp, thumb_path)
             maybe_evict_thumbs(int(pcfg.get("thumb_cache_max_mb", 512) or 512))
             if vis.get("nonScenic"):
@@ -1371,7 +1387,7 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
                     except Exception:
                         pass
             with open(thumb_path, "rb") as f:
-                return f.read(), "image/jpeg"
+                return f.read(), mime_out
         except Exception as exc:
             try:
                 if os.path.exists(tmp):
@@ -1825,7 +1841,10 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         rn = unquote(norm).lstrip("/")
         m = meta_map.get(rn) or {}
         url = f"{proto}://{host}{prefix}/{norm}" if is_video else f"{proto}://{host}{prefix}{'/thumb/' if use_thumb else '/'}{norm}"
-        thumb_url = url if not is_video else ""
+        thumb_url = f"{proto}://{host}{prefix}/thumb/{norm}" if is_video else url
+        transcode_url = ""
+        if is_video:
+            transcode_url = f"{proto}://{host}{prefix}/media/transcode?rel={quote(rn, safe='')}&h=720&t=30&mute=0"
         has_motion = bool(m.get("hasMotion"))
         motion_url = f"{proto}://{host}{prefix}/motion/{norm}" if (not is_video and has_motion) else ""
         parts = [p for p in rn.split("/") if p]
@@ -1836,6 +1855,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "rel": rn,
             "url": url,
             "thumbUrl": thumb_url,
+            "transcodeUrl": transcode_url,
             "title": title,
             "subtitle": subtitle,
             "mediaType": "VIDEO" if is_video else "IMAGE",
@@ -1953,6 +1973,16 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             preload_n = max(0, min(30, int(12 if raw_preload is None else raw_preload)))
             if preload_n > 0:
                 _WARM_EXECUTOR.submit(warm_thumbs_async, normalized_p[:preload_n], pcfg)
+        if use_thumb and sampled_v:
+            _WARM_EXECUTOR.submit(warm_thumbs_async, sampled_v[:4], pcfg)
+            try:
+                from services import video_transcoder as _vt
+                for v_rel in sampled_v[:2]:
+                    v_src, _ = resolve_any_media_file(v_rel, pcfg)
+                    if v_src:
+                        _vt.prewarm_video_async(v_src, unquote(v_rel).lstrip("/"), max_height=720, max_sec=30, mute=False)
+            except Exception:
+                pass
 
         proto, host, prefix = self._base_prefix()
         p_objs = [
@@ -2623,7 +2653,13 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             if not self._check_display_auth(qs):
                 self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
                 return
-            res = get_or_build_thumb(thumb_rel, pcfg)
+            try:
+                req_w = int((qs.get("w", ["0"])[0] or "0"))
+            except ValueError:
+                req_w = 0
+            accept_hdr = str(self.headers.get("Accept") or "").lower()
+            prefer_webp = ("image/webp" in accept_hdr) or (qs.get("fmt", [""])[0].lower() == "webp")
+            res = get_or_build_thumb(thumb_rel, pcfg, req_w=req_w if req_w > 0 else None, prefer_webp=prefer_webp)
             if res is None:
                 self.send_response(404)
                 self.end_headers()
@@ -2632,6 +2668,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             max_age = max(0, int(pcfg.get("cache_max_age_sec", 604800) or 0))
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header("Vary", "Accept")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", f"public, max-age={max_age}" if max_age > 0 else "no-cache")
             self.end_headers()
@@ -2781,6 +2818,23 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 self.send_response(404)
                 self.end_headers()
                 return
+            if qs.get("tx", ["0"])[0] == "1":
+                try:
+                    import tempfile
+                    from services import video_transcoder as _vt
+                    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+                        tf.write(mp4_bytes)
+                        tmp_mp4 = tf.name
+                    try:
+                        out_tx, _ = _vt.transcode_video_cached(tmp_mp4, f"motion:{unquote(motion_rel)}", max_height=720, max_sec=8, mute=True)
+                        if out_tx and os.path.isfile(out_tx):
+                            with open(out_tx, "rb") as xf:
+                                mp4_bytes = xf.read()
+                    finally:
+                        if os.path.exists(tmp_mp4):
+                            os.remove(tmp_mp4)
+                except Exception:
+                    pass
             self._send_range_bytes(mp4_bytes, "video/mp4", "public, max-age=604800")
             return
 
