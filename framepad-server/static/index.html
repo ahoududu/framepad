@@ -192,6 +192,22 @@
     border-radius: 11px; background: #0f172a; border: 1px solid var(--accent); color: var(--text);
     box-shadow: 0 12px 32px rgba(0,0,0,.5); display: none; max-width: 420px; font-size: 13px;
   }
+  .cfg-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 10px; }
+  .cfg-tab {
+    padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    background: #0a1222; border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  }
+  .cfg-tab:hover { color: var(--text); border-color: var(--border-strong); }
+  .cfg-tab.active { background: var(--accent-soft); border-color: rgba(56,189,248,0.45); color: #e0f2fe; font-weight: 600; }
+  .cfg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 14px; }
+  .cfg-item { padding: 8px 10px; border-radius: 10px; background: #0a1222; border: 1px solid var(--border); }
+  .cfg-item.overridden { border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.05); }
+  .cfg-item.wide { grid-column: 1 / -1; }
+  .cfg-item .lbl-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+  .cfg-item .lbl-row b { color: #e2e8f0; font-weight: 600; font-size: 12px; }
+  .cfg-item .ovr-dot { font-size: 10px; color: var(--amber); background: rgba(251,191,36,0.14); padding: 1px 6px; border-radius: 999px; }
+  .cfg-item .key-hint { font-size: 10.5px; color: var(--dim); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
+  .cfg-item input, .cfg-item select, .cfg-item textarea { background: #10192d; margin-top: 5px; }
   .hidden { display: none !important; }
   @media (max-width: 960px) {
     :root { --side-w: 0px; }
@@ -302,40 +318,40 @@
 
     <div class="card hidden" id="deviceEditorCard" style="margin-top:16px">
       <div class="svc-head">
-        <h3 style="margin:0" id="devEditTitle">编辑平板档案与房间专属差异</h3>
-        <button class="sm" onclick="closeDeviceEditor()">收起</button>
+        <div>
+          <h3 style="margin:0" id="devEditTitle">编辑平板档案与全部可视化参数</h3>
+          <div class="svc-meta" style="margin:3px 0 0">覆盖全部 89 项平板配置；留空 / 选「继承公共模板」则自动跟随全屋公共模板，已覆盖项以琥珀色边框高亮。</div>
+        </div>
+        <div class="actions">
+          <button type="button" class="sm" onclick="clearAllDevVisualOverrides()">清空全部覆盖</button>
+          <button class="sm" onclick="closeDeviceEditor()">收起</button>
+        </div>
       </div>
       <div class="row">
         <div><label>设备档案 ID（英文/短横线，需与平板一致）</label><input type="text" id="dev_id" placeholder="如 study-xiaomi"></div>
         <div><label>展示名称</label><input type="text" id="dev_name" placeholder="如 小屋 · 小米平板 7S Pro"></div>
         <div><label>所在房间</label><input type="text" id="dev_room" placeholder="如 小屋 / 客厅"></div>
       </div>
-      <label class="chk"><input type="checkbox" id="dev_use_common" checked> 继承全屋公共基础配置模板（仅覆盖本设备专属差异项）</label>
-      <div class="row" style="margin-top:8px">
-        <div><label>专属底栏快捷实体 (haosEntityIds)</label><input type="text" id="dev_ovr_entities" placeholder="留空继承公共模板"></div>
-        <div><label>专属室内温度实体 (haosTempEntityId)</label><input type="text" id="dev_ovr_temp"></div>
-        <div><label>专属室内湿度实体 (haosHumidityEntityId)</label><input type="text" id="dev_ovr_hum"></div>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        <label class="chk" style="margin:0"><input type="checkbox" id="dev_use_common" checked> 继承全屋公共基础配置模板（仅覆盖已修改字段）</label>
+        <input type="text" id="dev_cfg_search" placeholder="🔎 搜索参数名或中文说明..." style="max-width:260px;margin:0;padding:6px 10px" oninput="filterVisualCfg('dev', this.value)">
       </div>
-      <div class="row">
-        <div><label>专属人体传感器 (haosOccupancyEntityId)</label><input type="text" id="dev_ovr_occ"></div>
-        <div><label>日间亮度 % (dayBrightnessPct)</label><input type="number" id="dev_ovr_bright" placeholder="留空继承"></div>
-        <div><label>夜间自动纯时钟 (autoNightClockMode)</label>
-          <select id="dev_ovr_night"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
-        </div>
-        <div><label>壁挂访客只读锁 (guestLockEnabled)</label>
-          <select id="dev_ovr_lock"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
-        </div>
-      </div>
-      <label>快捷套用布局预设</label>
-      <div class="actions" style="margin-top:6px">
+      <div class="actions" style="margin-top:10px">
+        <span style="font-size:12px;color:var(--muted)">快捷套用布局预设：</span>
         <button type="button" class="sm" onclick="applyPresetToOvr('balanced')">均衡运维 (堆叠 57%)</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('floating')">沉浸画框 + 四角浮动</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('home')">极简家居中控</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('ops')">运维监控大屏 (轮换)</button>
       </div>
+      <div id="dev_visual_tabs" class="cfg-tabs"></div>
+      <div id="dev_visual_body"></div>
       <details class="adv-box">
-        <summary>高级：查看 / 编辑差异覆盖原始 JSON (overrides)</summary>
-        <textarea id="dev_ovr_json" style="min-height:150px;margin-top:8px"></textarea>
+        <summary>快捷复制 / 粘贴完整覆盖 JSON（仅作导入导出工具，无需手改）</summary>
+        <div class="actions" style="margin-top:8px">
+          <button type="button" class="sm" onclick="copyJsonBox('dev_ovr_json')">复制 JSON</button>
+          <button type="button" class="sm" onclick="syncJsonToVisual('dev')">从粘贴的 JSON 同步回可视化表单</button>
+        </div>
+        <textarea id="dev_ovr_json" style="min-height:160px;margin-top:8px"></textarea>
       </details>
       <div class="actions" style="margin-top:14px">
         <button class="primary" onclick="saveDeviceProfile(true)">保存档案并立即下发到平板</button>
@@ -410,8 +426,20 @@
         <div><label>天气实体 (haosWeatherEntityId)</label><input type="text" id="com_weather"></div>
         <div><label>室外温度实体 (haosOutdoorTempEntityId)</label><input type="text" id="com_outdoor"></div>
       </div>
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <strong style="font-size:13px">全部公共参数可视化编辑（89 项分类展开）</strong>
+          <input type="text" id="com_cfg_search" placeholder="🔎 搜索公共参数..." style="max-width:240px;margin:0;padding:6px 10px" oninput="filterVisualCfg('com', this.value)">
+        </div>
+        <div id="com_visual_tabs" class="cfg-tabs"></div>
+        <div id="com_visual_body"></div>
+      </div>
       <details class="adv-box">
-        <summary>高级：查看 / 编辑全屋公共模板原始 JSON（含 3D 户型图 haosFloorplanYaml 与布局参数）</summary>
+        <summary>快捷复制 / 粘贴全屋公共模板完整 JSON（仅作导入导出工具）</summary>
+        <div class="actions" style="margin-top:8px">
+          <button type="button" class="sm" onclick="copyJsonBox('com_json')">复制 JSON</button>
+          <button type="button" class="sm" onclick="syncJsonToVisual('com')">从粘贴的 JSON 同步回可视化表单</button>
+        </div>
         <textarea id="com_json" style="min-height:220px;margin-top:8px"></textarea>
       </details>
     </div>
@@ -1370,7 +1398,9 @@ function renderDevicesTab() {
     document.getElementById("com_haos_token").value = com.haosToken || "";
     document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
     document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
-    document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+    VISUAL_STATE.com.obj = JSON.parse(JSON.stringify(com || {}));
+  document.getElementById("com_json").value = JSON.stringify(com, null, 2);
+  renderVisualEditor("com");
   }
 
   const snaps = DEV_STATE.snapshots || [];
@@ -1489,11 +1519,12 @@ const LAYOUT_PRESETS = {
 function applyPresetToOvr(key) {
   const preset = LAYOUT_PRESETS[key];
   if (!preset) return;
-  let cur = {};
-  try { cur = JSON.parse(document.getElementById("dev_ovr_json").value || "{}"); } catch {}
+  const cur = JSON.parse(JSON.stringify(VISUAL_STATE.dev.obj || {}));
   Object.assign(cur, preset);
+  VISUAL_STATE.dev.obj = cur;
   document.getElementById("dev_ovr_json").value = JSON.stringify(cur, null, 2);
-  toast(`已填入「${key}」布局预设，点击保存即可生效`);
+  renderVisualEditor("dev");
+  toast(`已填入「${key}」布局预设，可视化表单已同步更新`);
 }
 
 async function cloneDevice(srcId) {
@@ -1569,37 +1600,284 @@ function openNewDeviceEditor() {
   document.getElementById("dev_name").value = "";
   document.getElementById("dev_room").value = "";
   document.getElementById("dev_use_common").checked = true;
-  document.getElementById("dev_ovr_entities").value = "";
-  document.getElementById("dev_ovr_temp").value = "";
-  document.getElementById("dev_ovr_hum").value = "";
-  document.getElementById("dev_ovr_occ").value = "";
-  document.getElementById("dev_ovr_bright").value = "";
-  document.getElementById("dev_ovr_night").value = "";
-  document.getElementById("dev_ovr_lock").value = "";
+  VISUAL_STATE.dev.obj = {};
   document.getElementById("dev_ovr_json").value = "{}";
+  renderVisualEditor("dev");
   document.getElementById("deviceEditorCard").classList.remove("hidden");
 }
+
+
+// ===== Full 89-Field FramePadConfig Visual Editor Engine =====
+const FP_CFG_GROUPS = [
+  { id: "photo", label: "🖼️ 相框与轮播", fields: [
+    ["photoProtocol", "接入协议", "enum", ["WEBDAV","IMMICH","HTTP_INDEX","LOCAL_DEVICE"]],
+    ["photoSourceUrl", "照片源 URL", "str", "http://10.1.1.31/framepad-photos/photos.txt"],
+    ["photoUsername", "相册用户名", "str", ""],
+    ["photoPassword", "相册密码 / API Key", "pw", ""],
+    ["photoSortOrder", "轮播顺序", "enum", ["SHUFFLE","SEQUENTIAL"]],
+    ["photoScaleMode", "画面填充模式", "enum", ["FIT","CROP"]],
+    ["photoFrameStyle", "画框样式", "enum", ["AMBIENT_BLUR","GALLERY_MATTE","FILM_DARK"]],
+    ["photoTransitionStyle", "转场动画", "enum", ["CROSSFADE","KEN_BURNS_PAN","ZOOM_DISSOLVE","SLIDE_PUSH"]],
+    ["photoIntervalSec", "照片轮播间隔 (秒)", "int", [5, 300]],
+    ["photoFilterText", "过滤关键词 (★看收藏)", "str", ""],
+    ["photoOnThisDayWindowDays", "那年今日窗口 (±天)", "int", [0, 15]],
+    ["photoAutoCollage", "竖图智能双拼同框", "bool"],
+    ["photoPlayMotion", "LIVE 实况自动循环播放", "bool"],
+    ["photoAmbientPalette", "环境色流光提取", "bool"],
+    ["photoFilterNonScenic", "净屏过滤非摄影图", "bool"],
+    ["photoCollapseBursts", "折叠相似连拍", "bool"],
+    ["photoGuestSafeMode", "访客安全过滤模式", "bool"],
+    ["photoPauseWhenUnoccupied", "无人时暂停轮播", "bool"],
+    ["photoWelcomeOnThisDay", "开场那年今日卡片", "bool"],
+    ["photoSyncServerState", "收藏/隐藏同步服务端", "bool"],
+  ]},
+  { id: "video", label: "🎬 视频与 BGM", fields: [
+    ["photoIncludeVideos", "允许相框混播视频", "bool"],
+    ["photoVideoMuted", "视频默认静音播放", "bool"],
+    ["photoVideoMaxSec", "视频单段上限 (秒,0不限)", "int", [0, 300]],
+    ["photoUseTranscodedVideos", "优先服务端 VAAPI 转码流", "bool"],
+    ["photoTranscodeMaxHeight", "转码最大高度 (px)", "enum_int", [480, 720, 1080]],
+    ["preferServerHubCache", "优先使用 10.1.1.31 聚合缓存", "bool"],
+    ["photoBgmEnabled", "启用相册背景音乐", "bool"],
+    ["photoBgmUrl", "BGM 目录/音频地址", "str", ""],
+    ["photoBgmVolumePct", "BGM 音量 (%)", "int", [0, 100]],
+  ]},
+  { id: "layout", label: "📐 布局与组件", fields: [
+    ["layoutMode", "布局模式", "enum", ["STACKED","FLOATING"]],
+    ["stackedFramePosition", "堆叠相框位置", "enum", ["LEFT","RIGHT"]],
+    ["frameSplitRatio", "相册宽度比例 (0.38~0.78)", "float", [0.38, 0.78, 0.01]],
+    ["uiScale", "全局界面缩放 (0.55~1.35)", "float", [0.55, 1.35, 0.05]],
+    ["showCalendarCard", "显示日历卡片", "bool"],
+    ["showPcCard", "显示 Win PC 卡片", "bool"],
+    ["showPveCard", "显示 PVE 集群卡片", "bool"],
+    ["showOmvCard", "显示 NAS 存储卡片", "bool"],
+    ["showSparklines", "显示趋势折线图", "bool"],
+    ["stackedWidgetOrderCsv", "堆叠组件顺序 (CSV)", "str", "CLOCK_ENV,CALENDAR_AGENDA,PC_OVERVIEW,PVE_CLUSTER,NAS_OVERVIEW"],
+    ["stackedAutoRotateEnabled", "堆叠组件自动轮换", "bool"],
+    ["stackedPinnedCount", "堆叠固定置顶组件数", "int", [0, 5]],
+    ["stackedRotatePageSize", "堆叠每页轮换组件数", "int", [1, 5]],
+    ["widgetRotateIntervalSec", "组件轮换间隔 (秒)", "int", [3, 60]],
+    ["floatingTopLeftCsv", "浮动左上角组件", "str", "CLOCK_ENV"],
+    ["floatingTopRightCsv", "浮动右上角组件", "str", "CALENDAR_AGENDA"],
+    ["floatingBottomLeftCsv", "浮动左下角组件", "str", ""],
+    ["floatingBottomRightCsv", "浮动右下角组件", "str", ""],
+    ["floatingBgAlpha", "浮动卡片透明度 (0.15~0.8)", "float", [0.15, 0.80, 0.05]],
+    ["floatingCardScale", "浮动卡片缩放 (0.8~1.3)", "float", [0.80, 1.30, 0.05]],
+    ["floatingAutoRotate", "浮动模式自动轮换", "bool"],
+    ["floatingShowPhotoMeta", "浮动模式显示照片信息", "bool"],
+  ]},
+  { id: "haos", label: "🏠 智能家居 HAOS", fields: [
+    ["haosBaseUrl", "HAOS 地址", "str", "http://10.1.1.21:8123"],
+    ["haosToken", "HAOS Token", "pw", ""],
+    ["haosEntityIds", "底栏快捷实体 (逗号分隔)", "text", ""],
+    ["haosTempEntityId", "室内温度实体", "str", ""],
+    ["haosHumidityEntityId", "室内湿度实体", "str", ""],
+    ["haosOutdoorTempEntityId", "室外温度实体", "str", ""],
+    ["haosWeatherEntityId", "天气实体", "str", "weather.zhenjiang"],
+    ["haosOccupancyEntityId", "人体存在传感器实体", "str", ""],
+    ["haosDoorbellEntityId", "门铃传感器实体", "str", ""],
+    ["haosChargerSwitchId", "充电保护插座实体", "str", ""],
+    ["haosProactiveAlerts", "启用 HAOS 主动告警", "bool"],
+    ["haosFloorplanYaml", "3D 户型图 YAML (picture-elements)", "textarea", ""],
+  ]},
+  { id: "power", label: "☀️ 亮度夜间电池", fields: [
+    ["autoBrightnessSchedule", "启用定时自动亮度", "bool"],
+    ["dayStartHour", "日间开始小时", "int", [5, 11]],
+    ["dayBrightnessPct", "日间亮度 (%)", "int", [10, 100]],
+    ["eveningStartHour", "傍晚开始小时", "int", [16, 22]],
+    ["eveningBrightnessPct", "傍晚亮度 (%)", "int", [5, 80]],
+    ["nightStartHour", "夜间开始小时", "int", [21, 23]],
+    ["nightBrightnessPct", "夜间亮度 (%)", "int", [3, 50]],
+    ["autoNightClockMode", "夜间自动纯时钟模式", "bool"],
+    ["autoNightUnoccupiedMinutes", "无人进纯时钟 (分钟,0关)", "int", [0, 240]],
+    ["batteryProtectionEnabled", "启用电池过充保护", "bool"],
+    ["batteryMinPct", "开始充电电量 (%)", "int", [10, 50]],
+    ["batteryMaxPct", "停止充电电量 (%)", "int", [20, 98]],
+    ["keepScreenOn", "保持屏幕常亮", "bool"],
+    ["guestLockEnabled", "访客只读锁定", "bool"],
+  ]},
+  { id: "infra", label: "🖥️ PC / PVE / NAS", fields: [
+    ["pcHost", "Win PC 主机 IP", "str", "10.1.1.19"],
+    ["pcPort", "Win PC 端口", "int", [1, 65535]],
+    ["pcAutoDiscover", "自动发现 Win PC", "bool"],
+    ["pcMacAddress", "Win PC MAC (WOL)", "str", ""],
+    ["pveBaseUrl", "PVE API 地址", "str", "https://10.1.1.12:8006"],
+    ["pveNode", "PVE 节点名 (逗号分隔)", "str", "pve11,pve12"],
+    ["pveToken", "PVE 只读 Token", "pw", ""],
+    ["pveTrustSelfSigned", "信任 PVE 自签名证书", "bool"],
+    ["omvBaseUrl", "NAS 聚合探针地址", "str", "http://10.1.1.31:61208"],
+    ["omvWorkbenchUrl", "NAS 管理页地址", "str", "http://10.1.1.8"],
+    ["pollIntervalSec", "状态轮询间隔 (秒)", "int", [2, 60]],
+    ["cpuAlertThresholdPct", "CPU 告警阈值 (%)", "int", [50, 99]],
+    ["tempAlertThresholdC", "温度告警阈值 (°C)", "int", [45, 105]],
+    ["diskAlertThresholdPct", "磁盘告警阈值 (%)", "int", [50, 98]],
+  ]},
+  { id: "cal", label: "📅 日历与同步", fields: [
+    ["icsUrl", "ICS 日程订阅链接", "str", ""],
+    ["calendarDefaultView", "日历默认视图", "enum", ["WEEK","COLLAPSED","MONTH"]],
+    ["serverSyncEnabled", "启用服务端同步", "bool"],
+    ["serverSyncUrl", "服务端同步 URL", "str", ""],
+    ["serverDeviceId", "服务端设备 ID", "str", ""],
+    ["serverSyncToken", "设备同步 Token", "pw", ""],
+    ["configRevision", "配置版本号 (只读/自动)", "int", [0, 9999999]],
+  ]},
+  { id: "adv", label: "🧩 高级 JSON 数据", fields: [
+    ["customEventsJson", "自定义日程 JSON", "textarea", "[]"],
+    ["applianceRulesJson", "家电控制规则 JSON", "textarea", "[]"],
+    ["powerTopologyJson", "插座父子拓扑去重 JSON", "textarea", "{}"],
+    ["haosLearnedSchemaJson", "HAOS 自学习结构 JSON", "textarea", "{}"],
+    ["photoHiddenUrlsJson", "本地隐藏照片列表 JSON", "textarea", "[]"],
+    ["photoFavoritesJson", "本地收藏照片列表 JSON", "textarea", "[]"],
+  ]},
+];
+
+const VISUAL_STATE = {
+  dev: { tab: "photo", search: "", obj: {} },
+  com: { tab: "photo", search: "", obj: {} },
+};
+
+function renderVisualEditor(ns) {
+  const st = VISUAL_STATE[ns];
+  const tabsEl = document.getElementById(ns + "_visual_tabs");
+  const bodyEl = document.getElementById(ns + "_visual_body");
+  if (!tabsEl || !bodyEl) return;
+  const q = (st.search || "").trim().toLowerCase();
+
+  tabsEl.innerHTML = FP_CFG_GROUPS.map(g => {
+    const ovrCnt = g.fields.filter(f => Object.prototype.hasOwnProperty.call(st.obj, f[0])).length;
+    const badge = (ns === "dev" && ovrCnt > 0) ? ` (${ovrCnt})` : "";
+    return `<button type="button" class="cfg-tab ${(!q && st.tab === g.id) ? "active" : ""}" onclick="switchVisualTab('${ns}','${g.id}')">${g.label}${badge}</button>`;
+  }).join("");
+
+  const activeGroups = q
+    ? FP_CFG_GROUPS.map(g => ({ ...g, fields: g.fields.filter(f => f[0].toLowerCase().includes(q) || f[1].toLowerCase().includes(q)) })).filter(g => g.fields.length)
+    : FP_CFG_GROUPS.filter(g => g.id === st.tab);
+
+  const isDev = ns === "dev";
+  bodyEl.innerHTML = activeGroups.map(g => {
+    const items = g.fields.map(f => {
+      const [key, label, kind, meta] = f;
+      const hasVal = Object.prototype.hasOwnProperty.call(st.obj, key);
+      const val = hasVal ? st.obj[key] : "";
+      const wideCls = (kind === "textarea" || kind === "text") ? "wide" : "";
+      const ovrCls = (isDev && hasVal) ? "overridden" : "";
+      const ovrTag = (isDev && hasVal) ? `<span class="ovr-dot">已覆盖</span>` : "";
+      const id = `${ns}_vf_${key}`;
+      let ctrl = "";
+      if (kind === "bool") {
+        const sVal = !hasVal ? "" : (val ? "true" : "false");
+        ctrl = `<select id="${id}" onchange="onVisualFieldChange('${ns}','${key}','bool',this.value)">
+          <option value="" ${sVal===""?"selected":""}>${isDev ? "继承公共模板" : "未设定"}</option>
+          <option value="true" ${sVal==="true"?"selected":""}>开启 (true)</option>
+          <option value="false" ${sVal==="false"?"selected":""}>关闭 (false)</option>
+        </select>`;
+      } else if (kind === "enum") {
+        const opts = (meta || []).map(o => `<option value="${escHtml(o)}" ${String(val)===String(o)&&hasVal?"selected":""}>${escHtml(o)}</option>`).join("");
+        ctrl = `<select id="${id}" onchange="onVisualFieldChange('${ns}','${key}','str',this.value)">
+          <option value="" ${!hasVal?"selected":""}>${isDev ? "继承公共模板" : "未设定"}</option>${opts}
+        </select>`;
+      } else if (kind === "enum_int") {
+        const opts = (meta || []).map(o => `<option value="${o}" ${Number(val)===Number(o)&&hasVal?"selected":""}>${o}p</option>`).join("");
+        ctrl = `<select id="${id}" onchange="onVisualFieldChange('${ns}','${key}','int',this.value)">
+          <option value="" ${!hasVal?"selected":""}>${isDev ? "继承公共模板" : "未设定"}</option>${opts}
+        </select>`;
+      } else if (kind === "int" || kind === "float") {
+        const step = kind === "float" ? (meta?.[2] || 0.01) : 1;
+        ctrl = `<input type="number" id="${id}" step="${step}" min="${meta?.[0]??""}" max="${meta?.[1]??""}" value="${hasVal ? escHtml(val) : ""}" placeholder="${isDev ? "留空继承" : ""}" oninput="onVisualFieldChange('${ns}','${key}','${kind}',this.value)">`;
+      } else if (kind === "pw") {
+        ctrl = `<div class="pw-wrap"><input type="password" id="${id}" value="${hasVal ? escHtml(val) : ""}" placeholder="${isDev ? "留空继承" : ""}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)"><button type="button" class="pw-eye" onclick="togglePw('${id}')">👁</button></div>`;
+      } else if (kind === "textarea") {
+        ctrl = `<textarea id="${id}" style="min-height:84px" placeholder="${isDev ? "留空继承公共模板" : escHtml(meta || "")}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)">${hasVal ? escHtml(val) : ""}</textarea>`;
+      } else {
+        ctrl = `<input type="text" id="${id}" value="${hasVal ? escHtml(val) : ""}" placeholder="${isDev ? "留空继承" : escHtml(meta || "")}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)">`;
+      }
+      return `<div class="cfg-item ${wideCls} ${ovrCls}">
+        <div class="lbl-row"><b>${label}</b>${ovrTag}</div>
+        <div class="key-hint">${key}</div>
+        ${ctrl}
+      </div>`;
+    }).join("");
+    return (q ? `<div style="font-size:12px;color:var(--accent);margin:8px 0 4px">${g.label}</div>` : "") + `<div class="cfg-grid">${items}</div>`;
+  }).join("") || `<div class="svc-meta">未找到匹配的参数。</div>`;
+}
+
+window.switchVisualTab = function(ns, tabId) {
+  VISUAL_STATE[ns].tab = tabId;
+  VISUAL_STATE[ns].search = "";
+  const sEl = document.getElementById(ns + "_cfg_search");
+  if (sEl) sEl.value = "";
+  renderVisualEditor(ns);
+};
+window.filterVisualCfg = function(ns, q) {
+  VISUAL_STATE[ns].search = q || "";
+  renderVisualEditor(ns);
+};
+window.onVisualFieldChange = function(ns, key, kind, raw) {
+  const obj = VISUAL_STATE[ns].obj;
+  if (raw === "" || raw === null || raw === undefined) {
+    delete obj[key];
+  } else if (kind === "bool") {
+    obj[key] = raw === "true";
+  } else if (kind === "int") {
+    obj[key] = parseInt(raw, 10);
+  } else if (kind === "float") {
+    obj[key] = parseFloat(raw);
+  } else {
+    obj[key] = raw;
+  }
+  const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
+  const jEl = document.getElementById(jId);
+  if (jEl) jEl.value = JSON.stringify(obj, null, 2);
+  // Keep top summary inputs in sync when common template edits them
+  if (ns === "com") {
+    const map = { photoSourceUrl: "com_photo_url", pcHost: "com_pc_host", pveBaseUrl: "com_pve_url", pveNode: "com_pve_node", pveToken: "com_pve_token", haosBaseUrl: "com_haos_url", haosToken: "com_haos_token", haosWeatherEntityId: "com_weather", haosOutdoorTempEntityId: "com_outdoor" };
+    if (map[key] && document.getElementById(map[key])) document.getElementById(map[key]).value = raw;
+  }
+  // Toggle overridden badge highlight in-place without losing input focus
+  const itemEl = document.getElementById(`${ns}_vf_${key}`)?.closest(".cfg-item");
+  if (itemEl && ns === "dev") {
+    const isOvr = Object.prototype.hasOwnProperty.call(obj, key);
+    itemEl.classList.toggle("overridden", isOvr);
+  }
+};
+window.clearAllDevVisualOverrides = function() {
+  if (!confirm("清空当前设备的所有覆盖字段？保存后将全部继承全屋公共模板。")) return;
+  VISUAL_STATE.dev.obj = {};
+  document.getElementById("dev_ovr_json").value = "{}";
+  renderVisualEditor("dev");
+};
+window.copyJsonBox = async function(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  try { await navigator.clipboard.writeText(el.value); toast("已复制 JSON 到剪贴板"); }
+  catch { el.select(); document.execCommand("copy"); toast("已复制 JSON"); }
+};
+window.syncJsonToVisual = function(ns) {
+  const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
+  try {
+    const parsed = JSON.parse(document.getElementById(jId).value || "{}");
+    VISUAL_STATE[ns].obj = (parsed && typeof parsed === "object") ? parsed : {};
+    renderVisualEditor(ns);
+    toast("已从 JSON 同步回可视化表单");
+  } catch (e) { toast("JSON 格式错误：" + e.message, true); }
+};
 
 function editDeviceByIdx(idx) {
   const d = (DEV_STATE.devices || [])[idx];
   if (!d) return;
   EDITING_DEV_IS_NEW = false;
-  const ovr = d.overrides || {};
+  const ovr = JSON.parse(JSON.stringify(d.overrides || {}));
   document.getElementById("devEditTitle").textContent = `编辑档案：${d.name || d.id}`;
   document.getElementById("dev_id").value = d.id;
   document.getElementById("dev_id").disabled = true;
   document.getElementById("dev_name").value = d.name || "";
   document.getElementById("dev_room").value = d.room || "";
   document.getElementById("dev_use_common").checked = d.use_common !== false;
-  document.getElementById("dev_ovr_entities").value = ovr.haosEntityIds ?? "";
-  document.getElementById("dev_ovr_temp").value = ovr.haosTempEntityId ?? "";
-  document.getElementById("dev_ovr_hum").value = ovr.haosHumidityEntityId ?? "";
-  document.getElementById("dev_ovr_occ").value = ("haosOccupancyEntityId" in ovr) ? (ovr.haosOccupancyEntityId === "" ? '""' : ovr.haosOccupancyEntityId) : "";
-  document.getElementById("dev_ovr_bright").value = ovr.dayBrightnessPct !== undefined ? ovr.dayBrightnessPct : "";
-  document.getElementById("dev_ovr_night").value = ovr.autoNightClockMode === true ? "true" : (ovr.autoNightClockMode === false ? "false" : "");
-  document.getElementById("dev_ovr_lock").value = ovr.guestLockEnabled === true ? "true" : (ovr.guestLockEnabled === false ? "false" : "");
+  VISUAL_STATE.dev.obj = ovr;
   document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
+  renderVisualEditor("dev");
   document.getElementById("deviceEditorCard").classList.remove("hidden");
+  document.getElementById("deviceEditorCard").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function closeDeviceEditor() {
@@ -1609,31 +1887,8 @@ function closeDeviceEditor() {
 async function saveDeviceProfile(pushNow) {
   const id = document.getElementById("dev_id").value.trim();
   if (!id) { toast("请填写设备档案 ID", true); return; }
-  let ovr = {};
-  try {
-    ovr = JSON.parse(document.getElementById("dev_ovr_json").value || "{}");
-  } catch (e) {
-    toast("覆盖 JSON 格式错误: " + e.message, true);
-    return;
-  }
-  const setOrDel = (key, raw) => { if (raw === "") delete ovr[key]; else ovr[key] = raw; };
-  setOrDel("haosEntityIds", document.getElementById("dev_ovr_entities").value.trim());
-  setOrDel("haosTempEntityId", document.getElementById("dev_ovr_temp").value.trim());
-  setOrDel("haosHumidityEntityId", document.getElementById("dev_ovr_hum").value.trim());
-  const occRaw = document.getElementById("dev_ovr_occ").value.trim();
-  if (occRaw === '""' || occRaw === "''") ovr.haosOccupancyEntityId = "";
-  else if (occRaw !== "") ovr.haosOccupancyEntityId = occRaw;
-  const brRaw = document.getElementById("dev_ovr_bright").value.trim();
-  if (brRaw === "") delete ovr.dayBrightnessPct;
-  else ovr.dayBrightnessPct = Number(brRaw);
-  const nightRaw = document.getElementById("dev_ovr_night").value;
-  if (nightRaw === "true") ovr.autoNightClockMode = true;
-  else if (nightRaw === "false") ovr.autoNightClockMode = false;
-  else delete ovr.autoNightClockMode;
-  const lockRaw = document.getElementById("dev_ovr_lock").value;
-  if (lockRaw === "true") ovr.guestLockEnabled = true;
-  else if (lockRaw === "false") ovr.guestLockEnabled = false;
-  else delete ovr.guestLockEnabled;
+  const ovr = JSON.parse(JSON.stringify(VISUAL_STATE.dev.obj || {}));
+  document.getElementById("dev_ovr_json").value = JSON.stringify(ovr, null, 2);
 
   const res = await fetchJson("/api/devices/save", {
     method: "POST",
@@ -1714,18 +1969,14 @@ function fillCommonFromDevice() {
   document.getElementById("com_haos_token").value = com.haosToken || "";
   document.getElementById("com_weather").value = com.haosWeatherEntityId || "";
   document.getElementById("com_outdoor").value = com.haosOutdoorTempEntityId || "";
+  VISUAL_STATE.com.obj = JSON.parse(JSON.stringify(com || {}));
   document.getElementById("com_json").value = JSON.stringify(com, null, 2);
-  toast(`已从 ${first.name} 填入公共模板表单，请按需编辑后点击保存`);
+  renderVisualEditor("com");
+  toast(`已从 ${first.name} 填入公共模板可视化表单，请按需编辑后点击保存`);
 }
 
 async function saveCommonTemplate() {
-  let com = {};
-  try {
-    com = JSON.parse(document.getElementById("com_json").value || "{}");
-  } catch (e) {
-    toast("公共模板 JSON 格式错误: " + e.message, true);
-    return;
-  }
+  const com = JSON.parse(JSON.stringify(VISUAL_STATE.com.obj || {}));
   const applyVal = (k, elId) => {
     const v = document.getElementById(elId).value.trim();
     if (v === "") delete com[k];
