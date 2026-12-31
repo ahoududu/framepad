@@ -69,10 +69,18 @@
   }
   #splitHandle::after {
     content: ''; width: 3px; height: 48px; border-radius: 99px;
-    background: rgba(148,163,184,0.22); transition: all .18s;
+    background: rgba(148,163,184,0.22); transition: background .15s, height .15s, width .15s;
   }
   #splitHandle:hover::after, #splitHandle.dragging::after {
     width: 4px; height: 84px; background: #38bdf8; box-shadow: 0 0 10px rgba(56,189,248,0.65);
+  }
+  body.resizing-split, body.resizing-split * { user-select: none !important; cursor: col-resize !important; }
+  body.resizing-split #framePane, body.resizing-split #widgetCol { pointer-events: none !important; }
+  body.resizing-split .ambient-bg, body.resizing-split .layer { transition: none !important; }
+  #splitGuide {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 2px; z-index: 9998;
+    background: #38bdf8; box-shadow: 0 0 12px rgba(56,189,248,0.85);
+    display: none; pointer-events: none; will-change: transform;
   }
   #splitTip {
     position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -422,6 +430,7 @@
         <button class="icon-btn" onclick="toggleBgm()" title="BGM">♫</button>
         <button class="icon-btn" onclick="openModal('photo','timeline')" title="照片墙">⊞</button>
         <button class="icon-btn" onclick="openModal('photo','ctrl')" title="详情">ⓘ</button>
+        <button class="icon-btn" id="btnLiveToggle" style="width:auto;padding:0 7px;font-size:11px" onclick="toggleLiveMotion()" title="LIVE 实况自动播放开关">LIVE</button>
         <button class="icon-btn" onclick="cycleFrameStyle()" title="切换相框样式">▣</button>
         <button class="icon-btn" id="btnVidSeekB" style="display:none;width:auto;padding:0 6px" onclick="seekCurVideo(-10)">-10s</button>
         <button class="icon-btn" id="btnVidSeekF" style="display:none;width:auto;padding:0 6px" onclick="seekCurVideo(10)">+10s</button>
@@ -1005,10 +1014,16 @@
         } else if (!IS_LITE && cfg.photoPlayMotion && it.hasMotion && it.motionUrl) {
           wrap.appendChild(img);
           const mv = document.createElement('video');
-          mv.src = mediaUrl(it.motionUrl) + '?tx=1'; mv.muted = true; mv.loop = true; mv.autoplay = true; mv.playsInline = true;
+          const rawMv = mediaUrl(it.motionUrl);
+          const txMv = rawMv + (rawMv.includes('?') ? '&' : '?') + 'tx=1';
+          let mvTriedRaw = false;
+          mv.src = txMv; mv.muted = true; mv.loop = true; mv.autoplay = true; mv.playsInline = true;
           mv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:' + (cfg.photoScaleMode === 'CROP' ? 'cover' : 'contain') + ';opacity:0;transition:opacity .3s';
           mv.oncanplay = () => { mv.style.opacity = '1'; };
-          mv.onerror = () => mv.remove();
+          mv.onerror = () => {
+            if (!mvTriedRaw) { mvTriedRaw = true; mv.src = rawMv; mv.load(); mv.play().catch(() => {}); }
+            else mv.remove();
+          };
           wrap.appendChild(mv);
         } else {
           wrap.appendChild(img);
@@ -1936,7 +1951,7 @@
         <label class="chk-row"><span>视频混播 (photoIncludeVideos)</span><input type="checkbox" id="sVid" ${cfg.photoIncludeVideos?'checked':''}/></label>
         <label class="chk-row"><span>视频静音 (photoVideoMuted)</span><input type="checkbox" id="sMuted" ${cfg.photoVideoMuted?'checked':''}/></label>
         <label class="chk-row"><span>竖图双拼 (photoAutoCollage)</span><input type="checkbox" id="sDual" ${cfg.photoAutoCollage?'checked':''}/></label>
-        <label class="chk-row"><span>实况微动 (photoPlayMotion)</span><input type="checkbox" id="sMotion" ${cfg.photoPlayMotion?'checked':''}/></label>
+        <label class="chk-row"><span>LIVE 实况自动循环播放 (photoPlayMotion)</span><input type="checkbox" id="sMotion" ${cfg.photoPlayMotion?'checked':''}/></label>
         <label class="chk-row"><span>过滤非摄影图 (photoFilterNonScenic)</span><input type="checkbox" id="sNs" ${cfg.photoFilterNonScenic?'checked':''}/></label>
       </div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
@@ -2007,57 +2022,124 @@
     else if (e.key.toLowerCase() === 's') window.favCurrent();
   });
 
-  // Direct drag-to-resize splitter between photo frame and widget column
+  // Direct drag-to-resize splitter between photo frame and widget column (rAF + GPU guide line + window listeners)
   (function initSplitResize() {
     const handle = $('splitHandle');
     const main = $('mainArea');
     if (!handle || !main) return;
     const tip = document.createElement('div');
     tip.id = 'splitTip';
+    const guide = document.createElement('div');
+    guide.id = 'splitGuide';
+    document.body.appendChild(guide);
     document.body.appendChild(tip);
+
     let dragging = false;
-    const onMove = (clientX) => {
+    let activePid = null;
+    let pendingX = null;
+    let rafId = 0;
+    let latestRatio = cfg.frameSplitRatio || 0.57;
+
+    const computeAndPaint = (clientX) => {
       const rect = main.getBoundingClientRect();
       if (rect.width <= 100) return;
       const isRight = document.body.classList.contains('frame-right');
       let ratio = isRight ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
       ratio = Math.max(0.38, Math.min(0.78, ratio));
-      cfg.frameSplitRatio = Math.round(ratio * 1000) / 1000;
+      latestRatio = Math.round(ratio * 1000) / 1000;
       const pct = Math.round(ratio * 100);
+      const guideX = isRight ? (rect.right - ratio * rect.width) : (rect.left + ratio * rect.width);
+      guide.style.transform = `translate3d(${Math.round(guideX)}px, 0, 0)`;
+      guide.style.display = 'block';
       document.documentElement.style.setProperty('--split', `${Math.round(ratio * 1000) / 10}%`);
       tip.textContent = `相册 ${pct}% · 组件 ${100 - pct}%`;
       tip.style.display = 'block';
     };
-    const endDrag = () => {
-      if (!dragging) return;
-      dragging = false;
-      handle.classList.remove('dragging');
-      document.body.style.cursor = '';
-      tip.style.display = 'none';
-      saveCfg();
-      toast(`已保存分栏比例：相册 ${Math.round((cfg.frameSplitRatio || 0.57) * 100)}%`);
+
+    const scheduleMove = (clientX) => {
+      pendingX = clientX;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (dragging && pendingX !== null) {
+          computeAndPaint(pendingX);
+        }
+      });
     };
+
+    const onWinMove = (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      scheduleMove(e.clientX);
+    };
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      if (e && typeof e.clientX === 'number') {
+        computeAndPaint(e.clientX);
+      } else if (pendingX !== null) {
+        computeAndPaint(pendingX);
+      }
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      dragging = false;
+      pendingX = null;
+      handle.classList.remove('dragging');
+      document.body.classList.remove('resizing-split');
+      guide.style.display = 'none';
+      tip.style.display = 'none';
+      if (activePid !== null) {
+        try { handle.releasePointerCapture?.(activePid); } catch {}
+        activePid = null;
+      }
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+      window.removeEventListener('blur', endDrag);
+      cfg.frameSplitRatio = latestRatio;
+      saveCfg();
+      toast(`已保存分栏比例：相册 ${Math.round(latestRatio * 100)}%`);
+    };
+
+    handle.addEventListener('dragstart', e => e.preventDefault());
     handle.addEventListener('pointerdown', e => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       e.preventDefault();
       e.stopPropagation();
       dragging = true;
+      activePid = e.pointerId;
       handle.classList.add('dragging');
-      handle.setPointerCapture?.(e.pointerId);
-      document.body.style.cursor = 'col-resize';
-      onMove(e.clientX);
+      document.body.classList.add('resizing-split');
+      try { handle.setPointerCapture?.(e.pointerId); } catch {}
+      computeAndPaint(e.clientX);
+      window.addEventListener('pointermove', onWinMove, { passive: false });
+      window.addEventListener('pointerup', endDrag);
+      window.addEventListener('pointercancel', endDrag);
+      window.addEventListener('blur', endDrag);
     });
-    handle.addEventListener('pointermove', e => { if (dragging) { e.preventDefault(); onMove(e.clientX); } });
-    handle.addEventListener('pointerup', endDrag);
-    handle.addEventListener('pointercancel', endDrag);
     handle.addEventListener('dblclick', e => {
       e.stopPropagation();
+      latestRatio = 0.57;
       cfg.frameSplitRatio = 0.57;
       document.documentElement.style.setProperty('--split', '57%');
       saveCfg();
       toast('已恢复默认比例：相册 57% · 组件 43%');
     });
   })();
+
+  function syncLiveBtn() {
+    const b = $('btnLiveToggle');
+    if (!b) return;
+    b.textContent = cfg.photoPlayMotion ? 'LIVE 开' : 'LIVE 关';
+    b.style.color = cfg.photoPlayMotion ? '#34d399' : '#94a3b8';
+  }
+  window.toggleLiveMotion = () => {
+    cfg.photoPlayMotion = !cfg.photoPlayMotion;
+    saveCfg();
+    syncLiveBtn();
+    toast(cfg.photoPlayMotion ? 'LIVE 实况自动播放已开启' : 'LIVE 实况自动播放已关闭');
+    if (curGroup.length) showGroup(curGroup);
+  };
+  syncLiveBtn();
 
   // Boot
   applyLayout();

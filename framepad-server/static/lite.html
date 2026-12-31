@@ -985,25 +985,45 @@
       }
     } catch {}
   }
-  // Drag-to-resize sidebar width
+  // Drag-to-resize sidebar width (window listeners + rAF + releasePointerCapture)
   (function() {
     const h = document.getElementById('liteSplit');
     if (!h) return;
     const saved = parseInt(localStorage.getItem('fp_lite_side_w') || '0', 10);
     if (saved >= 260 && saved <= 640) document.documentElement.style.setProperty('--side-w', saved + 'px');
-    let drag = false, curW = saved || 390;
-    const move = x => {
+    let drag = false, activePid = null, curW = saved || 390, raf = 0, pendX = null;
+    const paint = x => {
       curW = Math.max(260, Math.min(Math.round(window.innerWidth * 0.52), Math.round(window.innerWidth - x)));
       document.documentElement.style.setProperty('--side-w', curW + 'px');
     };
-    const end = () => {
+    const onMove = e => {
       if (!drag) return;
-      drag = false; h.classList.remove('dragging');
+      e.preventDefault();
+      pendX = e.clientX;
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; if (drag && pendX !== null) paint(pendX); });
+    };
+    const end = e => {
+      if (!drag) return;
+      if (e && typeof e.clientX === 'number') paint(e.clientX);
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      drag = false; pendX = null; h.classList.remove('dragging');
+      if (activePid !== null) { try { h.releasePointerCapture?.(activePid); } catch {} activePid = null; }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
       try { localStorage.setItem('fp_lite_side_w', String(curW)); } catch {}
     };
-    h.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); drag = true; h.classList.add('dragging'); h.setPointerCapture?.(e.pointerId); move(e.clientX); });
-    h.addEventListener('pointermove', e => { if (drag) { e.preventDefault(); move(e.clientX); } });
-    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+    h.addEventListener('dragstart', e => e.preventDefault());
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      drag = true; activePid = e.pointerId; h.classList.add('dragging');
+      try { h.setPointerCapture?.(e.pointerId); } catch {}
+      paint(e.clientX);
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+    });
     h.addEventListener('dblclick', e => { e.stopPropagation(); curW = 390; document.documentElement.style.setProperty('--side-w', '390px'); try { localStorage.removeItem('fp_lite_side_w'); } catch {} });
   })();
 

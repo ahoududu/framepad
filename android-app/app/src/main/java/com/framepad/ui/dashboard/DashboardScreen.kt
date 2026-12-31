@@ -542,7 +542,8 @@ fun DashboardScreen(
               onCycleFrameStyle = onCyclePhotoFrameStyle,
               onToggleBgm = onTogglePhotoBgm,
               onClearPinnedPhoto = onClearPinnedPhoto,
-              onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
+              onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 },
+              onTogglePlayMotion = onTogglePlayMotion
             )
             AnimatedVisibility(
               visible = !state.floatingHudHidden,
@@ -741,7 +742,8 @@ fun DashboardScreen(
                   onCycleFrameStyle = onCyclePhotoFrameStyle,
                   onToggleBgm = onTogglePhotoBgm,
                   onClearPinnedPhoto = onClearPinnedPhoto,
-                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
+                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 },
+                  onTogglePlayMotion = onTogglePlayMotion
                 )
               } else {
                 PhotoFramePanel(
@@ -771,7 +773,8 @@ fun DashboardScreen(
                   onCycleFrameStyle = onCyclePhotoFrameStyle,
                   onToggleBgm = onTogglePhotoBgm,
                   onClearPinnedPhoto = onClearPinnedPhoto,
-                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 }
+                  onOpenPhotoSettings = { if (!state.config.guestLockEnabled) showSettingsTab = 2 },
+                  onTogglePlayMotion = onTogglePlayMotion
                 )
                 splitterHandle()
                 StackedWidgetColumn(
@@ -1422,6 +1425,7 @@ private fun PhotoFramePanel(
   state: DashboardUiState,
   isFloatingCanvas: Boolean,
   modifier: Modifier = Modifier,
+  onTogglePlayMotion: () -> Unit = {},
   onDoubleTap: () -> Unit,
   onFloatingCanvasTap: (() -> Unit)? = null,
   onNextPhoto: () -> Unit,
@@ -1876,41 +1880,73 @@ private fun PhotoFramePanel(
                 modifier = Modifier.fillMaxSize()
               )
               if (playMotionNow && photo.motionUrl.isNotBlank()) {
+                val txMotionUrl = if (state.config.photoUseTranscodedVideos) {
+                  photo.motionUrl + (if (photo.motionUrl.contains("?")) "&" else "?") + "tx=1"
+                } else photo.motionUrl
                 VideoMediaPlayer(
-                  url = photo.motionUrl,
+                  url = txMotionUrl,
+                  fallbackUrl = if (state.config.photoUseTranscodedVideos) photo.motionUrl else "",
                   headers = photo.headers,
                   scaleMode = state.config.photoScaleMode,
                   paused = state.isPhotoEffectivelyPaused,
                   muted = true,
+                  loop = state.config.photoPlayMotion,
                   isMotionOverlay = true,
                   onPrepared = {},
                   onProgress = { _, _ -> },
-                  onCompleted = { playMotionNow = false },
+                  onCompleted = { if (!state.config.photoPlayMotion) playMotionNow = false },
                   onError = { playMotionNow = false },
                   modifier = Modifier.fillMaxSize()
                 )
               }
               if (photo.motionUrl.isNotBlank()) {
-                Surface(
-                  shape = RoundedCornerShape(999.dp),
-                  color = Color(0x990B1120),
-                  border = BorderStroke(0.7.dp, if (playMotionNow) AccentAmber else AccentBlue.copy(alpha = 0.6f)),
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
                   modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(14.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                      playMotionNow = !playMotionNow
-                    }
                 ) {
-                  Text(
-                    text = if (playMotionNow) "LIVE 播放中" else "LIVE 实况",
-                    color = if (playMotionNow) AccentAmber else AccentBlue,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                  )
+                  Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0x990B1120),
+                    border = BorderStroke(0.7.dp, if (playMotionNow) AccentAmber else AccentBlue.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(999.dp))
+                      .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        playMotionNow = !playMotionNow
+                      }
+                  ) {
+                    Text(
+                      text = if (playMotionNow) "LIVE 播放中" else "LIVE 点击播放",
+                      color = if (playMotionNow) AccentAmber else AccentBlue,
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                  }
+                  Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0x990B1120),
+                    border = BorderStroke(0.7.dp, if (state.config.photoPlayMotion) AccentGreen.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(999.dp))
+                      .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val next = !state.config.photoPlayMotion
+                        playMotionNow = next
+                        onTogglePlayMotion()
+                      }
+                  ) {
+                    Text(
+                      text = if (state.config.photoPlayMotion) "自动播:开" else "自动播:关",
+                      color = if (state.config.photoPlayMotion) AccentGreen else Color(0xFF94A3B8),
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                  }
                 }
               }
               if (imageLoading) {
@@ -6865,7 +6901,7 @@ private fun PhotoDetailModal(
                   FilterChip(selected = false, onClick = onCycleTransition, label = { Text("转场：${state.config.photoTransitionStyle.label}", fontSize = 11.sp) })
                   FilterChip(selected = false, onClick = onCycleFrameStyle, label = { Text("画框：${state.config.photoFrameStyle.label}", fontSize = 11.sp) })
                   FilterChip(selected = state.config.photoAutoCollage, onClick = onToggleAutoCollage, label = { Text("竖图智能拼贴", fontSize = 11.sp) })
-                  FilterChip(selected = state.config.photoPlayMotion, onClick = onTogglePlayMotion, label = { Text("LIVE 微动", fontSize = 11.sp) })
+                  FilterChip(selected = state.config.photoPlayMotion, onClick = onTogglePlayMotion, label = { Text(if (state.config.photoPlayMotion) "LIVE 自动播:开" else "LIVE 自动播:关", fontSize = 11.sp) })
                   FilterChip(selected = state.config.photoBgmEnabled, onClick = onToggleBgm, label = { Text(if (state.config.photoBgmEnabled) "🎵 BGM 开" else "🎵 BGM 关", fontSize = 11.sp) })
                 }
               }

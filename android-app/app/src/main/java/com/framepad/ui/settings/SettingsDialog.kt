@@ -581,7 +581,7 @@ fun SettingsDialog(
               }
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = photoPlayMotion, onCheckedChange = { photoPlayMotion = it })
-                Text("动态照片微动播放（自动播放 MVIMG 内嵌小视频）", fontSize = 12.sp)
+                Text("LIVE 实况自动循环播放（打开即播，无需点击）", fontSize = 12.sp)
               }
               Text("转场动画风格", fontSize = 12.sp, color = Color(0xFF94A3B8))
               Row(
