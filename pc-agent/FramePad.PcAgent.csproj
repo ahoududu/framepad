@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FramePad.PcAgent</AssemblyName>
     <RootNamespace>FramePad.PcAgent</RootNamespace>
-    <Version>0.5.35</Version>
+    <Version>0.5.36</Version>
     <ApplicationIcon>Assets\framepad.ico</ApplicationIcon>
     <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

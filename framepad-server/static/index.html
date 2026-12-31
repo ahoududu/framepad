@@ -209,6 +209,20 @@
   .cfg-item .ovr-dot { font-size: 10px; color: var(--amber); background: rgba(251,191,36,0.14); padding: 1px 6px; border-radius: 999px; }
   .cfg-item .key-hint { font-size: 10.5px; color: var(--dim); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
   .cfg-item input, .cfg-item select, .cfg-item textarea { background: #10192d; margin-top: 5px; }
+  .wd-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin: 12px 0; }
+  .wd-kv-item { background: #0a1222; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .wd-kv-item .k { font-size: 11px; color: var(--muted); }
+  .wd-kv-item .v { font-size: 14px; font-weight: 650; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .wd-rec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .wd-rec { background: #0a1222; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+  .wd-rec.active { border-color: var(--accent); background: rgba(56,189,248,0.1); }
+  .wd-opts { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding-top: 12px; margin-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
+  .wd-opts label { margin: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+  .wd-opts input[type="text"], .wd-opts input[type="number"], .wd-opts select { width: auto; margin: 0; padding: 5px 8px; }
+  .wd-url { margin-top: 10px; padding: 8px 12px; border-radius: 9px; background: #060a12; border: 1px solid var(--border); font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #7dd3fc; word-break: break-all; }
+  #wdFleetGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }
+  .wd-modal { display: none; position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,0.8); align-items: center; justify-content: center; padding: 16px; }
+  .wd-modal .card { max-width: 92vw; max-height: 90vh; margin: 0; }
   .hidden { display: none !important; }
   @media (max-width: 960px) {
     :root { --side-w: 0px; }
@@ -260,7 +274,6 @@
     .svc-head { flex-direction: column; align-items: flex-start; }
     .svc-head .actions { width: 100%; }
     #dev_cfg_search, #com_cfg_search, #logFilterInput { max-width: 100% !important; width: 100% !important; }
-    #wdIframe { height: 68vh; }
     .toast { left: 12px; right: 12px; bottom: 12px; max-width: none; text-align: center; }
   }
 </style>
@@ -512,20 +525,51 @@
   </section>
 
   <section id="tab-webdisplay" class="hidden">
-    <div class="card" style="margin-bottom:14px">
-      <div class="svc-head" style="flex-wrap:wrap;gap:10px">
+    <div class="card">
+      <div class="svc-head">
         <div>
-          <h2 style="margin:0">网页版相册客户端与玩客云 / Kiosk 显示调优</h2>
-          <p style="font-size:12px;color:var(--muted);margin:4px 0 0">统一管理所有上报 EDID 的显示端（如玩客云 onecloud-1）：一键切换分辨率、软件比例纠偏、硬件加速与精简/完整版。</p>
+          <h2 style="margin:0">🎛️ 全端版本大盘、玩客云与网页显示端调优</h2>
+          <div class="svc-meta" style="margin:4px 0 0">原生直连管理（已移除嵌套 iframe）：统一查看全端在线状态、切换 VAAPI 档位、管理玩客云分辨率与远程运维。</div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <a id="wdLinkLite" href="/lite/" target="_blank" style="text-decoration:none"><button type="button">打开精简版 (/lite/)</button></a>
-          <a id="wdLinkFull" href="/display/" target="_blank" style="text-decoration:none"><button type="button">打开完整版 (/display/)</button></a>
-          <a id="wdLinkTuner" href="/display/devices/" target="_blank" style="text-decoration:none"><button type="button" class="primary">独立窗口打开调优页</button></a>
+        <div class="actions">
+          <a id="wdLinkLite" href="/framepad-photos/lite/" target="_blank" style="text-decoration:none"><button type="button">打开精简版</button></a>
+          <a id="wdLinkFull" href="/framepad-photos/display/" target="_blank" style="text-decoration:none"><button type="button">打开完整版</button></a>
+          <a id="wdLinkUpload" href="/framepad-photos/upload/" target="_blank" style="text-decoration:none"><button type="button">手机快传</button></a>
+          <button type="button" onclick="wdOpenQr()">📱 扫码快传</button>
+          <a id="wdLinkEink" href="/framepad-photos/eink/" target="_blank" style="text-decoration:none"><button type="button">墨水屏</button></a>
+          <button type="button" class="primary" onclick="wdLoadAll()">刷新列表</button>
         </div>
       </div>
     </div>
-    <iframe id="wdIframe" style="width:100%;min-height:560px;border:1px solid var(--border);border-radius:12px;background:#0b0e14;display:block;overflow:hidden" scrolling="no" loading="lazy"></iframe>
+
+    <div class="card" style="margin-top:16px">
+      <div class="svc-head">
+        <div>
+          <h3 style="margin:0">全端版本大盘与灰度运维 <span id="wdFleetSrvVer" class="badge ok">服务端 v-</span></h3>
+        </div>
+        <div class="actions">
+          <button type="button" class="sm" onclick="wdCanarySelected()">灰度重启选中玩客云</button>
+          <button type="button" class="sm" onclick="wdCanaryAll()">全部玩客云重启浏览器</button>
+        </div>
+      </div>
+      <div id="wdFleetGrid"><div class="svc-meta">正在加载设备大盘...</div></div>
+    </div>
+
+    <div id="wdClientsList" style="margin-top:16px;display:flex;flex-direction:column;gap:16px"></div>
+
+    <div id="wdShotModal" class="wd-modal" onclick="this.style.display='none'">
+      <div class="card" onclick="event.stopPropagation()">
+        <div class="svc-head"><h3 style="margin:0" id="wdShotTitle">远程截图预览</h3><button type="button" class="sm" onclick="document.getElementById('wdShotModal').style.display='none'">关闭</button></div>
+        <img id="wdShotImg" style="max-width:85vw;max-height:72vh;border-radius:8px;background:#000" alt="Kiosk Screenshot">
+      </div>
+    </div>
+    <div id="wdQrModal" class="wd-modal" onclick="this.style.display='none'">
+      <div class="card" style="max-width:360px;text-align:center" onclick="event.stopPropagation()">
+        <div class="svc-head"><h3 style="margin:0">📱 手机扫码快传</h3><button type="button" class="sm" onclick="document.getElementById('wdQrModal').style.display='none'">关闭</button></div>
+        <img id="wdQrImg" style="width:220px;height:220px;background:#fff;padding:8px;border-radius:12px;margin:0 auto" alt="快传二维码">
+        <div id="wdQrUrl" class="wd-url"></div>
+      </div>
+    </div>
   </section>
 
   <section id="tab-floorplan" class="hidden">
@@ -2634,21 +2678,217 @@ async function saveUpdaterConfig() {
   }
 }
 
+function _wdPhotoBase() {
+  return location.pathname.startsWith("/framepad-admin") ? "/framepad-photos" : "";
+}
 function initWebDisplayTab() {
-  const base = location.pathname.startsWith("/framepad-admin") ? "/framepad-photos" : "";
-  const liteUrl = base + "/lite/";
-  const fullUrl = base + "/display/";
-  const tunerUrl = base + "/display/devices/";
+  const base = _wdPhotoBase();
   const l1 = document.getElementById("wdLinkLite");
   const l2 = document.getElementById("wdLinkFull");
-  const l3 = document.getElementById("wdLinkTuner");
-  if (l1) l1.href = liteUrl;
-  if (l2) l2.href = fullUrl;
-  if (l3) l3.href = tunerUrl;
-  const fr = document.getElementById("wdIframe");
-  if (fr && fr.getAttribute("src") !== tunerUrl) fr.setAttribute("src", tunerUrl);
-  setTimeout(syncWdIframeHeight, 300);
+  const l3 = document.getElementById("wdLinkUpload");
+  const l4 = document.getElementById("wdLinkEink");
+  if (l1) l1.href = base + "/lite/";
+  if (l2) l2.href = base + "/display/";
+  if (l3) l3.href = base + "/upload/";
+  if (l4) l4.href = base + "/eink/";
+  wdLoadAll();
 }
+window.wdOpenQr = function() {
+  const base = _wdPhotoBase();
+  const u = location.origin + base + "/upload/";
+  document.getElementById("wdQrImg").src = base + "/display/hub/qr.svg?data=" + encodeURIComponent(u);
+  document.getElementById("wdQrUrl").textContent = u;
+  document.getElementById("wdQrModal").style.display = "flex";
+};
+async function wdApplyCfg(client, patch) {
+  const r = await fetch(_wdPhotoBase() + "/display/clients/apply", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client, ...patch }),
+  });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.error || "应用失败");
+  toast(`已下发到 ${client}（版本 v${d.desired.version}），玩客云约 5 秒内生效`);
+  await wdLoadAll();
+}
+async function wdSendCmd(client, cmd, label) {
+  const r = await fetch(_wdPhotoBase() + "/display/clients/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client, cmd }),
+  });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.error || "下发失败");
+  toast(`已向 ${client} 下发「${label || cmd}」（约 5 秒内执行）`);
+  if (cmd === "capture_screenshot") {
+    setTimeout(() => {
+      document.getElementById("wdShotTitle").textContent = `${client} · 远程截图预览`;
+      document.getElementById("wdShotImg").src = `${_wdPhotoBase()}/display/clients/screenshot?client=${encodeURIComponent(client)}&t=${Date.now()}`;
+      document.getElementById("wdShotModal").style.display = "flex";
+    }, 6500);
+  }
+}
+window.wdApplyAndroidProfile = async (devId, useTx) => {
+  try {
+    const r = await fetchJson("/api/fleet/capability", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: devId, photoUseTranscodedVideos: !!useTx, photoTranscodeMaxHeight: useTx ? 720 : 1080 }),
+    });
+    toast(r.ok ? `已更新 ${devId}：${useTx ? "VAAPI 720p 转码" : "原片直出"}` : (r.error || "更新失败"), !r.ok);
+  } catch (e) { toast(e.message, true); }
+};
+window.wdTriggerPcUpdate = async () => {
+  try {
+    const r = await fetchJson("/api/fleet/update-pc", { method: "POST" });
+    toast(r.ok ? "已通知 PC Agent 拉取镜像更新" : (r.error || "发送失败"), !r.ok);
+  } catch (e) { toast(e.message, true); }
+};
+window.wdCanarySelected = async () => {
+  const targets = [...document.querySelectorAll(".wd-canary-chk:checked")].map(el => el.value);
+  if (!targets.length) { toast("请先勾选至少一台玩客云进行灰度下发", true); return; }
+  const r = await fetchJson("/api/fleet/rollout", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targets, action: "restart_kiosk" }),
+  });
+  toast(r.ok ? `已灰度下发到 ${(r.queued || []).join(", ")}` : (r.error || "失败"), !r.ok);
+};
+window.wdCanaryAll = async () => {
+  const r = await fetchJson("/api/fleet/rollout", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "restart_kiosk" }),
+  });
+  toast(r.ok ? `已下发到 ${(r.queued || []).length} 台玩客云` : (r.error || "失败"), !r.ok);
+};
+function wdRenderClientCard(c) {
+  const rep = c.reported || {}, des = c.desired || {}, corr = c.correction || {};
+  const age = c.updated_at ? Math.max(0, Math.round(Date.now() / 1000 - c.updated_at)) : null;
+  const online = age !== null && age < 90;
+  const fullUrl = location.origin + _wdPhotoBase() + c.recommended_url_path;
+  const recs = (c.recommendations || []).map(r => {
+    const isActive = des.resolution === r.resolution;
+    return `<div class="wd-rec ${isActive ? "active" : ""}">
+      <div>
+        <div style="font-size:15px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          ${escHtml(r.resolution)} @ ${r.rate}Hz <span class="badge ${r.pll_safe ? "ok" : "warn"}">${escHtml(r.tag)}</span>
+        </div>
+        <div class="svc-meta" style="margin:6px 0 0">${escHtml(r.note)}</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span style="font-size:11.5px;color:var(--muted)">比例 ${escHtml(r.ratio)}${r.needs_correction ? ` · 纠偏 scaleY(${r.scale_y})` : ""}</span>
+        <button type="button" class="sm ${isActive ? "" : "primary"}" data-wd-client="${escHtml(c.client)}" data-wd-res="${escHtml(r.resolution)}" data-wd-rate="${r.rate}">${isActive ? "当前已下发" : "切换到此模式"}</button>
+      </div>
+    </div>`;
+  }).join("");
+  return `<div class="card">
+    <div class="svc-head">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 style="margin:0;font-size:16px">${escHtml(c.client)}</h3>
+        <span class="badge ${online ? "ok" : "warn"}">${online ? "在线" : (age != null ? age + "s 前上报" : "未上报")}</span>
+        <span class="badge">${des.mode === "full" ? "完整版" : "精简版"}</span>
+        ${rep.agent_version ? `<span class="badge">Agent v${escHtml(rep.agent_version)}</span>` : ""}
+      </div>
+      <div class="svc-meta" style="margin:0">${escHtml(rep.soc || "")}${rep.temp_c != null ? ` · ${rep.temp_c}°C` : ""}${rep.mem_used_mb != null ? ` · 内存 ${rep.mem_used_mb}/${rep.mem_total_mb}MB` : ""}</div>
+    </div>
+    <div class="wd-kv">
+      <div class="wd-kv-item"><div class="k">显示器原生 EDID</div><div class="v">${escHtml(rep.edid_native || "-")} (${escHtml(rep.panel_ratio || "-")})</div></div>
+      <div class="wd-kv-item"><div class="k">物理尺寸</div><div class="v">${escHtml(rep.physical_mm || "-")}</div></div>
+      <div class="wd-kv-item"><div class="k">当前输出模式</div><div class="v">${escHtml(rep.current_mode || "-")} @ ${rep.current_rate || "-"}Hz</div></div>
+      <div class="wd-kv-item"><div class="k">HDMI / 像素时钟</div><div class="v">${rep.hdmi_clock_mhz != null ? rep.hdmi_clock_mhz + " / " + rep.vid_clock_mhz + " MHz" : "-"}</div></div>
+      <div class="wd-kv-item"><div class="k">软件比例纠偏</div><div class="v">${corr.needed ? `scaleX ${corr.scale_x} / scaleY ${corr.scale_y}` : "无需纠偏"}</div></div>
+    </div>
+    <div class="wd-rec-grid">${recs || '<div class="svc-meta">等待设备上报支持分辨率列表…</div>'}</div>
+    <div class="wd-opts">
+      <label><input type="checkbox" class="wd-opt-corr" ${des.auto_correct ? "checked" : ""}> 启用软件比例纠偏</label>
+      <label><input type="checkbox" class="wd-opt-gpu" ${des.use_gpu ? "checked" : ""}> 硬件加速 (glamor)</label>
+      <label><input type="checkbox" class="wd-opt-dual" ${des.dual ? "checked" : ""}> 竖图双拼</label>
+      <label>场景 <select class="wd-opt-scene">
+        <option value="" ${!des.scene_preset ? "selected" : ""}>自定义</option>
+        <option value="entrance" ${des.scene_preset === "entrance" ? "selected" : ""}>玄关 · 精简天气日历</option>
+        <option value="living" ${des.scene_preset === "living" ? "selected" : ""}>客厅 · 全功能看板</option>
+        <option value="kids" ${des.scene_preset === "kids" ? "selected" : ""}>儿童房 · 纯成长相册</option>
+      </select></label>
+      <label>房间 <input type="text" class="wd-opt-room" value="${escHtml(des.room || "")}" placeholder="如：客厅" style="width:84px"></label>
+      <label>定时亮屏 <input type="text" class="wd-opt-sched" value="${escHtml(des.screen_schedule || "")}" placeholder="07:00-23:00" style="width:104px"></label>
+      <label>页面 <select class="wd-opt-mode"><option value="lite" ${des.mode === "lite" ? "selected" : ""}>精简版 (/lite/)</option><option value="full" ${des.mode === "full" ? "selected" : ""}>完整版 (/display/)</option></select></label>
+      <label>适应 <select class="wd-opt-fit"><option value="contain" ${des.fit === "contain" ? "selected" : ""}>完整 contain</option><option value="cover" ${des.fit === "cover" ? "selected" : ""}>铺满 cover</option></select></label>
+      <label>间隔(s) <input type="number" class="wd-opt-int" min="4" max="3600" value="${des.interval || 18}" style="width:72px"></label>
+      <button type="button" class="sm primary wd-opt-save" data-wd-client="${escHtml(c.client)}">保存选项</button>
+    </div>
+    <div class="wd-opts">
+      <strong style="color:var(--muted)">远程运维：</strong>
+      <button type="button" class="sm" data-wd-cmd="capture_screenshot" data-wd-client="${escHtml(c.client)}">📸 截图预览</button>
+      <button type="button" class="sm" data-wd-cmd="restart_kiosk" data-wd-client="${escHtml(c.client)}">🔄 重启浏览器</button>
+      <button type="button" class="sm" data-wd-cmd="screen_on" data-wd-client="${escHtml(c.client)}">☀ 开屏</button>
+      <button type="button" class="sm" data-wd-cmd="screen_off" data-wd-client="${escHtml(c.client)}">🌙 关屏</button>
+      <button type="button" class="sm" data-wd-cmd="update_agent" data-wd-client="${escHtml(c.client)}">⬆ 更新 Agent</button>
+      <button type="button" class="sm danger" data-wd-cmd="reboot_device" data-wd-client="${escHtml(c.client)}">⏻ 重启设备</button>
+    </div>
+    <div class="wd-url">${escHtml(fullUrl)}</div>
+  </div>`;
+}
+window.wdLoadAll = async function() {
+  try {
+    const fd = await fetchJson("/api/fleet/overview");
+    if (fd && fd.ok) {
+      document.getElementById("wdFleetSrvVer").textContent = `服务端 v${fd.server_version}`;
+      document.getElementById("wdFleetGrid").innerHTML = (fd.fleet || []).map(x => {
+        const kindLabel = x.kind === "android" ? "Android 平板" : (x.kind === "pc-agent" ? "Win PC Agent" : "玩客云 Kiosk");
+        const verTag = x.version && x.version !== "-" && x.version !== "agent" ? `v${x.version}` : (x.version || "-");
+        const chk = x.kind === "kiosk" ? `<input type="checkbox" class="wd-canary-chk" value="${escHtml(x.id)}" style="margin-right:6px">` : "";
+        const pcBtn = x.kind === "pc-agent" && x.online ? `<button type="button" class="sm" style="margin-top:6px" onclick="wdTriggerPcUpdate()">⬆ 远程更新 PC</button>` : "";
+        const nmLow = String(x.name || x.id || "").toLowerCase();
+        const isWeak = nmLow.includes("sm-t510") || nmLow.includes("mitv") || nmLow.includes("onecloud") || nmLow.includes("mibox");
+        const tip = x.kind === "android" ? (isWeak ? "推荐：VAAPI 720p + 1280px 缩略图" : "推荐：原片直出 + 2048px 缩略图") : (x.kind === "kiosk" ? "推荐：VAAPI 720p + 720px 缩略图" : "");
+        const capBtn = x.kind === "android" ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="sm" onclick="wdApplyAndroidProfile('${escHtml(x.id)}', true)">启用 VAAPI 720p</button><button type="button" class="sm" onclick="wdApplyAndroidProfile('${escHtml(x.id)}', false)">原片直出</button></div>` : "";
+        return `<div class="node-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <label style="display:flex;align-items:center;margin:0;color:var(--text);cursor:${x.kind==="kiosk"?"pointer":"default"}">${chk}<strong>${escHtml(x.name || x.id)}</strong></label>
+            <span class="badge ${x.online ? "ok" : "warn"}">${x.online ? "在线" : "离线"}</span>
+          </div>
+          <div class="svc-meta" style="margin:6px 0 0">${kindLabel} · ${escHtml(x.room || "未设房间")} · ${escHtml(verTag)}${x.ip ? " · " + escHtml(x.ip) : ""}</div>
+          ${tip ? `<div style="margin-top:4px;font-size:11.5px;color:#7dd3fc">${tip}</div>` : ""}
+          ${capBtn}${pcBtn}
+        </div>`;
+      }).join("") || '<div class="svc-meta">暂无纳管设备</div>';
+    }
+  } catch {}
+  const box = document.getElementById("wdClientsList");
+  if (!box) return;
+  try {
+    const r = await fetch(_wdPhotoBase() + "/display/clients", { cache: "no-store" });
+    const d = await r.json();
+    if (!d.clients || !d.clients.length) {
+      box.innerHTML = '<div class="card svc-meta">暂无上报的显示端设备。确保玩客云上的 <code>framepad-kiosk-agent.service</code> 正在运行。</div>';
+      return;
+    }
+    box.innerHTML = d.clients.map(wdRenderClientCard).join("");
+    box.querySelectorAll("button[data-wd-res]").forEach(b => {
+      b.onclick = () => wdApplyCfg(b.dataset.wdClient, { resolution: b.dataset.wdRes, rate: Number(b.dataset.wdRate) }).catch(e => toast(e.message, true));
+    });
+    box.querySelectorAll("button[data-wd-cmd]").forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.wdCmd === "reboot_device" && !confirm(`确认重启 ${b.dataset.wdClient}？`)) return;
+        wdSendCmd(b.dataset.wdClient, b.dataset.wdCmd, b.textContent.trim()).catch(e => toast(e.message, true));
+      };
+    });
+    box.querySelectorAll(".wd-opt-save").forEach(b => {
+      b.onclick = () => {
+        const card = b.closest(".card");
+        wdApplyCfg(b.dataset.wdClient, {
+          auto_correct: card.querySelector(".wd-opt-corr").checked,
+          use_gpu: card.querySelector(".wd-opt-gpu").checked,
+          dual: card.querySelector(".wd-opt-dual").checked,
+          scene_preset: card.querySelector(".wd-opt-scene").value,
+          room: card.querySelector(".wd-opt-room").value.trim(),
+          screen_schedule: card.querySelector(".wd-opt-sched").value.trim(),
+          mode: card.querySelector(".wd-opt-mode").value,
+          fit: card.querySelector(".wd-opt-fit").value,
+          interval: Number(card.querySelector(".wd-opt-int").value) || 18,
+        }).catch(e => toast(e.message, true));
+      };
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="card svc-meta">加载显示端列表失败：${escHtml(e.message)}</div>`;
+  }
+};
 
 async function loadMirrorStatus() {
   try {
@@ -3007,38 +3247,6 @@ loadMirrorStatus();
 loadAlertsSecurity();
 loadAiConfig();
 
-// ===== Auto-size #wdIframe to eliminate nested double scrollbars =====
-window.addEventListener("message", ev => {
-  if (ev.data && ev.data.type === "fp-iframe-height" && ev.data.h > 150) {
-    const f = document.getElementById("wdIframe");
-    if (f) f.style.height = Math.ceil(ev.data.h) + "px";
-  }
-});
-function syncWdIframeHeight() {
-  const f = document.getElementById("wdIframe");
-  if (!f) return;
-  try {
-    const d = f.contentDocument || f.contentWindow?.document;
-    if (d && d.body) {
-      const wrap = d.querySelector(".wrap") || d.body;
-      const h = Math.ceil(Math.max(wrap.scrollHeight || 0, wrap.getBoundingClientRect().height || 0) + 32);
-      if (h > 150) f.style.height = h + "px";
-    }
-  } catch {
-    f.removeAttribute("scrolling");
-    f.style.overflow = "auto";
-    f.style.height = "calc(100vh - 190px)";
-  }
-}
-document.getElementById("wdIframe")?.addEventListener("load", () => {
-  syncWdIframeHeight();
-  setTimeout(syncWdIframeHeight, 400);
-  setTimeout(syncWdIframeHeight, 1200);
-});
-setInterval(() => {
-  const t = document.getElementById("tab-webdisplay");
-  if (t && !t.classList.contains("hidden")) syncWdIframeHeight();
-}, 1000);
 </script>
 <datalist id="fp_haos_datalist"></datalist>
 </body>
