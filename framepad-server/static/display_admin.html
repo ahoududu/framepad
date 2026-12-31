@@ -72,9 +72,12 @@
       <h1>FramePad 显示端分辨率调优中心</h1>
       <div class="sub">自动接收显示端 EDID / 比例 / 硬件时钟上报，提供多组最优候选方案一键热切换与软件比例纠偏</div>
     </div>
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
       <a class="btn" id="lnkLite" href="/lite/" target="_blank" style="text-decoration:none">打开精简版</a>
       <a class="btn" id="lnkFull" href="/display/" target="_blank" style="text-decoration:none">打开完整版</a>
+      <a class="btn" id="lnkUpload" href="/upload/" target="_blank" style="text-decoration:none">手机快传</a>
+      <button class="btn" id="btnQrQuick">📱 扫码快传</button>
+      <a class="btn" id="lnkEink" href="/eink/" target="_blank" style="text-decoration:none">墨水屏</a>
       <button class="btn primary" id="btnReload">刷新列表</button>
     </div>
   </header>
@@ -96,6 +99,13 @@
     <img id="shotImg" style="max-width:85vw;max-height:72vh;border-radius:8px;background:#000" alt="Kiosk Screenshot"/>
   </div>
 </div>
+<div id="qrModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.8);align-items:center;justify-content:center;z-index:50" onclick="this.style.display='none'">
+  <div class="card" style="max-width:360px;margin:0;text-align:center" onclick="event.stopPropagation()">
+    <div class="card-head"><span class="title">📱 手机扫码快传</span><button class="btn" onclick="document.getElementById('qrModal').style.display='none'">关闭</button></div>
+    <img id="qrModalImg" style="width:220px;height:220px;background:#fff;padding:8px;border-radius:12px;margin:0 auto" alt="快传二维码"/>
+    <div id="qrModalUrl" class="url-box"></div>
+  </div>
+</div>
 <div id="toast"></div>
 <script>
 (() => {
@@ -110,6 +120,14 @@
   const BASE = apiBase();
   document.getElementById('lnkLite').href = BASE + '/lite/';
   document.getElementById('lnkFull').href = BASE + '/display/';
+  document.getElementById('lnkUpload').href = BASE + '/upload/';
+  document.getElementById('lnkEink').href = BASE + '/eink/';
+  document.getElementById('btnQrQuick').onclick = () => {
+    const u = location.origin + BASE + '/upload/';
+    document.getElementById('qrModalImg').src = BASE + '/display/hub/qr.svg?data=' + encodeURIComponent(u);
+    document.getElementById('qrModalUrl').textContent = u;
+    document.getElementById('qrModal').style.display = 'flex';
+  };
 
   async function applyCfg(client, patch) {
     const r = await fetch(BASE + '/display/clients/apply', {
@@ -154,6 +172,7 @@
         const kindLabel = x.kind === 'android' ? 'Android 平板' : (x.kind === 'pc-agent' ? 'Win PC Agent' : '玩客云 Kiosk');
         const verTag = x.version && x.version !== '-' && x.version !== 'agent' ? `v${x.version}` : (x.version || '-');
         const chk = x.kind === 'kiosk' ? `<input type="checkbox" class="canary-chk" value="${esc(x.id)}" style="margin-right:6px" />` : '';
+        const pcUpd = x.kind === 'pc-agent' && x.online ? `<button class="btn" style="padding:2px 8px;font-size:11px;margin-top:6px" onclick="triggerPcUpdate()">⬆ 远程更新 PC</button>` : '';
         return `
         <div class="kv-item">
           <div style="display:flex;justify-content:space-between;align-items:center">
@@ -161,10 +180,20 @@
             <span class="badge ${x.online ? 'ok' : 'warn'}">${x.online ? '在线' : '离线'}</span>
           </div>
           <div class="k" style="margin-top:4px">${kindLabel} · ${esc(x.room || '未设房间')} · ${esc(verTag)}${x.ip ? ' · ' + esc(x.ip) : ''}</div>
+          ${pcUpd}
         </div>`;
       }).join('') || '<div class="sub">暂无纳管设备</div>';
     } catch {}
   }
+
+  window.triggerPcUpdate = async () => {
+    try {
+      const admBase = location.pathname.startsWith('/framepad-photos') ? '/framepad-admin' : '';
+      const r = await fetch(admBase + '/api/fleet/update-pc', { method: 'POST' });
+      const d = await r.json();
+      toast(d.ok ? '已通知 PC Agent 拉取镜像更新' : (d.error || '发送失败'));
+    } catch (e) { toast(e.message); }
+  };
 
   document.getElementById('btnCanarySel').onclick = async () => {
     const targets = [...document.querySelectorAll('.canary-chk:checked')].map(el => el.value);
@@ -273,6 +302,7 @@
           <button class="btn" data-cmd="restart_kiosk" data-client="${esc(c.client)}">🔄 重启浏览器</button>
           <button class="btn" data-cmd="screen_on" data-client="${esc(c.client)}">☀ 开屏</button>
           <button class="btn" data-cmd="screen_off" data-client="${esc(c.client)}">🌙 关屏</button>
+          <button class="btn" data-cmd="update_agent" data-client="${esc(c.client)}">⬆ 更新 Agent</button>
           <button class="btn" data-cmd="reboot_device" data-client="${esc(c.client)}" style="color:#fca5a5">⏻ 重启设备</button>
         </div>
         <div class="url-box">${esc(fullUrl)}</div>

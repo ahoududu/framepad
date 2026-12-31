@@ -1046,6 +1046,10 @@
       try {
         const d = await fetchFeed();
         queue = cfg.photoIncludeVideos ? (d.items || []) : (d.items || []).filter(x => (x.mediaType || 'IMAGE') !== 'VIDEO');
+        if (typeof window._fpAiFilterFn === 'function') {
+          const filtered = queue.filter(window._fpAiFilterFn);
+          if (filtered.length >= 3) queue = filtered;
+        }
         cursor = -1; totalPhotos = d.total_photos || 0; totalVideos = d.total_videos || 0; deckProg = d.deck_progress || '';
         $('nasPhotoPill').textContent = `${totalPhotos.toLocaleString()} 张照片`;
         if (d.pinned && d.pinned.mediaUrl && `${d.pinned.mediaRel}|${d.pinned.expires_at}` !== lastPinKey) {
@@ -1820,6 +1824,7 @@
     toast('已恢复全部手动隐藏照片'); renderModalPhoto('review');
   };
   window.showOnePhoto = i => { const it = (window._tlItems||[])[i]; if (it) { showGroup([it]); closeModal(); } };
+  window.showGroup = showGroup;
   window.prevPhoto = prevPhoto; window.nextPhoto = nextPhoto; window.togglePlay = togglePlay;
   window.favCurrent = async () => {
     const f = curGroup[0]; if (!f) return;

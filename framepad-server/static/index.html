@@ -536,6 +536,12 @@
           <div><label>看板可选 PIN 锁（留空不改）</label><input type="password" id="sec_pin" placeholder="设置后 /display 需输 PIN"></div>
           <div><label>访客只读 Token（留空不改）</label><input type="password" id="sec_tok" placeholder="?token=xxx 免输 PIN"></div>
         </div>
+        <div class="row" style="margin-bottom:10px">
+          <div><label>玄关通勤高德 Key（留空不改）</label><input type="password" id="ent_key" placeholder="AMap Web服务 Key"></div>
+          <div><label>家经纬度 (lng,lat)</label><input type="text" id="ent_orig" placeholder="119.506,32.183"></div>
+          <div><label>公司经纬度 (lng,lat)</label><input type="text" id="ent_dest" placeholder="119.450,32.200"></div>
+          <div><label>终点简称</label><input type="text" id="ent_dest_lbl" placeholder="公司"></div>
+        </div>
         <div style="display:flex;gap:8px;align-items:center">
           <button type="button" class="primary" onclick="saveAlertsSecurity()">保存告警与安全设置</button>
           <span id="al_sec_status" style="font-size:12px;color:var(--muted)"></span>
@@ -555,6 +561,22 @@
           <label class="chk"><input type="checkbox" id="bc_wh"> 同步推送到手机 Webhook</label>
           <button type="button" class="primary" onclick="sendFamilyBroadcast()">一键发送</button>
           <span id="bc_status" style="font-size:12px;color:var(--muted)"></span>
+        </div>
+      </div>
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">🧠 OpenCV 人脸识别 & 核显加速配置（SFace + VAAPI）</h2>
+          <span id="ai_hw_badge" style="font-size:12px;color:var(--muted)">检测中…</span>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <label class="chk"><input type="checkbox" id="ai_cv_enabled" checked> 启用 OpenCV 人脸检测与聚类</label>
+          <label class="chk"><input type="checkbox" id="ai_hw_accel"> 尝试核显加速（OpenCL，无 ICD 自动回退 CPU）</label>
+          <label class="chk"><input type="checkbox" id="ai_vaapi" checked> 视频缩略图/转码优先 VAAPI 硬解</label>
+          <div><label>SFace 聚类阈值 (0.20~0.75)</label><input type="number" id="ai_thresh" min="0.20" max="0.75" step="0.01" value="0.363"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="primary" onclick="saveAiConfig()">保存 AI 与核显配置</button>
+          <span id="ai_hw_detail" style="font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -2014,17 +2036,21 @@ async function loadAlertsSecurity() {
   try {
     const r = await fetchJson("/api/alerts/config");
     if (!r || !r.ok) return;
-    const al = r.alerts || {}, sec = r.security || {}, wh = al.webhooks_set || {};
+    const al = r.alerts || {}, sec = r.security || {}, wh = al.webhooks_set || {}, ent = r.entrance || {};
     document.getElementById("al_enabled").checked = !!al.enabled;
     document.getElementById("al_speak").checked = !!al.speak_enabled;
     document.getElementById("al_temp_c").value = al.disk_temp_warn_c || 55;
     document.getElementById("al_power_w").value = al.high_power_warn_w || 3200;
     document.getElementById("al_ac_h").value = al.ac_on_hours_warn || 3;
+    if (document.getElementById("ent_orig")) document.getElementById("ent_orig").value = ent.origin_lnglat || "";
+    if (document.getElementById("ent_dest")) document.getElementById("ent_dest").value = ent.dest_lnglat || "";
+    if (document.getElementById("ent_dest_lbl")) document.getElementById("ent_dest_lbl").value = ent.dest_label || "公司";
     const tags = [
       wh.serverchan_key ? "Server酱✓" : "",
       wh.bark_url ? "Bark✓" : "",
       wh.wecom_webhook ? "企微✓" : "",
       wh.telegram_bot_token ? "TG✓" : "",
+      ent.amap_key_set ? "高德通勤✓" : "",
       sec.display_pin_set ? "PIN已设" : "无PIN",
       sec.guest_token_set ? "Token已设" : "无Token",
     ].filter(Boolean).join(" · ");
@@ -2053,6 +2079,12 @@ async function saveAlertsSecurity() {
         security: {
           display_pin: valOrKeep("sec_pin"),
           guest_token: valOrKeep("sec_tok"),
+        },
+        entrance: {
+          amap_key: valOrKeep("ent_key"),
+          origin_lnglat: (document.getElementById("ent_orig")?.value || "").trim(),
+          dest_lnglat: (document.getElementById("ent_dest")?.value || "").trim(),
+          dest_label: (document.getElementById("ent_dest_lbl")?.value || "公司").trim(),
         },
       }),
     });
@@ -2093,10 +2125,41 @@ async function sendFamilyBroadcast() {
   }
 }
 
+async function loadAiConfig() {
+  try {
+    const r = await fetchJson("/api/ai/config");
+    if (!r || !r.ok) return;
+    const c = r.config || {}, h = r.hardware || {};
+    document.getElementById("ai_cv_enabled").checked = c.opencv_enabled !== false;
+    document.getElementById("ai_hw_accel").checked = !!c.use_hw_accel;
+    document.getElementById("ai_vaapi").checked = c.vaapi_transcode !== false;
+    document.getElementById("ai_thresh").value = c.sface_threshold || 0.363;
+    document.getElementById("ai_hw_badge").textContent = `当前后端: ${(h.active_backend || "cpu").toUpperCase()} · OpenCV ${h.cv2_version || "-"}`;
+    document.getElementById("ai_hw_detail").textContent = `renderD128:${h.dri_render?"✓":"✗"} · kfd:${h.kfd?"✓":"✗"} · VAAPI驱动:${h.vaapi_driver?"✓":"✗"} · OpenCL ICD:${h.have_opencl?"✓":"✗"} · YuNet:${h.yunet_ready?"✓":"✗"} · SFace:${h.sface_ready?"✓":"✗"} · ffmpeg:${h.ffmpeg_installed?"✓":"✗"}`;
+  } catch {}
+}
+
+async function saveAiConfig() {
+  try {
+    const r = await fetchJson("/api/ai/config", {
+      method: "POST",
+      body: JSON.stringify({
+        opencv_enabled: document.getElementById("ai_cv_enabled").checked,
+        use_hw_accel: document.getElementById("ai_hw_accel").checked,
+        vaapi_transcode: document.getElementById("ai_vaapi").checked,
+        sface_threshold: Number(document.getElementById("ai_thresh").value) || 0.363,
+      }),
+    });
+    if (r.ok) { alert("AI 与核显配置已保存，生效后端：" + ((r.hardware?.active_backend || "cpu").toUpperCase())); loadAiConfig(); }
+    else alert(r.error || "保存失败");
+  } catch (e) { alert("保存失败: " + e.message); }
+}
+
 loadOverview();
 loadUpdateStatus();
 loadMirrorStatus();
 loadAlertsSecurity();
+loadAiConfig();
 </script>
 </body>
 </html>

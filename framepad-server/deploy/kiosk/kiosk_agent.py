@@ -11,7 +11,7 @@ import urllib.request
 
 SERVER_BASE = os.environ.get("FRAMEPAD_SERVER_BASE", "http://10.1.1.31:61209").rstrip("/")
 CLIENT_ID = os.environ.get("FRAMEPAD_CLIENT_ID", "onecloud-1").strip()
-AGENT_VERSION = "0.5.14"
+AGENT_VERSION = "0.5.16"
 XORG_CONF = "/etc/X11/xorg.conf.d/20-framepad-display.conf"
 ENV_FILE = "/etc/framepad-kiosk.env"
 START_SH = "/opt/framepad-kiosk/start-kiosk.sh"
@@ -298,6 +298,31 @@ def _capture_and_upload_screenshot() -> None:
         print(f"[agent] screenshot upload error: {exc}", flush=True)
 
 
+def _self_update_agent() -> None:
+    import hashlib
+    tmp_py = "/tmp/kiosk_agent_new.py"
+    target = os.path.abspath(__file__)
+    try:
+        req = urllib.request.Request(f"{SERVER_BASE}/updates/kiosk-agent", headers={"User-Agent": f"FramePad-Kiosk/{AGENT_VERSION}"})
+        with urllib.request.urlopen(req, timeout=15.0) as r:
+            raw = r.read()
+            expected = str(r.headers.get("X-FramePad-SHA256") or "").strip().lower()
+        if expected and hashlib.sha256(raw).hexdigest().lower() != expected:
+            print("[agent] self-update SHA256 mismatch, abort", flush=True)
+            return
+        with open(tmp_py, "wb") as f:
+            f.write(raw)
+        if subprocess.run(["python3", "-m", "py_compile", tmp_py], capture_output=True).returncode != 0:
+            print("[agent] self-update syntax check failed, abort", flush=True)
+            return
+        os.chmod(tmp_py, 0o755)
+        os.replace(tmp_py, target)
+        print("[agent] self-updated, restarting service...", flush=True)
+        subprocess.Popen(["sh", "-c", "sleep 1; systemctl restart framepad-kiosk-agent.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as exc:
+        print(f"[agent] self-update error: {exc}", flush=True)
+
+
 def _handle_remote_command(cmd_obj: dict) -> None:
     cmd = str((cmd_obj or {}).get("cmd") or "").strip()
     print(f"[agent] remote command: {cmd}", flush=True)
@@ -309,6 +334,8 @@ def _handle_remote_command(cmd_obj: dict) -> None:
         _set_screen_power(False)
     elif cmd == "capture_screenshot":
         _capture_and_upload_screenshot()
+    elif cmd == "update_agent":
+        _self_update_agent()
     elif cmd == "reboot_device":
         subprocess.run(["reboot"], timeout=10)
 

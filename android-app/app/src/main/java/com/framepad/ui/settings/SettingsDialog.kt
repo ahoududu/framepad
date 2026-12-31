@@ -1129,6 +1129,26 @@ fun SettingsDialog(
                     ) { Text("从服务端拉取", fontSize = 11.sp) }
 
                     OutlinedButton(
+                      enabled = !syncBusy,
+                      onClick = {
+                        syncBusy = true
+                        syncStatusText = "正在双向同步 Web/Android 自动化规则..."
+                        uiScope.launch {
+                          val res = com.framepad.data.settings.ServerSyncClient()
+                            .syncSharedRules(serverSyncUrl.ifBlank { photoSourceUrl }, config.applianceRulesJson)
+                          res.onSuccess { (mergedJson, cnt) ->
+                            // Apply merged shared rules immediately via save
+                            syncStatusText = "规则双向同步完成（上报 $cnt 条，已合并服务端共享规则）"
+                            onSave(config.copy(applianceRulesJson = mergedJson))
+                          }.onFailure { err ->
+                            syncStatusText = "规则同步失败：${err.message}"
+                          }
+                          syncBusy = false
+                        }
+                      }
+                    ) { Text("同步共享规则", fontSize = 11.sp) }
+
+                    OutlinedButton(
                       enabled = !syncBusy && serverSyncUrl.isNotBlank() && serverDeviceId.isNotBlank(),
                       onClick = {
                         syncBusy = true

@@ -121,6 +121,71 @@
   let exTab = 'alerts';
   let dbTimer = null;
   let dbActiveKey = '';
+  let aiFilterMode = localStorage.getItem('fp_ai_filter_mode') || 'all';
+  let aiBadSet = new Set();
+  let aiHiSet = new Set();
+  let aiPersonRels = null;
+  let aiPersonLabel = '';
+  let cmpPairs = [];
+  let cmpIdx = 0;
+
+  async function refreshAiFilterSets() {
+    try {
+      const d = await (await fetch(api('/display/hub/curator/filter-sets'), { cache: 'no-store' })).json();
+      if (d && d.ok) {
+        aiBadSet = new Set(d.bad_rels || []);
+        aiHiSet = new Set(d.highlight_rels || []);
+      }
+    } catch {}
+  }
+  window._fpAiFilterFn = item => {
+    const rel = String((item && (item.rel || item.mediaRel)) || '');
+    if (!rel) return true;
+    if (aiPersonRels && aiPersonRels.size) return aiPersonRels.has(rel);
+    if (aiFilterMode === 'all') return true;
+    if (aiFilterMode === 'skip_bad') return !aiBadSet.has(rel);
+    if (aiFilterMode === 'only_hi') return aiHiSet.size ? aiHiSet.has(rel) : !aiBadSet.has(rel);
+    return true;
+  };
+  window.fpSetAiFilter = m => {
+    aiPersonRels = null; aiPersonLabel = '';
+    aiFilterMode = m;
+    localStorage.setItem('fp_ai_filter_mode', m);
+    window.toast?.(m === 'all' ? '已恢复全部照片轮播' : (m === 'skip_bad' ? '已开启：跳过模糊/重复/截屏' : '已开启：仅看 AI 精选'));
+    renderExtras();
+  };
+  window.fpFilterByPerson = (label, relsJson) => {
+    try {
+      const rels = JSON.parse(decodeURIComponent(relsJson));
+      aiPersonRels = new Set(rels);
+      aiPersonLabel = label;
+      window.toast?.(`已切换轮播人物专题：「${label}」（${rels.length} 张）`);
+      renderExtras();
+    } catch {}
+  };
+  window.fpClearPersonFilter = () => {
+    aiPersonRels = null; aiPersonLabel = '';
+    window.toast?.('已取消人物专题筛选');
+    renderExtras();
+  };
+  window.fpVoiceAssist = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { window.toast?.('当前浏览器不支持语音识别（需 HTTPS 或 Chrome/Edge）'); return; }
+    const rec = new SR();
+    rec.lang = 'zh-CN'; rec.interimResults = false; rec.maxAlternatives = 1;
+    window.toast?.('🎤 请说出指令（如：打开客厅灯）…', 4000);
+    rec.onresult = async ev => {
+      const txt = (ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || '';
+      if (!txt) return;
+      window.toast?.(`识别：${txt}`, 2500);
+      try {
+        const r = await (await fetch(api('/display/hub/haos/assist'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: txt }) })).json();
+        window.toast?.(r.reply || r.speech || (r.ok ? '已执行' : (r.error || '执行失败')), 4000);
+      } catch (e) { window.toast?.('语音指令发送失败: ' + e.message); }
+    };
+    rec.onerror = e => window.toast?.('语音识别错误: ' + e.error);
+    rec.start();
+  };
 
   // Optional PIN / Guest token check
   async function checkSecurityGate() {
@@ -174,11 +239,20 @@
     bTv.textContent = '📺 TV';
     bTv.onclick = toggleTvMode;
 
+    const bMic = document.createElement('button');
+    bMic.id = 'fpBtnMic';
+    bMic.className = 'dock-btn';
+    bMic.title = '语音唤醒 HAOS Assist 中文控家';
+    bMic.textContent = '🎤';
+    bMic.onclick = window.fpVoiceAssist;
+
     if (rightGroup && rightGroup !== dock) {
       rightGroup.insertBefore(bTv, rightGroup.firstChild);
+      rightGroup.insertBefore(bMic, rightGroup.firstChild);
       rightGroup.insertBefore(bEx, rightGroup.firstChild);
     } else {
       dock.appendChild(bEx);
+      dock.appendChild(bMic);
       dock.appendChild(bTv);
     }
     if (new URLSearchParams(location.search).get('tv') === '1') {
@@ -320,8 +394,10 @@
   async function renderExtras() {
     const tabs = [
       ['alerts', '🔔 主动告警与环境'],
-      ['energy', '📊 能耗月报与偷电排行'],
-      ['curator', '🤖 AI 精选与相册健康'],
+      ['entrance', '🚪 出门与扫码快传'],
+      ['auto', '⚡ 自动化联动'],
+      ['energy', '📊 能耗月报与账单'],
+      ['curator', '🤖 AI 精选与人物'],
       ['rules', '🧩 自定义家电卡片'],
     ];
     document.getElementById('fpExTabs').innerHTML = tabs.map(([k, l]) =>
@@ -354,8 +430,96 @@
             <button class="mbtn" onclick="fpDismissOne('${esc(a.id)}')">忽略</button>
           </div>`).join('') || '<div class="hint">当前无未处理告警</div>'}
         </div>`;
+    } else if (exTab === 'entrance') {
+      const [ent, tgts] = await Promise.all([
+        fetch(api('/display/hub/entrance'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+        fetch(api('/display/targets'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({ targets: [] })),
+      ]);
+      const cm = ent.commute || {};
+      const pcs = (ent.parcels && ent.parcels.parcels) || [];
+      const qrOpts = (tgts.targets || [{ id: 'all', label: '全屋所有屏幕' }]);
+      const defUrl = `${location.origin}${api('/upload/')}?target=all`;
+      body.innerHTML = `
+        <div class="fp-ex-grid">
+          <div class="fp-ex-card">
+            <strong style="color:#38bdf8">🚗 出门通勤与天气建议</strong>
+            <div style="font-size:14px;color:#f1f5f9">${esc(cm.summary || '暂无通勤配置')}</div>
+            <div class="hint">${cm.configured ? '已接入高德实时驾车路况（10 分钟缓存）' : '未配置高德 Key，可在管理台「玄关通勤」填入 Key 与起终点'}</div>
+          </div>
+          <div class="fp-ex-card" style="align-items:center;text-align:center">
+            <strong style="color:#4ade80">📱 手机扫码快传（按房间定向投屏）</strong>
+            <select id="qrTargetSel" onchange="fpUpdateQr()" style="height:30px;border-radius:7px;background:#1a2232;border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 8px">
+              ${qrOpts.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('')}
+            </select>
+            <img id="exQrImg" src="${esc(api('/display/hub/qr.svg?data=' + encodeURIComponent(defUrl)))}" style="width:156px;height:156px;background:#fff;padding:6px;border-radius:10px" alt="扫码快传"/>
+            <div id="exQrUrl" class="hint" style="word-break:break-all;font-size:10.5px">${esc(defUrl)}</div>
+          </div>
+        </div>
+        <div class="fp-ex-card">
+          <strong>📦 待取快递登记与提醒</strong>
+          <div class="fp-ex-grid">
+            <input id="pcCode" placeholder="取件码，如 3-2-1805" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <input id="pcStation" placeholder="驿站，如 菜鸟驿站" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <input id="pcCarrier" placeholder="快递公司，如 顺丰" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <button class="mbtn pri" onclick="fpAddParcel()">+ 添加待取快递</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+            ${pcs.map(p => `<div class="fp-ex-row" style="padding:7px 10px;border-radius:8px;background:rgba(255,255,255,.04)">
+              <div><strong style="color:#fbbf24;font-size:15px">${esc(p.code)}</strong> · ${esc(p.station || '驿站')} <span class="hint">${esc(p.carrier || '')}</span></div>
+              <div style="display:flex;gap:6px"><button class="mbtn pri" style="padding:2px 8px;font-size:11px" onclick="fpPickParcel('${esc(p.id)}')">已取件</button><button class="mbtn danger" style="padding:2px 8px;font-size:11px" onclick="fpDelParcel('${esc(p.id)}')">删除</button></div>
+            </div>`).join('') || '<div class="hint">当前无待取快递 🎉</div>'}
+          </div>
+        </div>`;
+    } else if (exTab === 'auto') {
+      const [ar, ha] = await Promise.all([
+        fetch(api('/display/hub/auto-rules'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({ rules: [] })),
+        fetch(api('/display/hub/haos'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+      ]);
+      const eids = [...(ha.switches || []), ...(ha.lights || []), ...(ha.climates || [])].slice(0, 100);
+      body.innerHTML = `
+        <div class="fp-ex-card">
+          <strong>新建轻量自动化规则（IF → THEN）</strong>
+          <div class="fp-ex-grid">
+            <input id="auName" placeholder="规则名，如：雾霾提醒" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <select id="auTrig" style="height:32px;border-radius:8px;background:#1a2232;border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 8px">
+              <option value="aqi_above">AQI 大于</option>
+              <option value="temp_above">室内温度高于 (°C)</option>
+              <option value="temp_below">室内温度低于 (°C)</option>
+              <option value="power_above">总功率高于 (W)</option>
+              <option value="power_below">指定插座低于 (W)</option>
+              <option value="time_daily">每日定时 (HHMM 如 2300)</option>
+            </select>
+            <input id="auThresh" type="number" value="120" placeholder="阈值" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <select id="auAct" style="height:32px;border-radius:8px;background:#1a2232;border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 8px">
+              <option value="alert_banner">弹出顶部横幅</option>
+              <option value="speak">小爱语音播报</option>
+              <option value="webhook">手机 Webhook 推送</option>
+              <option value="haos_turn_off">关闭 HAOS 设备</option>
+              <option value="haos_turn_on">开启 HAOS 设备</option>
+              <option value="kiosk_screen_off">玩客云关屏</option>
+              <option value="kiosk_screen_on">玩客云开屏</option>
+            </select>
+          </div>
+          <div class="fp-ex-grid">
+            <select id="auTarget" style="height:32px;border-radius:8px;background:#1a2232;border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 8px">
+              <option value="">目标设备（可选）</option>
+              ${eids.map(x => `<option value="${esc(x.entity_id)}">${esc(x.name)}</option>`).join('')}
+            </select>
+            <input id="auText" placeholder="提示/播报文案（可选）" style="height:32px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);color:#fff;padding:0 10px"/>
+            <button class="mbtn pri" onclick="fpSaveAuto()">保存规则</button>
+          </div>
+        </div>
+        <div class="fp-ex-grid">
+          ${(ar.rules || []).map(r => `<div class="fp-ex-card">
+            <div class="fp-ex-row"><strong>${esc(r.name)}</strong><button class="mbtn danger" style="padding:2px 8px;font-size:11px" onclick="fpDelAuto('${esc(r.id)}')">删除</button></div>
+            <div class="hint">${esc(r.trigger_kind)} (${r.threshold}) → ${esc(r.action_kind)} ${esc(r.action_target || '')}</div>
+          </div>`).join('') || '<div class="hint">暂无自动化规则。</div>'}
+        </div>`;
     } else if (exTab === 'energy') {
-      const r = await fetch(api('/display/hub/energy/report'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({}));
+      const [r, bill] = await Promise.all([
+        fetch(api('/display/hub/energy/report'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+        fetch(api('/display/hub/energy/bill'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+      ]);
       const daily = r.daily || [];
       const maxKwh = Math.max(1, ...daily.map(x => Number(x.est_kwh || 0)));
       const hourly = r.hourly || [];
@@ -364,6 +528,7 @@
         <div class="fp-ex-grid">
           <div class="fp-ex-card"><span class="hint">历史采样点数</span><strong style="font-size:22px;color:#38bdf8">${r.sample_count || 0}</strong></div>
           <div class="fp-ex-card"><span class="hint">用电峰值时段</span><strong style="font-size:22px;color:#fbbf24">${r.peak_hour?.hour ?? 0}:00 (${r.peak_hour?.avg_w ?? 0}W)</strong></div>
+          <div class="fp-ex-card"><span class="hint">本月预估账单 (${esc(bill.month || '')})</span><strong style="font-size:20px;color:#4ade80">¥${bill.projected_cost ?? '--'} (${bill.projected_kwh ?? '--'}度)</strong><span class="hint">${esc(bill.tier || '')}${bill.gas_total ? ' · 燃气 ' + esc(bill.gas_total) : ''}</span></div>
           <div class="fp-ex-card"><span class="hint">异常功耗告警</span><strong style="font-size:13px;color:${(r.anomalies || []).length ? '#fb7185' : '#4ade80'}">${(r.anomalies || []).length ? r.anomalies.join('；') : '当前负载正常'}</strong></div>
         </div>
         <div class="fp-ex-card">
@@ -389,21 +554,87 @@
           </div>
         </div>`;
     } else if (exTab === 'curator') {
-      const [cu, he, me] = await Promise.all([
+      const [cu, he, me, sm, fc, cmp] = await Promise.all([
         fetch(api('/display/hub/curator'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
         fetch(api('/display/hub/health'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
         fetch(api('/display/hub/memories'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+        fetch(api('/display/hub/smart-health'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+        fetch(api('/display/hub/curator/faces'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
+        fetch(api('/display/hub/memories/compare'), { cache: 'no-store' }).then(x => x.json()).catch(() => ({})),
       ]);
-      body.innerHTML = `
-        <div class="fp-ex-grid">
-          <div class="fp-ex-card"><span class="hint">AI 引擎模式</span><strong style="font-size:14px;color:#38bdf8">${esc(cu.engine || 'pillow')}</strong><span class="hint">${cu.face_clustering_available ? '已支持人脸聚类' : '轻量模式（未装 cv2，已启用清晰度/dHash去重/截屏检测）'}</span></div>
-          <div class="fp-ex-card"><span class="hint">已分析 / 精选</span><strong style="font-size:20px;color:#4ade80">${cu.scanned || 0} / ${cu.highlights_count || 0}</strong><span class="hint">模糊 ${cu.blurry_count || 0} · 重复 ${cu.duplicate_count || 0} · 截屏 ${cu.screenshot_count || 0}</span></div>
-          <div class="fp-ex-card"><span class="hint">相册库与 NAS 健康</span><strong style="font-size:15px;color:${he.status === 'ok' ? '#4ade80' : '#fbbf24'}">${he.status === 'ok' ? '健康' : '需关注'}</strong><span class="hint">索引 ${he.catalog_count || 0} · 扫描 ${he.scan_stale_hours ?? '-'}h 前 · 最高盘温 ${he.nas_max_temp_c ?? '-'}°C · 备份 ${he.backup_count || 0} 份</span></div>
-        </div>
+      cmpPairs = (cmp && cmp.pairs) || [];
+      if (cmpIdx >= cmpPairs.length) cmpIdx = 0;
+      const curPair = cmpPairs[cmpIdx] || null;
+      const cmpHtml = curPair ? `
         <div class="fp-ex-card">
           <div class="fp-ex-row">
-            <strong>离线增量精选分析</strong>
-            <div style="display:flex;gap:6px"><button class="mbtn" onclick="fpRunBackup()">立即备份数据库</button><button class="mbtn pri" onclick="fpStartCurate()">立即分析下一批 240 张</button></div>
+            <strong style="color:#fbbf24">🕰 ${esc(curPair.title)}</strong>
+            <div style="display:flex;gap:6px">
+              ${cmpPairs.length > 1 ? `<button class="mbtn" onclick="fpNextCompare()">换一组 (${cmpIdx + 1}/${cmpPairs.length})</button>` : ''}
+              <button class="mbtn pri" onclick="fpShowCompareNow()">一键双拼展示</button>
+            </div>
+          </div>
+          <div class="hint">${esc(curPair.subtitle)}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">
+            <div style="text-align:center"><img src="${esc(api(curPair.left.thumbUrl))}" style="width:100%;height:190px;object-fit:cover;border-radius:10px;background:#000"/><div class="hint" style="margin-top:4px">${esc(curPair.left.date)} ${esc(curPair.left.location || '')}</div></div>
+            <div style="text-align:center"><img src="${esc(api(curPair.right.thumbUrl))}" style="width:100%;height:190px;object-fit:cover;border-radius:10px;background:#000"/><div class="hint" style="margin-top:4px">${esc(curPair.right.date)} ${esc(curPair.right.location || '')}</div></div>
+          </div>
+        </div>` : '';
+      const faceHtml = `
+        <div class="fp-ex-card">
+          <div class="fp-ex-row">
+            <strong>👤 人脸聚类与人物专题 ${fc.installed ? `(${esc(fc.engine || 'opencv')} · 后端 ${esc((fc.backend || 'cpu').toUpperCase())} · 已扫 ${fc.scanned_files || 0} 张)` : '(未安装)'}</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${aiPersonLabel ? `<button class="mbtn" onclick="fpClearPersonFilter()">取消筛选：${esc(aiPersonLabel)}</button>` : ''}
+              <button class="mbtn" onclick="fpResetFaces()">清空重聚</button>
+              <button class="mbtn pri" onclick="fpStartFaceScan()">扫描下一批 80 张</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.035);font-size:12px">
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" ${fc.config?.opencv_enabled !== false ? 'checked' : ''} onchange="fpSaveAiCfg({opencv_enabled:this.checked})"/> 启用 OpenCV 人脸识别</label>
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" ${fc.config?.use_hw_accel ? 'checked' : ''} onchange="fpSaveAiCfg({use_hw_accel:this.checked})"/> 尝试核显加速 (OpenCL)</label>
+            <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" ${fc.config?.vaapi_transcode !== false ? 'checked' : ''} onchange="fpSaveAiCfg({vaapi_transcode:this.checked})"/> 视频优先 VAAPI 硬解</label>
+            <span class="hint" style="margin:0">
+              ${fc.hardware?.dri_render ? 'renderD128✓' : 'renderD128✗'} ·
+              ${fc.hardware?.vaapi_driver ? 'VAAPI✓' : 'VAAPI✗'} ·
+              ${fc.hardware?.have_opencl ? 'OpenCL✓' : 'OpenCL✗'} ·
+              ${fc.hardware?.sface_ready ? 'SFace✓' : 'SFace✗'} ·
+              ${fc.hardware?.ffmpeg_installed ? 'ffmpeg✓' : 'ffmpeg✗'}
+            </span>
+          </div>
+          <div class="hint">${esc(fc.scan_state?.message || fc.note || '')}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:6px">
+            ${(fc.clusters || []).map(cl => `<div class="fp-ex-card" style="padding:8px;align-items:center;text-align:center;${aiPersonLabel===cl.label?'border-color:#38bdf8':''}">
+              ${cl.cover_url ? `<img src="${esc(api(cl.cover_url))}" style="width:68px;height:68px;border-radius:50%;object-fit:cover;background:#000"/>` : '<div style="width:68px;height:68px;border-radius:50%;background:#1e293b;display:flex;align-items:center;justify-content:center;font-size:24px">👤</div>'}
+              <strong style="font-size:13px">${esc(cl.label)}</strong>
+              <span class="hint">${cl.photo_count || cl.count} 张</span>
+              <div style="display:flex;gap:4px">
+                <button class="mbtn" style="padding:2px 6px;font-size:10.5px" onclick="fpRenameFace('${esc(cl.id)}','${esc(cl.label)}')">改名</button>
+                <button class="mbtn pri" style="padding:2px 6px;font-size:10.5px" onclick="fpFilterByPerson('${esc(cl.label)}','${encodeURIComponent(JSON.stringify(cl.rels || []))}')">轮播</button>
+              </div>
+            </div>`).join('') || '<div class="hint">点击「扫描下一批 80 张」开始真实人脸检测与聚类。</div>'}
+          </div>
+        </div>`;
+      body.innerHTML = `
+        <div class="fp-ex-grid">
+          <div class="fp-ex-card"><span class="hint">AI 引擎模式</span><strong style="font-size:14px;color:#38bdf8">${esc(cu.engine || 'pillow')}</strong><span class="hint">${fc.installed ? '✅ 已启用 OpenCV 人脸聚类' : '轻量模式'}</span></div>
+          <div class="fp-ex-card"><span class="hint">已分析 / 精选</span><strong style="font-size:20px;color:#4ade80">${cu.scanned || 0} / ${cu.highlights_count || 0}</strong><span class="hint">模糊 ${cu.blurry_count || 0} · 重复 ${cu.duplicate_count || 0} · 截屏 ${cu.screenshot_count || 0}</span></div>
+          <div class="fp-ex-card"><span class="hint">相册库与 SMART 健康</span><strong style="font-size:15px;color:${he.status === 'ok' ? '#4ade80' : '#fbbf24'}">${he.status === 'ok' ? '健康' : '需关注'}</strong><span class="hint">索引 ${he.catalog_count || 0} · 盘温 ${he.nas_max_temp_c ?? '-'}°C · 备份 ${he.backup_count || 0} 份</span></div>
+        </div>
+        ${cmpHtml}
+        ${faceHtml}
+        <div class="fp-ex-card">
+          <div class="fp-ex-row">
+            <strong>轮播精选过滤模式</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="mbtn ${aiFilterMode==='all'?'pri':''}" onclick="fpSetAiFilter('all')">全部照片</button>
+              <button class="mbtn ${aiFilterMode==='skip_bad'?'pri':''}" onclick="fpSetAiFilter('skip_bad')">跳过模糊/重复/截屏</button>
+              <button class="mbtn ${aiFilterMode==='only_hi'?'pri':''}" onclick="fpSetAiFilter('only_hi')">仅看 AI 精选</button>
+            </div>
+          </div>
+          <div class="fp-ex-row" style="margin-top:6px">
+            <strong>离线增量精选 & 备份</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="mbtn" onclick="fpRunBackup()">本地备份</button><button class="mbtn" onclick="fpOffsiteBackup()">异地同步</button><button class="mbtn pri" onclick="fpStartCurate()">分析 240 张</button></div>
           </div>
           <div class="hint">${esc(cu.scan_state?.message || '')}</div>
         </div>
@@ -474,6 +705,98 @@
     window.toast?.(r.ok ? `已备份 ${(r.files || []).join(', ')} 到 ${r.dir}` : '备份失败');
     renderExtras();
   };
+  window.fpOffsiteBackup = async () => {
+    const r = await (await fetch(api('/display/hub/backup/offsite'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+    window.toast?.(r.ok ? `已同步至 ${r.remote}` : (r.error || '异地同步未配置'), 3500);
+  };
+  window.fpSaveAuto = async () => {
+    const name = document.getElementById('auName').value.trim();
+    if (!name) { window.toast?.('请填写规则名称'); return; }
+    const r = await (await fetch(api('/display/hub/auto-rules'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        trigger_kind: document.getElementById('auTrig').value,
+        threshold: Number(document.getElementById('auThresh').value) || 0,
+        action_kind: document.getElementById('auAct').value,
+        action_target: document.getElementById('auTarget').value,
+        entity_id: document.getElementById('auTarget').value,
+        action_text: document.getElementById('auText').value.trim(),
+      }),
+    })).json();
+    window.toast?.(r.ok ? '自动化规则已保存' : (r.error || '保存失败'));
+    renderExtras();
+  };
+  window.fpDelAuto = async id => {
+    await fetch(api('/display/hub/auto-rules/delete'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    renderExtras();
+  };
+  window.fpUpdateQr = () => {
+    const t = document.getElementById('qrTargetSel')?.value || 'all';
+    const u = `${location.origin}${api('/upload/')}?target=${encodeURIComponent(t)}`;
+    const img = document.getElementById('exQrImg');
+    if (img) img.src = api('/display/hub/qr.svg?data=' + encodeURIComponent(u));
+    const tx = document.getElementById('exQrUrl');
+    if (tx) tx.textContent = u;
+  };
+  window.fpAddParcel = async () => {
+    const code = document.getElementById('pcCode').value.trim();
+    if (!code) { window.toast?.('请输入取件码'); return; }
+    await fetch(api('/display/hub/parcels'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        station: document.getElementById('pcStation').value.trim() || '驿站',
+        carrier: document.getElementById('pcCarrier').value.trim() || '快递',
+      }),
+    });
+    window.toast?.('已添加待取快递');
+    renderExtras();
+  };
+  window.fpPickParcel = async id => {
+    await fetch(api('/display/hub/parcels/pick'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    window.toast?.('已标记为已取件');
+    renderExtras();
+  };
+  window.fpDelParcel = async id => {
+    await fetch(api('/display/hub/parcels/delete'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    renderExtras();
+  };
+  window.fpNextCompare = () => { cmpIdx = (cmpIdx + 1) % Math.max(1, cmpPairs.length); renderExtras(); };
+  window.fpShowCompareNow = () => {
+    const p = cmpPairs[cmpIdx];
+    if (!p || !window.showGroup) { window.toast?.('当前对比图已就绪'); return; }
+    exModal.style.display = 'none';
+    window.showGroup([
+      { rel: p.left.rel, url: api(p.left.url), thumbUrl: api(p.left.thumbUrl), caption: p.title, capturedAt: p.left.date, locationName: p.left.location },
+      { rel: p.right.rel, url: api(p.right.url), thumbUrl: api(p.right.thumbUrl), caption: p.title, capturedAt: p.right.date, locationName: p.right.location },
+    ]);
+  };
+  window.fpStartFaceScan = async () => {
+    await fetch(api('/display/hub/curator/faces/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: 80 }) });
+    window.toast?.('已启动真实人脸检测与聚类');
+    setTimeout(renderExtras, 2000);
+  };
+  window.fpRenameFace = async (id, oldLbl) => {
+    const nl = prompt('重命名人物专题（如：宝宝 / 妈妈 / 爸爸 / 全家）', oldLbl);
+    if (!nl || !nl.trim()) return;
+    await fetch(api('/display/hub/curator/faces/rename'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, label: nl.trim() }) });
+    renderExtras();
+  };
+  window.fpSaveAiCfg = async patch => {
+    const r = await (await fetch(api('/display/hub/curator/config'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })).json();
+    if (r && r.ok) {
+      const be = (r.hardware?.active_backend || 'cpu').toUpperCase();
+      window.toast?.(`已保存 OpenCV 配置（当前生效后端：${be}${patch.use_hw_accel && !r.hardware?.have_opencl ? '，未检测到 OpenCL ICD 自动回退 CPU' : ''}）`, 3500);
+    }
+    renderExtras();
+  };
+  window.fpResetFaces = async () => {
+    if (!confirm('确认清空现有旧人脸簇，准备使用 SFace ONNX 重新聚类？')) return;
+    await fetch(api('/display/hub/curator/faces/reset'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    window.toast?.('已清空旧人脸簇，请点击「扫描下一批 80 张」重聚');
+    renderExtras();
+  };
   window.fpSaveRule = async () => {
     const title = document.getElementById('arTitle').value.trim();
     if (!title) { window.toast?.('请输入卡片名称'); return; }
@@ -499,6 +822,7 @@
   // Init
   checkSecurityGate();
   mountDockButtons();
+  refreshAiFilterSets();
   refreshEnvAdvice();
   pollAlerts();
   setInterval(refreshEnvAdvice, 180000);

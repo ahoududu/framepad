@@ -512,8 +512,11 @@ def main() -> None:
     port = int(cfg.get("snmp", {}).get("listen_port", 61208) or 61208)
     t = threading.Thread(target=poller_loop, daemon=True)
     t.start()
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"FramePad Dual-NAS SNMP bridge listening on 0.0.0.0:{port}", flush=True)
+    class _FastSnmpServer(ThreadingHTTPServer):
+        request_queue_size = 64
+        daemon_threads = True
+    server = _FastSnmpServer(("0.0.0.0", port), Handler)
+    print(f"FramePad Dual-NAS SNMP bridge listening on 0.0.0.0:{port} (backlog=64)", flush=True)
     server.serve_forever()
 
 

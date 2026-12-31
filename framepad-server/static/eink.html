@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>FramePad E-Ink 墨水屏看板</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body {
+    margin:0; padding:0; width:100%; height:100%;
+    background:#fff; color:#000;
+    font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",serif;
+  }
+  .page { max-width:920px; margin:0 auto; padding:24px; display:flex; flex-direction:column; gap:18px; }
+  .top { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:4px solid #000; padding-bottom:14px; gap:12px; flex-wrap:wrap; }
+  .clock { font-size:96px; font-weight:700; line-height:0.95; letter-spacing:2px; font-variant-numeric:tabular-nums; }
+  .date { font-size:24px; font-weight:600; text-align:right; line-height:1.4; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .box { border:3px solid #000; padding:16px; }
+  .box h2 { margin:0 0 10px; font-size:18px; border-bottom:2px solid #000; padding-bottom:6px; }
+  .temp { font-size:56px; font-weight:700; line-height:1.05; }
+  .meta { font-size:18px; line-height:1.6; margin-top:6px; }
+  .item { font-size:19px; padding:6px 0; border-bottom:1px dashed #000; display:flex; justify-content:space-between; gap:8px; }
+  .item:last-child { border-bottom:none; }
+  .note { border:3px solid #000; padding:14px 16px; font-size:20px; line-height:1.5; }
+  @media (max-width:640px) { .grid { grid-template-columns:1fr; } .clock { font-size:64px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="top">
+    <div class="clock" id="clk">--:--</div>
+    <div class="date" id="dt">----</div>
+  </div>
+  <div class="grid">
+    <div class="box">
+      <h2>室外天气</h2>
+      <div class="temp" id="wTemp">--°</div>
+      <div class="meta" id="wMeta">加载中…</div>
+    </div>
+    <div class="box">
+      <h2>近期提醒与倒计时</h2>
+      <div id="cdList">加载中…</div>
+    </div>
+  </div>
+  <div class="note" id="noteBox">家庭留言：暂无新留言</div>
+  <div class="note" id="alertBox" style="display:none;background:#000;color:#fff"></div>
+</div>
+<script>
+(() => {
+  const base = location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '';
+  const lFull = (() => { try { return new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month:'long', day:'numeric' }); } catch { return null; } })();
+  const wk = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+  function tick() {
+    const n = new Date();
+    document.getElementById('clk').textContent = String(n.getHours()).padStart(2,'0') + ':' + String(n.getMinutes()).padStart(2,'0');
+    const lu = lFull ? ('农历 ' + lFull.format(n)) : '';
+    document.getElementById('dt').innerHTML = `${n.getFullYear()}年${n.getMonth()+1}月${n.getDate()}日<br>${wk[n.getDay()]} · ${lu}`;
+  }
+  async function refresh() {
+    try {
+      const w = await (await fetch(base + '/display/weather', { cache:'no-store' })).json();
+      if (w && w.ok) {
+        document.getElementById('wTemp').textContent = `${Math.round(w.temperature)}°C`;
+        document.getElementById('wMeta').innerHTML = `${w.city||''} · ${w.condition||''} · AQI ${w.aqi??'-'}<br>今日 ${w.temp_low??'-'}°~${w.temp_high??'-'}° · 湿度 ${w.humidity??'-'}%<br>${w.minutely||w.keypoint||''}`;
+      }
+    } catch {}
+    try {
+      const n = await (await fetch(base + '/display/hub/notes', { cache:'no-store' })).json();
+      const arr = (n && n.notes) || [];
+      document.getElementById('noteBox').textContent = arr.length ? `家庭留言（${arr[0].author||'家人'}）：${arr[0].text||arr[0].content||''}` : '家庭留言：暂无新留言';
+    } catch {}
+    try {
+      const ev = await (await fetch(base + '/display/hub/events', { cache:'no-store' })).json();
+      const list = (ev && ev.events) || [];
+      const today = new Date(); today.setHours(0,0,0,0);
+      const rows = list.map(e => ({ label: e.title, days: Math.round((new Date(e.date + 'T00:00:00') - today) / 86400000) }))
+        .filter(x => x.days >= 0).sort((a,b) => a.days - b.days).slice(0, 4);
+      document.getElementById('cdList').innerHTML = rows.length
+        ? rows.map(r => `<div class="item"><span>${r.label}</span><strong>${r.days===0?'今天':r.days+' 天'}</strong></div>`).join('')
+        : '<div class="meta">暂无近期日程，可通过管理台添加。</div>';
+    } catch {}
+    try {
+      const al = await (await fetch(base + '/display/hub/alerts', { cache:'no-store' })).json();
+      const box = document.getElementById('alertBox');
+      if (al && al.alerts && al.alerts.length) {
+        box.style.display = 'block';
+        box.textContent = `告警：${al.alerts[0].title} — ${al.alerts[0].message}`;
+      } else box.style.display = 'none';
+    } catch {}
+  }
+  tick(); refresh();
+  setInterval(tick, 30000);
+  setInterval(refresh, 5 * 60 * 1000);
+})();
+</script>
+</body>
+</html>

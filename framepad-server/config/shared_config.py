@@ -99,6 +99,20 @@ DEFAULT_CONFIG = {
         "guest_token": "",
         "lan_bypass": True,
     },
+    "entrance": {
+        "amap_key": "",
+        "origin_lnglat": "",
+        "dest_lnglat": "",
+        "origin_label": "家",
+        "dest_label": "公司",
+        "commute_mode": "driving",
+    },
+    "ai": {
+        "opencv_enabled": True,
+        "use_hw_accel": False,
+        "vaapi_transcode": True,
+        "sface_threshold": 0.363,
+    },
 }
 
 

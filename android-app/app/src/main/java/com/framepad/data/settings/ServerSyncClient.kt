@@ -289,4 +289,39 @@ class ServerSyncClient(
       return out.toList()
     }
   }
+
+  suspend fun syncSharedRules(
+    serverUrl: String,
+    localApplianceRulesJson: String
+  ): Result<Pair<String, Int>> = withContext(Dispatchers.IO) {
+    val host = runCatching {
+      val clean = if (serverUrl.startsWith("http://", true) || serverUrl.startsWith("https://", true)) serverUrl else "http://$serverUrl"
+      URI(clean).host
+    }.getOrNull().orEmpty()
+    val cands = linkedSetOf<String>()
+    if (host.isNotBlank()) cands.add("http://$host:61209")
+    cands.add("http://10.1.1.31:61209")
+    var lastErr: Throwable? = null
+    for (base in cands) {
+      val attempt = runCatching {
+        val payload = """{"android_rules":${localApplianceRulesJson.ifBlank { "[]" }}}"""
+        val req = Request.Builder()
+          .url("$base/display/hub/rules/sync")
+          .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) error("HTTP ${resp.code}")
+          val root = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject
+            ?: error("返回格式无效")
+          val arr = root["android_rules"]?.toString() ?: "[]"
+          val merged = root["merged_from_android"]?.toString()?.toIntOrNull() ?: 0
+          arr to merged
+        }
+      }
+      if (attempt.isSuccess) return@withContext attempt
+      lastErr = attempt.exceptionOrNull()
+    }
+    Result.failure(lastErr ?: IllegalStateException("同步共享规则失败"))
+  }
 }

@@ -813,6 +813,10 @@
       try {
         const data = await fetchBatch();
         queue = (data.items || []).filter(x => (x.mediaType || 'IMAGE').toUpperCase() !== 'VIDEO');
+        if (window._liteBadRels && window._liteBadRels.size) {
+          const cf = queue.filter(x => !window._liteBadRels.has(String(x.rel || x.mediaRel || '')));
+          if (cf.length >= 3) queue = cf;
+        }
         cursor = -1;
         totalPhotos = data.total_photos || queue.length;
         deckProgress = data.deck_progress || '';
@@ -905,17 +909,29 @@
   tickClock();
   refreshWeather();
   syncServerDisplayConfig();
+  if (new URLSearchParams(location.search).get('curated') === '1') {
+    fetch((location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '') + '/display/hub/curator/filter-sets', { cache: 'no-store' })
+      .then(r => r.json()).then(d => {
+        if (d && d.ok && Array.isArray(d.bad_rels)) window._liteBadRels = new Set(d.bad_rels);
+      }).catch(() => {});
+  }
   next();
   setInterval(tickClock, 15000);
   setInterval(refreshWeather, 5 * 60 * 1000);
   setInterval(syncServerDisplayConfig, 15000);
   setInterval(pollPin, 30000);
 
-  // Featherweight memory card & active alert pill (no heavy JS/DOM overhead for OneCloud)
+  // Featherweight memory card, Then-vs-Now comparison, entrance card & active alert pill
   const _liteApi = p => (location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '') + p;
+  const _liteQs = new URLSearchParams(location.search);
   const _liteChip = document.createElement('div');
   _liteChip.style.cssText = 'position:fixed;top:14px;left:18px;z-index:7;display:none;max-width:60%;padding:5px 12px;border-radius:999px;background:rgba(15,23,42,.78);border:1px solid rgba(93,169,255,.38);color:#e2e8f0;font-size:12.5px;pointer-events:none';
   document.body.appendChild(_liteChip);
+
+  const _entCard = document.createElement('div');
+  _entCard.style.cssText = 'position:fixed;left:18px;bottom:56px;z-index:7;display:none;max-width:56%;padding:8px 13px;border-radius:12px;background:rgba(15,23,42,.82);border:1px solid rgba(251,191,36,.42);color:#fef3c7;font-size:13px;line-height:1.45;pointer-events:none';
+  document.body.appendChild(_entCard);
+
   async function _pollLiteExtras() {
     try {
       const a = await (await fetch(_liteApi('/display/hub/alerts'), { cache: 'no-store' })).json();
@@ -923,14 +939,29 @@
         _liteChip.style.display = 'block';
         _liteChip.style.borderColor = 'rgba(251,113,133,.55)';
         _liteChip.textContent = `⚠ ${a.alerts[0].title} · ${a.alerts[0].message}`;
-        return;
+      } else {
+        const m = await (await fetch(_liteApi('/display/hub/memories'), { cache: 'no-store' })).json();
+        if (m && m.ok && m.cards && m.cards.length) {
+          const c = m.cards[0];
+          _liteChip.style.display = 'block';
+          _liteChip.style.borderColor = 'rgba(93,169,255,.38)';
+          _liteChip.textContent = `✨ ${c.title} · ${c.subtitle}`;
+        }
       }
-      const m = await (await fetch(_liteApi('/display/hub/memories'), { cache: 'no-store' })).json();
-      if (m && m.ok && m.cards && m.cards.length) {
-        const c = m.cards[0];
-        _liteChip.style.display = 'block';
-        _liteChip.style.borderColor = 'rgba(93,169,255,.38)';
-        _liteChip.textContent = `✨ ${c.title} · ${c.subtitle}`;
+      if (_liteQs.get('scene') === 'entrance') {
+        const ent = await (await fetch(_liteApi('/display/hub/entrance'), { cache: 'no-store' })).json();
+        if (ent && ent.ok) {
+          const lines = [];
+          if (ent.commute && ent.commute.summary) lines.push(`🚪 出门：${ent.commute.summary}`);
+          const pc = (ent.parcels && ent.parcels.parcels) || [];
+          if (pc.length) lines.push(`📦 待取快递 (${pc.length})：` + pc.slice(0, 3).map(x => `${x.code} ${x.station || ''}`).join(' · '));
+          if (lines.length) {
+            _entCard.style.display = 'block';
+            _entCard.innerHTML = lines.map(s => String(s).replace(/</g,'&lt;')).join('<br>');
+          } else {
+            _entCard.style.display = 'none';
+          }
+        }
       }
     } catch {}
   }

@@ -77,6 +77,34 @@ def _conn() -> sqlite3.Connection:
             created_at INTEGER
         )"""
     )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS auto_rules (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            enabled INTEGER DEFAULT 1,
+            trigger_kind TEXT NOT NULL,
+            entity_id TEXT DEFAULT '',
+            threshold REAL DEFAULT 0,
+            action_kind TEXT NOT NULL,
+            action_target TEXT DEFAULT '',
+            action_text TEXT DEFAULT '',
+            cooldown_min INTEGER DEFAULT 30,
+            last_fired_at INTEGER DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        )"""
+    )
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS parcels (
+            id TEXT PRIMARY KEY,
+            carrier TEXT DEFAULT '',
+            code TEXT NOT NULL,
+            station TEXT DEFAULT '',
+            note TEXT DEFAULT '',
+            status TEXT DEFAULT 'pending',
+            created_at INTEGER NOT NULL,
+            picked_at INTEGER DEFAULT 0
+        )"""
+    )
     c.commit()
     return c
 
@@ -466,7 +494,447 @@ def run_alert_checks(haos: dict | None, energy: dict | None, pve: dict | None, n
             if r:
                 fired.append(r)
 
+    try:
+        fired.extend(evaluate_auto_rules(haos, energy, weather, nas))
+    except Exception:
+        pass
     return fired
+
+
+# ===== Lightweight IF -> THEN Automation Rules Engine =====
+def list_auto_rules() -> list[dict]:
+    with _DB_LOCK:
+        c = _conn()
+        rows = c.execute("SELECT * FROM auto_rules ORDER BY updated_at DESC").fetchall()
+        c.close()
+    return [dict(r) for r in rows]
+
+
+def save_auto_rule(body: dict) -> dict:
+    name = str(body.get("name") or "").strip()[:60]
+    tk = str(body.get("trigger_kind") or "").strip()
+    ak = str(body.get("action_kind") or "").strip()
+    if not name or tk not in ("power_below", "power_above", "temp_above", "temp_below", "aqi_above", "time_daily", "state_is"):
+        return {"ok": False, "error": "规则名称或触发类型无效"}
+    if ak not in ("alert_banner", "speak", "webhook", "haos_turn_off", "haos_turn_on", "kiosk_screen_off", "kiosk_screen_on"):
+        return {"ok": False, "error": "执行动作无效"}
+    rid = str(body.get("id") or "").strip() or uuid.uuid4().hex[:10]
+    now = int(time.time())
+    with _DB_LOCK:
+        c = _conn()
+        c.execute(
+            """INSERT OR REPLACE INTO auto_rules
+               (id, name, enabled, trigger_kind, entity_id, threshold, action_kind, action_target, action_text, cooldown_min, last_fired_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+            (
+                rid, name, 1 if body.get("enabled", True) else 0, tk,
+                str(body.get("entity_id") or "").strip()[:120],
+                float(body.get("threshold") or 0), ak,
+                str(body.get("action_target") or "").strip()[:120],
+                str(body.get("action_text") or "").strip()[:200],
+                max(1, min(1440, int(body.get("cooldown_min") or 30))), now,
+            ),
+        )
+        c.commit()
+        c.close()
+    return {"ok": True, "id": rid, "rules": list_auto_rules()}
+
+
+def delete_auto_rule(rule_id: str) -> dict:
+    with _DB_LOCK:
+        c = _conn()
+        c.execute("DELETE FROM auto_rules WHERE id = ?", (str(rule_id or ""),))
+        c.commit()
+        c.close()
+    return {"ok": True, "rules": list_auto_rules()}
+
+
+def evaluate_auto_rules(haos: dict | None, energy: dict | None, weather: dict | None, nas: dict | None) -> list[dict]:
+    rules = [r for r in list_auto_rules() if r.get("enabled")]
+    if not rules:
+        return []
+    now = int(time.time())
+    cur_hm = datetime.datetime.now().strftime("%H:%M")
+    socks = {s.get("entity_id"): float(s.get("power_w") or 0) for s in ((energy or {}).get("sockets") or [])}
+    out = []
+    for r in rules:
+        if now - int(r.get("last_fired_at") or 0) < int(r.get("cooldown_min") or 30) * 60:
+            continue
+        tk = r["trigger_kind"]
+        th = float(r.get("threshold") or 0)
+        eid = r.get("entity_id") or ""
+        hit = False
+        if tk == "power_below" and eid in socks:
+            hit = socks[eid] < th
+        elif tk == "power_above":
+            pv = socks.get(eid, float((energy or {}).get("total_power_w") or 0))
+            hit = pv > th
+        elif tk == "temp_above" and weather and weather.get("indoor_temp") is not None:
+            hit = float(weather["indoor_temp"]) > th
+        elif tk == "temp_below" and weather and weather.get("indoor_temp") is not None:
+            hit = float(weather["indoor_temp"]) < th
+        elif tk == "aqi_above" and weather and weather.get("aqi") is not None:
+            hit = float(weather["aqi"]) > th
+        elif tk == "time_daily":
+            hh = int(th) // 100
+            mm = int(th) % 100
+            hit = cur_hm == f"{hh:02d}:{mm:02d}"
+        if not hit:
+            continue
+        with _DB_LOCK:
+            c = _conn()
+            c.execute("UPDATE auto_rules SET last_fired_at = ? WHERE id = ?", (now, r["id"]))
+            c.commit()
+            c.close()
+        ak = r["action_kind"]
+        msg = r.get("action_text") or f"自动化规则「{r['name']}」已触发"
+        if ak == "alert_banner":
+            a = emit_alert(f"rule:{r['id']}", "automation", "info", r["name"], msg, push=False, speak=False, cooldown_sec=60)
+            if a:
+                out.append(a)
+        elif ak == "speak":
+            _speak_alert(msg)
+        elif ak == "webhook":
+            threading.Thread(target=dispatch_webhooks, args=(r["name"], msg), daemon=True).start()
+        elif ak in ("haos_turn_on", "haos_turn_off") and r.get("action_target"):
+            from services import display_hub as dh
+            tgt = r["action_target"]
+            dom = tgt.split(".", 1)[0]
+            dh.call_haos_service(dom, "turn_on" if ak == "haos_turn_on" else "turn_off", tgt, {})
+        elif ak in ("kiosk_screen_on", "kiosk_screen_off"):
+            cmd = "screen_on" if ak == "kiosk_screen_on" else "screen_off"
+            cpath = os.path.join(CACHE_DIR, "display_clients.json")
+            if os.path.isfile(cpath):
+                dc = json.load(open(cpath, "r", encoding="utf-8")) or {}
+                tgts = [r["action_target"]] if r.get("action_target") in dc else list(dc.keys())
+                for cid in tgts:
+                    q = list((dc[cid] or {}).get("pending_commands") or [])[-9:]
+                    q.append({"id": str(now), "cmd": cmd, "at": now})
+                    dc[cid]["pending_commands"] = q
+                json.dump(dc, open(cpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    return out
+
+
+# ===== Utility Bill Forecast & SMART Disk Health & Off-site Backup =====
+def get_utility_bill_forecast(energy: dict | None = None, haos: dict | None = None) -> dict:
+    en = energy or {}
+    sg = en.get("grid") or en.get("state_grid") or {}
+    now = datetime.date.today()
+    import calendar
+    dim = calendar.monthrange(now.year, now.month)[1]
+    dom = max(1, now.day)
+    month_kwh = float(en.get("month_kwh") or sg.get("month_kwh") or 0)
+    month_cost = float(en.get("est_month_cost") or sg.get("month_cost") or 0)
+    if not month_cost and month_kwh:
+        month_cost = round(month_kwh * 0.5283, 2)
+    proj_kwh = round(month_kwh * dim / dom, 1) if month_kwh else 0.0
+    proj_cost = round(month_cost * dim / dom, 2) if month_cost else 0.0
+    ht = ((haos or {}).get("details") or {}).get("heater") or {}
+    return {
+        "ok": True,
+        "month": now.strftime("%Y-%m"),
+        "days_elapsed": dom,
+        "days_in_month": dim,
+        "month_kwh": month_kwh,
+        "month_cost": month_cost,
+        "projected_kwh": proj_kwh,
+        "projected_cost": proj_cost,
+        "tier": sg.get("tier") or "",
+        "peak_cost": sg.get("peak_cost"),
+        "valley_cost": sg.get("valley_cost"),
+        "gas_total": ht.get("total_gas") or "",
+        "water_total": ht.get("total_water") or "",
+    }
+
+
+def get_smart_health() -> dict:
+    import shutil, subprocess
+    if not shutil.which("smartctl"):
+        return {
+            "ok": True,
+            "smartctl_installed": False,
+            "disks": [],
+            "note": "未安装 smartmontools，当前使用 NAS SNMP 温度与容量监控。安装后自动读取通电小时/坏道指标。",
+        }
+    disks = []
+    try:
+        p = subprocess.run(["smartctl", "--scan"], capture_output=True, text=True, timeout=5)
+        for line in (p.stdout or "").splitlines():
+            dev = line.split()[0] if line.strip() else ""
+            if not dev.startswith("/dev/"):
+                continue
+            r = subprocess.run(["smartctl", "-H", "-j", dev], capture_output=True, text=True, timeout=8)
+            try:
+                jd = json.loads(r.stdout)
+                passed = (jd.get("smart_status") or {}).get("passed")
+                temp = (jd.get("temperature") or {}).get("current")
+                poh = (jd.get("power_on_time") or {}).get("hours")
+                disks.append({"device": dev, "passed": passed, "temp_c": temp, "power_on_hours": poh})
+            except Exception:
+                disks.append({"device": dev, "passed": None})
+    except Exception as exc:
+        return {"ok": False, "smartctl_installed": True, "error": str(exc), "disks": []}
+    return {"ok": True, "smartctl_installed": True, "disks": disks}
+
+
+def sync_backups_offsite() -> dict:
+    """Optional off-site backup sync hook (rclone remote configured in config.json backup.rclone_remote)."""
+    import shutil, subprocess
+    bk_cfg = (ensure_config().get("backup") or {})
+    remote = str(bk_cfg.get("rclone_remote") or "").strip()
+    if not remote:
+        return {"ok": False, "configured": False, "error": "未配置 backup.rclone_remote（示例：gdrive:framepad-backups）"}
+    if not shutil.which("rclone"):
+        return {"ok": False, "configured": True, "error": "服务端未安装 rclone"}
+    src = os.path.join(BASE_DIR, "backups")
+    p = subprocess.run(["rclone", "copy", src, remote, "--include", "data-*/**"], capture_output=True, text=True, timeout=120)
+    return {"ok": p.returncode == 0, "configured": True, "remote": remote, "detail": (p.stdout or p.stderr)[-300:]}
+
+
+# ===== Entrance Dashboard: Parcels CRUD + AMap Commute Traffic =====
+_COMMUTE_CACHE: dict = {"at": 0.0, "data": None}
+
+
+def list_parcels(include_picked: bool = False) -> dict:
+    with _DB_LOCK:
+        c = _conn()
+        if include_picked:
+            rows = c.execute("SELECT * FROM parcels ORDER BY status ASC, created_at DESC LIMIT 60").fetchall()
+        else:
+            rows = c.execute("SELECT * FROM parcels WHERE status = 'pending' ORDER BY created_at DESC LIMIT 40").fetchall()
+        c.close()
+    items = [dict(r) for r in rows]
+    return {"ok": True, "pending_count": len([x for x in items if x.get("status") == "pending"]), "parcels": items}
+
+
+def save_parcel(body: dict) -> dict:
+    code = str(body.get("code") or "").strip()[:40]
+    if not code:
+        return {"ok": False, "error": "取件码不能为空"}
+    pid = str(body.get("id") or "").strip() or uuid.uuid4().hex[:10]
+    now = int(time.time())
+    with _DB_LOCK:
+        c = _conn()
+        c.execute(
+            """INSERT OR REPLACE INTO parcels (id, carrier, code, station, note, status, created_at, picked_at)
+               VALUES (?, ?, ?, ?, ?, 'pending', ?, 0)""",
+            (
+                pid,
+                str(body.get("carrier") or "快递").strip()[:24],
+                code,
+                str(body.get("station") or "驿站").strip()[:48],
+                str(body.get("note") or "").strip()[:80],
+                now,
+            ),
+        )
+        c.commit()
+        c.close()
+    return {"ok": True, "id": pid, **list_parcels(include_picked=True)}
+
+
+def pick_parcel(parcel_id: str) -> dict:
+    with _DB_LOCK:
+        c = _conn()
+        c.execute("UPDATE parcels SET status = 'picked', picked_at = ? WHERE id = ?", (int(time.time()), str(parcel_id or "")))
+        c.commit()
+        c.close()
+    return {"ok": True, **list_parcels(include_picked=True)}
+
+
+def delete_parcel(parcel_id: str) -> dict:
+    with _DB_LOCK:
+        c = _conn()
+        c.execute("DELETE FROM parcels WHERE id = ?", (str(parcel_id or ""),))
+        c.commit()
+        c.close()
+    return {"ok": True, **list_parcels(include_picked=True)}
+
+
+def get_commute_status(weather: dict | None = None, force: bool = False) -> dict:
+    ent = (ensure_config().get("entrance") or {})
+    key = str(ent.get("amap_key") or "").strip()
+    orig = str(ent.get("origin_lnglat") or "").strip()
+    dest = str(ent.get("dest_lnglat") or "").strip()
+    o_lbl = str(ent.get("origin_label") or "家").strip()
+    d_lbl = str(ent.get("dest_label") or "公司").strip()
+
+    wx = weather or {}
+    dep_tips = []
+    if wx.get("aqi") is not None:
+        try:
+            a = float(wx["aqi"])
+            if a >= 100:
+                dep_tips.append(f"AQI {int(a)} 建议戴口罩")
+        except Exception:
+            pass
+    if wx.get("minutely") and ("雨" in str(wx["minutely"]) and "不会" not in str(wx["minutely"])):
+        dep_tips.append(str(wx["minutely"]))
+    elif wx.get("condition") and "雨" in str(wx["condition"]):
+        dep_tips.append("有雨请带伞")
+    if wx.get("temperature") is not None:
+        try:
+            t = float(wx["temperature"])
+            if t <= 5:
+                dep_tips.append(f"室外仅 {t:.0f}°C 注意保暖")
+        except Exception:
+            pass
+
+    if not (key and orig and dest):
+        return {
+            "ok": True,
+            "configured": False,
+            "origin_label": o_lbl,
+            "dest_label": d_lbl,
+            "departure_tips": dep_tips,
+            "summary": " · ".join(dep_tips) if dep_tips else "配置高德 Key 与起终点后可显示实时通勤路况",
+        }
+
+    now = time.time()
+    if not force and _COMMUTE_CACHE["data"] and now - _COMMUTE_CACHE["at"] < 600:
+        return _COMMUTE_CACHE["data"]
+
+    try:
+        url = (
+            "https://restapi.amap.com/v3/direction/driving?"
+            + urllib.parse.urlencode({"key": key, "origin": orig, "destination": dest, "extensions": "base"})
+        )
+        raw = json.loads(urllib.request.urlopen(url, timeout=6.0).read().decode("utf-8"))
+        paths = ((raw.get("route") or {}).get("paths") or [])
+        if raw.get("status") != "1" or not paths:
+            raise RuntimeError(raw.get("info") or "AMap 返回为空")
+        p0 = paths[0]
+        dur_min = round(int(p0.get("duration") or 0) / 60.0)
+        dist_km = round(int(p0.get("distance") or 0) / 1000.0, 1)
+        lights = int(p0.get("traffic_lights") or 0)
+        res = {
+            "ok": True,
+            "configured": True,
+            "origin_label": o_lbl,
+            "dest_label": d_lbl,
+            "duration_min": dur_min,
+            "distance_km": dist_km,
+            "traffic_lights": lights,
+            "departure_tips": dep_tips,
+            "summary": f"{o_lbl} → {d_lbl} 驾车约 {dur_min} 分钟（{dist_km} km · {lights} 个红绿灯）",
+            "updated_at": int(now),
+        }
+        _COMMUTE_CACHE["at"] = now
+        _COMMUTE_CACHE["data"] = res
+        return res
+    except Exception as exc:
+        return {
+            "ok": True,
+            "configured": True,
+            "error": str(exc)[:120],
+            "origin_label": o_lbl,
+            "dest_label": d_lbl,
+            "departure_tips": dep_tips,
+            "summary": f"路况查询暂不可用（{str(exc)[:40]}）",
+        }
+
+
+def get_entrance_summary(weather: dict | None = None) -> dict:
+    return {
+        "ok": True,
+        "commute": get_commute_status(weather),
+        "parcels": list_parcels(include_picked=False),
+    }
+
+
+# ===== Bidirectional Shared Rules Bundle (Web <-> Android Sync) =====
+def get_shared_rules_bundle() -> dict:
+    ap_rules = list_appliance_rules()
+    au_rules = list_auto_rules()
+    # Provide Android ApplianceAutomationRule-compatible mapping for auto_rules too
+    android_compat = []
+    for r in au_rules:
+        tk = r.get("trigger_kind") or ""
+        t_map = {
+            "power_below": "numeric_lte",
+            "power_above": "numeric_gte",
+            "temp_above": "numeric_gte",
+            "temp_below": "numeric_lte",
+            "aqi_above": "numeric_gte",
+            "time_daily": "timer_countdown",
+            "state_is": "state_match",
+        }
+        a_map = {
+            "haos_turn_off": "turn_off",
+            "haos_turn_on": "turn_on",
+            "alert_banner": "notify_only",
+            "speak": "notify_only",
+            "webhook": "notify_only",
+        }
+        android_compat.append({
+            "id": f"web_{r['id']}",
+            "category": "custom",
+            "title": r["name"],
+            "triggerType": t_map.get(tk, "state_match"),
+            "watchEntityId": r.get("entity_id") or "",
+            "triggerValue": str(r.get("threshold") or ""),
+            "actionEntityId": r.get("action_target") or "",
+            "actionCommand": a_map.get(r.get("action_kind") or "", "notify_only"),
+            "speakText": r.get("action_text") or r["name"],
+            "enabled": bool(r.get("enabled", 1)),
+            "oneShot": False,
+            "createdAtMs": int(r.get("updated_at") or 0) * 1000,
+        })
+    return {
+        "ok": True,
+        "appliance_rules": ap_rules,
+        "auto_rules": au_rules,
+        "android_rules": android_compat,
+        "updated_at": int(time.time()),
+    }
+
+
+def sync_shared_rules_from_android(body: dict) -> dict:
+    """Merge Android ApplianceAutomationRule list into server auto_rules (LWW by id/updated_at)."""
+    incoming = body.get("android_rules") or []
+    if isinstance(incoming, str):
+        try:
+            incoming = json.loads(incoming)
+        except Exception:
+            incoming = []
+    merged_cnt = 0
+    for ar in (incoming if isinstance(incoming, list) else []):
+        if not isinstance(ar, dict):
+            continue
+        rid = str(ar.get("id") or "").strip()
+        title = str(ar.get("title") or "").strip()[:60]
+        if not rid or not title:
+            continue
+        if rid.startswith("web_"):
+            rid = rid[4:]
+        tt = str(ar.get("triggerType") or "state_match")
+        t_rev = {
+            "numeric_lte": "power_below",
+            "numeric_gte": "power_above",
+            "timer_countdown": "time_daily",
+            "state_match": "state_is",
+            "state_become_idle": "power_below",
+        }
+        ac = str(ar.get("actionCommand") or "notify_only")
+        a_rev = {"turn_off": "haos_turn_off", "turn_on": "haos_turn_on", "notify_only": "speak"}
+        try:
+            th = float(ar.get("triggerValue") or 0)
+        except Exception:
+            th = 0.0
+        save_auto_rule({
+            "id": rid,
+            "name": title,
+            "enabled": bool(ar.get("enabled", True)),
+            "trigger_kind": t_rev.get(tt, "state_is"),
+            "entity_id": str(ar.get("watchEntityId") or ""),
+            "threshold": th,
+            "action_kind": a_rev.get(ac, "alert_banner"),
+            "action_target": str(ar.get("actionEntityId") or ""),
+            "action_text": str(ar.get("speakText") or ""),
+        })
+        merged_cnt += 1
+    bundle = get_shared_rules_bundle()
+    bundle["merged_from_android"] = merged_cnt
+    return bundle
 
 
 # ===== Custom Appliance Rules CRUD (Web EditApplianceRuleDialog parity) =====

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0b0e14" />
+<title>FramePad 家庭快传</title>
+<style>
+  :root { --bg:#0b0e14; --card:#141a26; --border:rgba(255,255,255,.12); --text:#f3f6fa; --muted:#94a3b8; --pri:#3b82f6; --ok:#22c55e; --bad:#ef4444; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:520px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  h1 { margin:0; font-size:20px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .sub { margin:0; font-size:13px; color:var(--muted); }
+  .drop { border:2px dashed rgba(93,169,255,.45); border-radius:14px; padding:24px 12px; text-align:center; background:rgba(59,130,246,.06); cursor:pointer; }
+  #preview { width:100%; max-height:300px; object-fit:contain; border-radius:10px; display:none; background:#000; }
+  label { font-size:13px; color:#cbd5e1; display:flex; flex-direction:column; gap:5px; }
+  label.row { flex-direction:row; align-items:center; gap:8px; }
+  input[type=text], select { height:40px; border-radius:10px; border:1px solid var(--border); background:#1a2232; color:#fff; padding:0 12px; font-size:15px; }
+  button { height:44px; border-radius:12px; border:none; background:var(--pri); color:#fff; font-size:16px; font-weight:600; cursor:pointer; }
+  button.sec { height:32px; padding:0 12px; font-size:12.5px; background:rgba(255,255,255,.08); border:1px solid var(--border); border-radius:8px; }
+  button:disabled { opacity:.5; }
+  #msg { font-size:13px; min-height:20px; text-align:center; }
+  #qrBox { display:none; text-align:center; padding:12px; border-radius:12px; background:#fff; color:#000; }
+  #qrBox img { width:180px; height:180px; display:block; margin:0 auto 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1><span>📸 FramePad 家庭快传</span><button type="button" class="sec" id="btnQr">📱 二维码</button></h1>
+    <p class="sub">随手上传好照片到「家庭快传」目录，可按房间或全屋定向置顶展示。</p>
+    <div id="qrBox">
+      <img id="qrImg" alt="快传二维码" />
+      <div style="font-size:12px;word-break:break-all" id="qrUrl"></div>
+    </div>
+    <div class="drop" id="dropBox">
+      <div id="dropTxt">点击拍照或从相册选择照片（JPG / PNG / WebP）</div>
+      <img id="preview" alt="预览" />
+      <input id="fileIn" type="file" accept="image/*" style="display:none" />
+    </div>
+    <label>投放目标（按房间或设备）
+      <select id="targetSel"><option value="all">全屋所有屏幕</option></select>
+    </label>
+    <label>署名<input id="sender" type="text" placeholder="如：爸爸 / 妈妈" value="手机快传" /></label>
+    <label>便签字幕（可选）<input id="caption" type="text" placeholder="写一句话贴在照片底部…" /></label>
+    <label class="row"><input id="pinAll" type="checkbox" checked /> 上传后立即置顶展示 15 分钟</label>
+    <button id="btnSend" disabled>上传并分享</button>
+    <div id="msg"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const base = location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '';
+  const qs = new URLSearchParams(location.search);
+  const fi = document.getElementById('fileIn');
+  const pv = document.getElementById('preview');
+  const dt = document.getElementById('dropTxt');
+  const btn = document.getElementById('btnSend');
+  const msg = document.getElementById('msg');
+  const sel = document.getElementById('targetSel');
+  const qrBox = document.getElementById('qrBox');
+  let curFile = null, curDataUrl = '';
+
+  function refreshQr() {
+    const tgt = sel.value || 'all';
+    const shareUrl = `${location.origin}${base}/upload/?target=${encodeURIComponent(tgt)}`;
+    document.getElementById('qrImg').src = `${base}/display/hub/qr.svg?data=${encodeURIComponent(shareUrl)}`;
+    document.getElementById('qrUrl').textContent = shareUrl;
+  }
+
+  document.getElementById('btnQr').onclick = () => {
+    const show = qrBox.style.display !== 'block';
+    qrBox.style.display = show ? 'block' : 'none';
+    if (show) refreshQr();
+  };
+  sel.onchange = () => { if (qrBox.style.display === 'block') refreshQr(); };
+
+  fetch(base + '/display/targets', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.ok && Array.isArray(d.targets)) {
+        sel.innerHTML = d.targets.map(t => `<option value="${String(t.id).replace(/"/g,'&quot;')}">${String(t.label).replace(/</g,'&lt;')}</option>`).join('');
+        const want = qs.get('target');
+        if (want && [...sel.options].some(o => o.value === want)) sel.value = want;
+        if (qrBox.style.display === 'block') refreshQr();
+      }
+    }).catch(() => {});
+
+  document.getElementById('dropBox').onclick = () => fi.click();
+  fi.onchange = () => {
+    const f = fi.files && fi.files[0];
+    if (!f) return;
+    curFile = f;
+    const rd = new FileReader();
+    rd.onload = () => {
+      curDataUrl = String(rd.result || '');
+      pv.src = curDataUrl; pv.style.display = 'block';
+      dt.style.display = 'none';
+      btn.disabled = false;
+      msg.textContent = `已选择：${f.name} (${(f.size/1024/1024).toFixed(2)} MB)`;
+      msg.style.color = '#94a3b8';
+    };
+    rd.readAsDataURL(f);
+  };
+
+  btn.onclick = async () => {
+    if (!curFile || !curDataUrl) return;
+    btn.disabled = true; btn.textContent = '上传中…';
+    msg.textContent = '';
+    try {
+      const targetVal = sel.value || 'all';
+      const targetLbl = sel.options[sel.selectedIndex]?.textContent || targetVal;
+      const pinChecked = document.getElementById('pinAll').checked;
+      const r = await fetch(base + '/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: curFile.name,
+          data_base64: curDataUrl,
+          sender: document.getElementById('sender').value.trim() || '手机快传',
+          caption: document.getElementById('caption').value.trim(),
+          pin_to: pinChecked ? targetVal : 'none',
+          duration_min: 15,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      msg.style.color = '#22c55e';
+      msg.textContent = pinChecked ? `上传成功！已定向置顶至「${targetLbl}」15 分钟 🎉` : '上传成功！已加入相册库 🎉';
+      document.getElementById('caption').value = '';
+    } catch (e) {
+      msg.style.color = '#ef4444';
+      msg.textContent = '上传失败：' + e.message;
+    } finally {
+      btn.disabled = false; btn.textContent = '上传并分享';
+    }
+  };
+})();
+</script>
+</body>
+</html>

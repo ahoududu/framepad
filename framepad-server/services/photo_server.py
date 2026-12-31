@@ -244,6 +244,8 @@ def _build_client_view(client_id: str, entry: dict) -> dict:
     if mode == "full":
         qs_parts.append("lite=0&video=1")
     scene_preset = str(desired.get("scene_preset") or "").strip()
+    if scene_preset:
+        qs_parts.append(f"scene={quote(scene_preset, safe='')}")
     room = str(desired.get("room") or "").strip()
     screen_schedule = str(desired.get("screen_schedule") or "").strip()
     return {
@@ -1244,8 +1246,42 @@ def resolve_media_file(rel_encoded: str, pcfg: dict) -> str | None:
     return cand_real
 
 
+def _extract_video_poster_vaapi(src: str, dst_jpg: str, max_w: int = 1280) -> bool:
+    """Extract a JPEG poster frame using ffmpeg VAAPI hwaccel when enabled, falling back to CPU."""
+    import shutil, subprocess
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return False
+    try:
+        use_vaapi = bool((ensure_config().get("ai") or {}).get("vaapi_transcode", True))
+    except Exception:
+        use_vaapi = True
+    scale_expr = f"scale='min({min(max_w, 1280)},iw)':-2"
+    cmds: list[list[str]] = []
+    if use_vaapi and os.path.exists("/dev/dri/renderD128"):
+        cmds.append([
+            ff, "-y", "-hide_banner", "-loglevel", "error",
+            "-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128",
+            "-ss", "1.0", "-i", src,
+            "-frames:v", "1", "-vf", scale_expr, "-q:v", "4", dst_jpg,
+        ])
+    cmds.append([
+        ff, "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", "1.0", "-i", src,
+        "-frames:v", "1", "-vf", scale_expr, "-q:v", "4", dst_jpg,
+    ])
+    for cmd in cmds:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=18)
+            if r.returncode == 0 and os.path.isfile(dst_jpg) and os.path.getsize(dst_jpg) > 512:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None:
-    src = resolve_media_file(rel_encoded, pcfg)
+    src, _ = resolve_any_media_file(rel_encoded, pcfg)
     if not src:
         return None
     st = os.stat(src)
@@ -1271,8 +1307,18 @@ def get_or_build_thumb(rel_encoded: str, pcfg: dict) -> tuple[bytes, str] | None
             except FileNotFoundError:
                 pass
         tmp = f"{thumb_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        ext_low = os.path.splitext(src)[1].lower()
+        is_vid_file = ext_low in (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
         try:
             os.makedirs(os.path.dirname(thumb_path), exist_ok=True)
+            if is_vid_file:
+                tmp_jpg = tmp + ".jpg"
+                if not _extract_video_poster_vaapi(src, tmp_jpg, max_w=max_w):
+                    return None
+                os.replace(tmp_jpg, thumb_path)
+                maybe_evict_thumbs(int(pcfg.get("thumb_cache_max_mb", 512) or 512))
+                with open(thumb_path, "rb") as f:
+                    return f.read(), "image/jpeg"
             with Image.open(src) as img:
                 img = ImageOps.exif_transpose(img)
                 if img.mode not in ("RGB", "L"):
@@ -2051,15 +2097,129 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(404); self.end_headers(); return
 
+        if path in ("/upload", "/upload/", f"{web_prefix}/upload", f"{web_prefix}/upload/"):
+            up_p = os.path.join(BASE_DIR, "static", "upload.html")
+            if os.path.isfile(up_p):
+                raw_u = open(up_p, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw_u)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(raw_u)
+                return
+
+        if path in ("/eink", "/eink/", f"{web_prefix}/eink", f"{web_prefix}/eink/"):
+            ek_p = os.path.join(BASE_DIR, "static", "eink.html")
+            if os.path.isfile(ek_p):
+                raw_e = open(ek_p, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw_e)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(raw_e)
+                return
+
+        if path in ("/updates/kiosk-agent", f"{web_prefix}/updates/kiosk-agent"):
+            ka_p = os.path.join(BASE_DIR, "deploy", "kiosk", "kiosk_agent.py")
+            if os.path.isfile(ka_p):
+                import hashlib as _hl
+                raw_k = open(ka_p, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/x-python; charset=utf-8")
+                self.send_header("X-FramePad-SHA256", _hl.sha256(raw_k).hexdigest().lower())
+                self.send_header("Content-Length", str(len(raw_k)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_k)
+                return
+            self.send_response(404); self.end_headers(); return
+
+        if path in ("/display/targets", f"{web_prefix}/display/targets"):
+            targets = [{"id": "all", "label": "全屋所有屏幕", "kind": "all"}]
+            rooms_seen: set[str] = set()
+            devs_out: list[dict] = []
+            try:
+                store = _load_display_clients()
+                for cid, ent in sorted(store.items()):
+                    rm = str(((ent or {}).get("desired") or {}).get("room") or "").strip()
+                    if rm and rm not in rooms_seen:
+                        rooms_seen.add(rm)
+                        targets.append({"id": f"room:{rm}", "label": f"房间 · {rm}", "kind": "room"})
+                    devs_out.append({"id": cid, "label": f"{cid}" + (f" ({rm})" if rm else ""), "kind": "kiosk"})
+            except Exception:
+                pass
+            try:
+                dev_p = os.path.join(BASE_DIR, "config", "devices.json")
+                if not os.path.isfile(dev_p):
+                    dev_p = os.path.join(os.path.dirname(os.path.dirname(CACHE_DIR)), "config", "devices.json")
+                if os.path.isfile(dev_p):
+                    dm = json.load(open(dev_p, "r", encoding="utf-8")) or {}
+                    raw_devs = dm.get("devices") or {}
+                    dev_iter = (
+                        [(k, v) for k, v in raw_devs.items() if isinstance(v, dict)]
+                        if isinstance(raw_devs, dict)
+                        else [(str(v.get("id") or ""), v) for v in raw_devs if isinstance(v, dict)]
+                    )
+                    for did, dv in dev_iter:
+                        did = str(dv.get("id") or did or "").strip()
+                        dname = str(dv.get("name") or did)
+                        rm = str(dv.get("room") or "").strip()
+                        if rm and rm not in rooms_seen:
+                            rooms_seen.add(rm)
+                            targets.append({"id": f"room:{rm}", "label": f"房间 · {rm}", "kind": "room"})
+                        if did:
+                            devs_out.append({"id": did, "label": f"{dname}" + (f" ({rm})" if rm else ""), "kind": "android"})
+            except Exception:
+                pass
+            targets.extend(devs_out)
+            self._send_json({"ok": True, "targets": targets}, cache_sec=10)
+            return
+
+        if path in ("/display/hub/qr.svg", f"{web_prefix}/display/hub/qr.svg"):
+            data_txt = (qs.get("data", [""])[0] or "").strip()[:300]
+            if not data_txt:
+                self._send_json({"ok": False, "error": "missing data"}, status=400, cache_sec=0)
+                return
+            try:
+                _se = os.path.join(BASE_DIR, "site-ext")
+                if os.path.isdir(_se) and _se not in sys.path:
+                    sys.path.insert(0, _se)
+                import qrcode
+                import qrcode.image.svg
+                img = qrcode.make(data_txt, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
+                svg_bytes = img.to_string()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(svg_bytes)))
+                self.send_header("Cache-Control", "public, max-age=300")
+                self.end_headers()
+                self.wfile.write(svg_bytes)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=500, cache_sec=0)
+            return
+
         if path in (
             "/display/hub/alerts", f"{web_prefix}/display/hub/alerts",
             "/display/hub/env-advice", f"{web_prefix}/display/hub/env-advice",
             "/display/hub/energy/report", f"{web_prefix}/display/hub/energy/report",
+            "/display/hub/energy/bill", f"{web_prefix}/display/hub/energy/bill",
+            "/display/hub/auto-rules", f"{web_prefix}/display/hub/auto-rules",
             "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
+            "/display/hub/rules/bundle", f"{web_prefix}/display/hub/rules/bundle",
+            "/display/hub/parcels", f"{web_prefix}/display/hub/parcels",
+            "/display/hub/commute", f"{web_prefix}/display/hub/commute",
+            "/display/hub/entrance", f"{web_prefix}/display/hub/entrance",
             "/display/hub/health", f"{web_prefix}/display/hub/health",
+            "/display/hub/smart-health", f"{web_prefix}/display/hub/smart-health",
             "/display/hub/curator", f"{web_prefix}/display/hub/curator",
             "/display/hub/curator/filter-sets", f"{web_prefix}/display/hub/curator/filter-sets",
+            "/display/hub/curator/faces", f"{web_prefix}/display/hub/curator/faces",
+            "/display/hub/curator/faces/crop", f"{web_prefix}/display/hub/curator/faces/crop",
+            "/display/hub/curator/config", f"{web_prefix}/display/hub/curator/config",
             "/display/hub/memories", f"{web_prefix}/display/hub/memories",
+            "/display/hub/memories/compare", f"{web_prefix}/display/hub/memories/compare",
             "/display/security/status", f"{web_prefix}/display/security/status",
             "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
         ):
@@ -2120,8 +2280,45 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             from services import smart_hub as _sh, photo_ai_curator as _ac
             _sh.start_daily_backup_daemon()
             _ac.start_nightly_curator_daemon()
-            if path.endswith("/curator/filter-sets"):
+            if path.endswith("/curator/faces/crop"):
+                cid = (qs.get("id", [""])[0] or "").strip()
+                crop_b = _ac.get_face_crop_bytes(cid)
+                if not crop_b:
+                    self.send_response(404); self.end_headers(); return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(crop_b)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(crop_b)
+            elif path.endswith("/curator/filter-sets"):
                 self._send_json(_ac.get_filter_sets(), cache_sec=60)
+            elif path.endswith("/curator/faces"):
+                self._send_json(_ac.get_face_clusters(), cache_sec=10)
+            elif path.endswith("/curator/config"):
+                self._send_json(_ac.get_ai_hw_status(), cache_sec=0)
+            elif path.endswith("/memories/compare"):
+                win = int(qs.get("window", ["0"])[0] or 0)
+                self._send_json(_ac.get_then_vs_now_compare(window_days=win), cache_sec=60)
+            elif path.endswith("/rules/bundle"):
+                self._send_json(_sh.get_shared_rules_bundle(), cache_sec=0)
+            elif path.endswith("/parcels"):
+                inc = qs.get("all", ["0"])[0] == "1"
+                self._send_json(_sh.list_parcels(include_picked=inc), cache_sec=0)
+            elif path.endswith("/commute"):
+                wx = _display_hub.get_weather_full() if _display_hub else None
+                self._send_json(_sh.get_commute_status(wx), cache_sec=30)
+            elif path.endswith("/entrance"):
+                wx = _display_hub.get_weather_full() if _display_hub else None
+                self._send_json(_sh.get_entrance_summary(wx), cache_sec=15)
+            elif path.endswith("/smart-health"):
+                self._send_json(_sh.get_smart_health(), cache_sec=60)
+            elif path.endswith("/energy/bill"):
+                en = _display_hub.get_energy_summary() if _display_hub else None
+                ha = _display_hub.get_haos_overview() if _display_hub else None
+                self._send_json(_sh.get_utility_bill_forecast(en, ha), cache_sec=30)
+            elif path.endswith("/auto-rules"):
+                self._send_json({"ok": True, "rules": _sh.list_auto_rules()}, cache_sec=0)
             elif path.endswith("/curator"):
                 self._send_json(_ac.get_curated_stats(), cache_sec=0)
             elif path.endswith("/memories"):
@@ -2715,9 +2912,20 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "/display/hub/doorbell/trigger", f"{web_prefix}/display/hub/doorbell/trigger",
             "/display/hub/energy/backfill", f"{web_prefix}/display/hub/energy/backfill",
             "/display/hub/backup/run", f"{web_prefix}/display/hub/backup/run",
+            "/display/hub/backup/offsite", f"{web_prefix}/display/hub/backup/offsite",
+            "/display/hub/auto-rules", f"{web_prefix}/display/hub/auto-rules",
+            "/display/hub/auto-rules/delete", f"{web_prefix}/display/hub/auto-rules/delete",
+            "/display/hub/rules/sync", f"{web_prefix}/display/hub/rules/sync",
+            "/display/hub/parcels", f"{web_prefix}/display/hub/parcels",
+            "/display/hub/parcels/pick", f"{web_prefix}/display/hub/parcels/pick",
+            "/display/hub/parcels/delete", f"{web_prefix}/display/hub/parcels/delete",
             "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
             "/display/hub/appliance-rules/delete", f"{web_prefix}/display/hub/appliance-rules/delete",
             "/display/hub/curator/scan", f"{web_prefix}/display/hub/curator/scan",
+            "/display/hub/curator/faces/scan", f"{web_prefix}/display/hub/curator/faces/scan",
+            "/display/hub/curator/faces/rename", f"{web_prefix}/display/hub/curator/faces/rename",
+            "/display/hub/curator/faces/reset", f"{web_prefix}/display/hub/curator/faces/reset",
+            "/display/hub/curator/config", f"{web_prefix}/display/hub/curator/config",
             "/display/security/verify", f"{web_prefix}/display/security/verify",
         ):
             try:
@@ -2725,7 +2933,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 if path.endswith("/clients/command"):
                     cid = str(body.get("client") or "").strip()[:48]
                     cmd = str(body.get("cmd") or "").strip()[:40]
-                    allowed = ("restart_kiosk", "reboot_device", "screen_on", "screen_off", "capture_screenshot", "reload_browser")
+                    allowed = ("restart_kiosk", "reboot_device", "screen_on", "screen_off", "capture_screenshot", "reload_browser", "update_agent")
                     if not cid or cmd not in allowed:
                         self._send_json({"ok": False, "error": "invalid client or cmd"}, status=400)
                         return
@@ -2781,6 +2989,39 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     self._send_json(_sh.backfill_energy_history_from_haos(int(body.get("days") or 14)))
                 elif path.endswith("/backup/run"):
                     self._send_json(_sh.run_data_backup(keep=7))
+                elif path.endswith("/backup/offsite"):
+                    self._send_json(_sh.sync_backups_offsite())
+                elif path.endswith("/auto-rules/delete"):
+                    self._send_json(_sh.delete_auto_rule(str(body.get("id") or "")))
+                elif path.endswith("/auto-rules"):
+                    self._send_json(_sh.save_auto_rule(body))
+                elif path.endswith("/rules/sync"):
+                    self._send_json(_sh.sync_shared_rules_from_android(body))
+                elif path.endswith("/parcels/pick"):
+                    self._send_json(_sh.pick_parcel(str(body.get("id") or "")))
+                elif path.endswith("/parcels/delete"):
+                    self._send_json(_sh.delete_parcel(str(body.get("id") or "")))
+                elif path.endswith("/parcels"):
+                    self._send_json(_sh.save_parcel(body))
+                elif path.endswith("/curator/faces/scan"):
+                    started = _ac.start_face_scan_background(int(body.get("limit") or 80))
+                    self._send_json({"ok": True, "started": started})
+                elif path.endswith("/curator/faces/rename"):
+                    self._send_json(_ac.rename_face_cluster(str(body.get("id") or ""), str(body.get("label") or "")))
+                elif path.endswith("/curator/faces/reset"):
+                    self._send_json(_ac.reset_face_clusters())
+                elif path.endswith("/curator/config"):
+                    from config.shared_config import save_config_unlocked, CONFIG_PATH
+                    cfg_all = ensure_config()
+                    ai_c = dict(cfg_all.get("ai") or {})
+                    for k in ("opencv_enabled", "use_hw_accel", "vaapi_transcode"):
+                        if k in body:
+                            ai_c[k] = bool(body[k])
+                    if "sface_threshold" in body:
+                        ai_c["sface_threshold"] = max(0.20, min(0.75, float(body["sface_threshold"] or 0.363)))
+                    cfg_all["ai"] = ai_c
+                    save_config_unlocked(cfg_all)
+                    self._send_json(_ac.get_ai_hw_status())
                 elif path.endswith("/alerts/dismiss"):
                     self._send_json(_sh.dismiss_alert(str(body.get("id") or "all")))
                 elif path.endswith("/doorbell/trigger"):
@@ -2906,10 +3147,41 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                             (rn, 1 if cap else 0, cap, sender, now),
                         )
                         if pin_to and pin_to != "none":
-                            conn.execute(
-                                "INSERT OR REPLACE INTO pinned_frame(target_client, media_rel, media_url, caption, sender, expires_at) VALUES (?, ?, '', ?, ?, ?)",
-                                (pin_to, rn, cap or f"来自 {sender} 的快传照片", sender, now + dur_min * 60),
-                            )
+                            resolved_targets = [pin_to]
+                            if pin_to.startswith("room:"):
+                                rm_name = pin_to[5:].strip()
+                                resolved_targets = []
+                                try:
+                                    for cid, ent in _load_display_clients().items():
+                                        if str(((ent or {}).get("desired") or {}).get("room") or "").strip() == rm_name:
+                                            resolved_targets.append(cid)
+                                except Exception:
+                                    pass
+                                try:
+                                    dev_p = os.path.join(BASE_DIR, "config", "devices.json")
+                                    if not os.path.isfile(dev_p):
+                                        dev_p = os.path.join(os.path.dirname(os.path.dirname(CACHE_DIR)), "config", "devices.json")
+                                    if os.path.isfile(dev_p):
+                                        dm = json.load(open(dev_p, "r", encoding="utf-8")) or {}
+                                        raw_devs = dm.get("devices") or {}
+                                        dev_iter = (
+                                            [(k, v) for k, v in raw_devs.items() if isinstance(v, dict)]
+                                            if isinstance(raw_devs, dict)
+                                            else [(str(v.get("id") or ""), v) for v in raw_devs if isinstance(v, dict)]
+                                        )
+                                        for did, dv in dev_iter:
+                                            did = str(dv.get("id") or did or "").strip()
+                                            if str(dv.get("room") or "").strip() == rm_name and did:
+                                                resolved_targets.append(did)
+                                except Exception:
+                                    pass
+                                if not resolved_targets:
+                                    resolved_targets = ["all"]
+                            for tgt_id in resolved_targets:
+                                conn.execute(
+                                    "INSERT OR REPLACE INTO pinned_frame(target_client, media_rel, media_url, caption, sender, expires_at) VALUES (?, ?, '', ?, ?, ?)",
+                                    (tgt_id, rn, cap or f"来自 {sender} 的快传照片", sender, now + dur_min * 60),
+                                )
                         conn.commit()
                 proto, host, prefix = self._base_prefix()
                 self._send_json({
@@ -2936,8 +3208,11 @@ def main() -> None:
         meta = scan_catalog()
         print(json.dumps(meta, ensure_ascii=False))
     if args.serve:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), PhotoIndexHandler)
-        print(f"FramePad photo index server listening on 127.0.0.1:{args.port}", flush=True)
+        class _FastHTTPServer(ThreadingHTTPServer):
+            request_queue_size = 64
+            daemon_threads = True
+        server = _FastHTTPServer(("127.0.0.1", args.port), PhotoIndexHandler)
+        print(f"FramePad photo index server listening on 127.0.0.1:{args.port} (backlog=64)", flush=True)
         server.serve_forever()
 
 

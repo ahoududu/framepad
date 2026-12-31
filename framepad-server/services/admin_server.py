@@ -466,6 +466,11 @@ location = {web_prefix}/display/clients {{
     proxy_set_header Host $http_host;
 }}
 
+location = {web_prefix}/display/targets {{
+    proxy_pass http://127.0.0.1:61210/display/targets$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
 location = {web_prefix}/display/clients/apply {{
     proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
     proxy_set_header Host $http_host;
@@ -505,6 +510,16 @@ location {web_prefix}/updates/ {{
     proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_buffering off;
+}}
+
+location {web_prefix}/upload {{
+    proxy_pass http://127.0.0.1:61210/upload;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/eink {{
+    proxy_pass http://127.0.0.1:61210/eink;
+    proxy_set_header Host $http_host;
 }}
 
 location = {web_prefix}/display/devices/ {{
@@ -746,6 +761,11 @@ location /framepad-admin/ {{
         proxy_set_header Host $http_host;
     }}
 
+    location = /display/targets {{
+        proxy_pass http://127.0.0.1:61210/display/targets$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
     location = /display/clients/apply {{
         proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
         proxy_set_header Host $http_host;
@@ -785,6 +805,16 @@ location /framepad-admin/ {{
         proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
+    }}
+
+    location /upload/ {{
+        proxy_pass http://127.0.0.1:61210/upload/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /eink/ {{
+        proxy_pass http://127.0.0.1:61210/eink/;
+        proxy_set_header Host $http_host;
     }}
 
     location = /display/devices/ {{
@@ -1298,11 +1328,17 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "server_version": srv_ver, "fleet": devices_out})
             return
 
+        if path == "/api/ai/config":
+            from services import photo_ai_curator as _ac
+            self._send_json(_ac.get_ai_hw_status())
+            return
+
         if path == "/api/alerts/config":
             cfg = ensure_config()
             al = dict(cfg.get("alerts") or {})
             wh = dict(al.get("webhooks") or {})
             sec = dict(cfg.get("security") or {})
+            ent = dict(cfg.get("entrance") or {})
             # Never expose raw secrets; report presence flags
             self._send_json({
                 "ok": True,
@@ -1322,6 +1358,13 @@ class AdminHandler(BaseHTTPRequestHandler):
                     "display_pin_set": bool(str(sec.get("display_pin") or "").strip()),
                     "guest_token_set": bool(str(sec.get("guest_token") or "").strip()),
                     "lan_bypass": bool(sec.get("lan_bypass", True)),
+                },
+                "entrance": {
+                    "amap_key_set": bool(str(ent.get("amap_key") or "").strip()),
+                    "origin_lnglat": str(ent.get("origin_lnglat") or ""),
+                    "dest_lnglat": str(ent.get("dest_lnglat") or ""),
+                    "origin_label": str(ent.get("origin_label") or "家"),
+                    "dest_label": str(ent.get("dest_label") or "公司"),
                 },
             })
             return
@@ -1700,6 +1743,25 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
+        if path == "/api/ai/config":
+            try:
+                body = self._read_json()
+                with CONFIG_OP_LOCK:
+                    cfg = ensure_config()
+                    ai_c = dict(cfg.get("ai") or {})
+                    for k in ("opencv_enabled", "use_hw_accel", "vaapi_transcode"):
+                        if k in body:
+                            ai_c[k] = bool(body[k])
+                    if "sface_threshold" in body:
+                        ai_c["sface_threshold"] = max(0.20, min(0.75, float(body["sface_threshold"] or 0.363)))
+                    cfg["ai"] = ai_c
+                    save_config(cfg)
+                from services import photo_ai_curator as _ac
+                self._send_json(_ac.get_ai_hw_status())
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
         if path == "/api/alerts/config":
             try:
                 body = self._read_json()
@@ -1736,6 +1798,15 @@ class AdminHandler(BaseHTTPRequestHandler):
                         if "guest_token" in sb and sb["guest_token"] != "__KEEP__":
                             sec["guest_token"] = str(sb["guest_token"] or "").strip()[:64]
                         cfg["security"] = sec
+                    if isinstance(body.get("entrance"), dict):
+                        ent = dict(cfg.get("entrance") or {})
+                        eb = body["entrance"]
+                        if "amap_key" in eb and eb["amap_key"] != "__KEEP__":
+                            ent["amap_key"] = str(eb["amap_key"] or "").strip()[:80]
+                        for ek in ("origin_lnglat", "dest_lnglat", "origin_label", "dest_label"):
+                            if ek in eb and eb[ek] is not None:
+                                ent[ek] = str(eb[ek] or "").strip()[:48]
+                        cfg["entrance"] = ent
                     save_config(cfg)
                 self._send_json({"ok": True})
             except Exception as exc:
@@ -1801,6 +1872,15 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
+        if path == "/api/fleet/update-pc":
+            try:
+                from services import display_hub as _dh
+                res = _dh.send_pc_command("update_now", None)
+                self._send_json({"ok": bool(res.get("ok")), **res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if path == "/api/service":
             try:
                 body = self._read_json()
@@ -1835,8 +1915,11 @@ def main() -> None:
         return
 
     _start_auto_update_loop()
-    server = ThreadingHTTPServer(("127.0.0.1", 61211), AdminHandler)
-    print("FramePad Server Admin listening on 127.0.0.1:61211", flush=True)
+    class _FastAdminServer(ThreadingHTTPServer):
+        request_queue_size = 64
+        daemon_threads = True
+    server = _FastAdminServer(("127.0.0.1", 61211), AdminHandler)
+    print("FramePad Server Admin listening on 127.0.0.1:61211 (backlog=64)", flush=True)
     server.serve_forever()
 
 

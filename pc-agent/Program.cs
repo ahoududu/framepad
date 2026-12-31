@@ -74,6 +74,7 @@ internal static class Program
 
 internal sealed class TrayAppContext : ApplicationContext
 {
+    private static TrayAppContext? _instance;
     private readonly int _port;
     private readonly string[] _launchArgs;
     private readonly HardwareMetricsCollector _collector;
@@ -95,6 +96,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     public TrayAppContext(int port, DriverSafetyDecision? safety = null, string? authToken = null, string[]? launchArgs = null)
     {
+        _instance = this;
         _port = port;
         _launchArgs = launchArgs ?? [];
         _uiContext = SynchronizationContext.Current;
@@ -321,6 +323,12 @@ internal sealed class TrayAppContext : ApplicationContext
                 break;
             case "lock_screen":
                 LockWorkStation();
+                break;
+            case "update_now":
+                if (_instance != null)
+                {
+                    _ = _instance.CheckForUpdatesAsync(interactive: false);
+                }
                 break;
         }
         return Task.CompletedTask;
