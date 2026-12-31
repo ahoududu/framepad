@@ -61,7 +61,7 @@ _ALLOWED_SERVICES = {
     "volume_mute", "volume_set", "media_play_pause", "media_next_track", "media_previous_track",
     "set_value", "select_option", "open_cover", "close_cover", "stop_cover", "create",
 }
-_ALLOWED_PC_CMDS = {"media_play_pause", "media_next", "media_prev", "volume_mute", "volume_set", "lock_screen", "update_now"}
+_ALLOWED_PC_CMDS = {"media_play_pause", "media_next", "media_prev", "volume_mute", "volume_up", "volume_down", "volume_set", "lock_screen", "sleep_pc", "update_now"}
 _ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 
 

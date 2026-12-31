@@ -2061,6 +2061,15 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(js_bytes)
             return
 
+        try:
+            from services import ext_router as _ext_router
+            if _ext_router.handle_get(self, path, web_prefix, qs, pcfg, resolve_any_media_file):
+                return
+        except Exception as _ext_exc:
+            if path.startswith("/display/hub/ext/") or path.startswith(f"{web_prefix}/display/hub/ext/") or path.endswith("/media/transcode"):
+                self._send_json({"ok": False, "error": str(_ext_exc)}, status=500)
+                return
+
         if path in ("/display", "/display/", "/display/index.html", f"{web_prefix}/display", f"{web_prefix}/display/", f"{web_prefix}/display/index.html"):
             if not os.path.isfile(DISPLAY_HTML_PATH):
                 self.send_response(404)
@@ -2813,6 +2822,15 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
         if not path.endswith("/security/verify") and not self._check_display_auth(qs):
             self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
             return
+
+        try:
+            from services import ext_router as _ext_router
+            if _ext_router.handle_post(self, path, web_prefix, pcfg, resolve_any_media_file):
+                return
+        except Exception as _ext_exc:
+            if "/display/hub/ext/" in path:
+                self._send_json({"ok": False, "error": str(_ext_exc)}, status=500)
+                return
 
         if path in (
             "/display/hub/haos/call", f"{web_prefix}/display/hub/haos/call",

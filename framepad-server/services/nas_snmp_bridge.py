@@ -43,11 +43,15 @@ def build_snmp_auth(node: dict, timeout_sec: int, retries: int) -> list[str]:
     user = str(node.get("username", "framepad") or "framepad")
     args = [*base, "-v3", "-l", sec, "-u", user]
     if sec in ("authNoPriv", "authPriv"):
-        auth_proto = str(node.get("auth_proto", "SHA") or "SHA")
+        auth_proto = str(node.get("auth_proto", "SHA") or "SHA").upper()
+        if auth_proto not in ("MD5", "SHA", "SHA-224", "SHA-256", "SHA-384", "SHA-512"):
+            raise ValueError(f"不支持的 auth_proto: {auth_proto}")
         auth_pass = str(node.get("auth_pass", "") or "")
         args.extend(["-a", auth_proto, "-A", auth_pass])
     if sec == "authPriv":
-        priv_proto = str(node.get("priv_proto", "AES") or "AES")
+        priv_proto = str(node.get("priv_proto", "AES") or "AES").upper()
+        if priv_proto not in ("DES", "AES", "AES-192", "AES-256"):
+            raise ValueError(f"不支持的 priv_proto: {priv_proto}")
         priv_pass = str(node.get("priv_pass", "") or "")
         args.extend(["-x", priv_proto, "-X", priv_pass])
     args.extend(["--", target])
@@ -504,7 +508,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
 
 def main() -> None:

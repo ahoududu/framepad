@@ -10,7 +10,8 @@ public sealed record PcMetricsPayload(
     [property: JsonPropertyName("gpu")] GpuMetrics? Gpu,
     [property: JsonPropertyName("memory")] MemoryMetrics Memory,
     [property: JsonPropertyName("network")] NetworkMetrics Network,
-    [property: JsonPropertyName("version")] string? Version = null
+    [property: JsonPropertyName("version")] string? Version = null,
+    [property: JsonPropertyName("focusMode")] string? FocusMode = null
 );
 
 public sealed record CpuMetrics(

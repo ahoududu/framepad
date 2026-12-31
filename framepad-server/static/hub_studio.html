@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FramePad 扩展中心 Studio</title>
+<style>
+  :root {
+    --bg: #080d1a; --card: #111a2e; --card2: #0c1425; --border: rgba(148,163,184,0.16);
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #34d399; --warn: #fbbf24; --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    padding: 12px 18px; border-bottom: 1px solid var(--border); background: rgba(11,18,34,0.9);
+    position: sticky; top: 0; z-index: 20; backdrop-filter: blur(8px);
+  }
+  header h1 { margin: 0; font-size: 17px; }
+  .links { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--border);
+    padding: 5px 11px; border-radius: 999px; text-decoration: none; cursor: pointer;
+  }
+  .tabs {
+    display: flex; gap: 6px; padding: 10px 16px; overflow-x: auto;
+    border-bottom: 1px solid var(--border); background: #0a1020;
+  }
+  .tab {
+    padding: 7px 13px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--card); color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap;
+  }
+  .tab.active { background: rgba(56,189,248,0.18); border-color: rgba(56,189,248,0.5); color: #7dd3fc; }
+  main { max-width: 1260px; margin: 0 auto; padding: 16px; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .thumb-card {
+    background: var(--card2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; position: relative;
+  }
+  .thumb-card img { width: 100%; height: 130px; object-fit: cover; display: block; background: #060a14; }
+  .thumb-card .meta { padding: 7px 8px; font-size: 11px; color: var(--muted); }
+  .thumb-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.35); }
+  .chk { position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; }
+  button {
+    border: 1px solid var(--border); background: #1a2642; color: var(--text);
+    border-radius: 9px; padding: 7px 12px; font-size: 13px; cursor: pointer;
+  }
+  button.primary { background: rgba(56,189,248,0.2); border-color: rgba(56,189,248,0.5); color: #7dd3fc; }
+  button.ok { background: rgba(52,211,153,0.18); border-color: rgba(52,211,153,0.45); color: #6ee7b7; }
+  button.danger { background: rgba(248,113,113,0.18); border-color: rgba(248,113,113,0.45); color: #fca5a5; }
+  input, select, textarea {
+    background: #0b1222; color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 7px 10px; font-size: 13px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); }
+  .badge.urgent { color: #fca5a5; border-color: rgba(248,113,113,0.5); background: rgba(248,113,113,0.12); }
+  .heat { display: flex; flex-wrap: wrap; gap: 4px; }
+  .heat-cell { width: 18px; height: 18px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06); }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 8px; }
+  .bar { flex: 1; border-radius: 4px 4px 0 0; min-height: 2px; position: relative; }
+  pre { background: #0a1020; border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; font-size: 12px; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: #0f172a; border: 1px solid var(--accent); padding: 9px 15px; border-radius: 10px; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<header>
+  <h1>✨ FramePad 扩展中心 Studio</h1>
+  <div class="links">
+    <a class="pill" id="lnkDisplay" href="../display/">大屏看板</a>
+    <a class="pill" id="lnkRemote" href="../remote/">手机遥控</a>
+    <a class="pill" id="lnkUpload" href="../upload/">传图投屏</a>
+    <a class="pill" id="lnkDevices" href="../display/devices/">设备调优</a>
+  </div>
+</header>
+
+<div class="tabs" id="tabBar">
+  <div class="tab active" data-tab="trips">🗺️ 行程与足迹</div>
+  <div class="tab" data-tab="search">🔎 智能搜图</div>
+  <div class="tab" data-tab="recap">🎬 短片与冲印</div>
+  <div class="tab" data-tab="doorbell">🚪 门口抓拍</div>
+  <div class="tab" data-tab="kids">⭐ 宝贝课表打卡</div>
+  <div class="tab" data-tab="reminders">🎂 纪念日与耗材</div>
+  <div class="tab" data-tab="stickers">🎨 涂鸦语音便签</div>
+  <div class="tab" data-tab="energy">⚡ 能耗热力图</div>
+  <div class="tab" data-tab="ops">🛠️ 运维 · 周报 · 备份</div>
+</div>
+
+<main>
+  <!-- 1. Trips & Footprints -->
+  <section class="panel active" id="p-trips">
+    <div class="card">
+      <h2><span>足迹点亮地图</span><span class="muted" id="geoCount">--</span></h2>
+      <svg id="footprintSvg" viewBox="0 0 800 420" style="width:100%;max-height:360px;background:#091022;border-radius:10px;border:1px solid var(--border);"></svg>
+      <div id="cityChips" class="row" style="margin-top:10px;"></div>
+    </div>
+    <div class="card">
+      <h2>自动聚合行程相册</h2>
+      <div id="tripGrid" class="grid"></div>
+    </div>
+  </section>
+
+  <!-- 2. Semantic Search -->
+  <section class="panel" id="p-search">
+    <div class="card">
+      <h2>自然语言 / 混合搜图</h2>
+      <div class="row">
+        <input id="searchInput" style="flex:1;min-width:220px;" placeholder="例：去年 镇江 / 收藏 / 视频 / 2024-05 / 夏天 / 糖糖">
+        <button class="primary" onclick="doSearch()">搜索</button>
+        <button onclick="sendSelectedToRecap()">选图生成短片</button>
+        <button onclick="exportSelectedPdf('grid9')">导出九宫格 PDF</button>
+        <button onclick="exportSelectedPdf('polaroid')">导出拍立得 PDF</button>
+      </div>
+      <div class="muted" id="searchInfo">支持按年份/季节/城市/收藏/视频/配文/人脸簇标签组合检索；勾选卡片后可合成短片或冲印排版。</div>
+      <div id="searchGrid" class="grid" style="margin-top:12px;"></div>
+    </div>
+  </section>
+
+  <!-- 3. Recap & Print -->
+  <section class="panel" id="p-recap">
+    <div class="card">
+      <h2><span>VAAPI 视频转码与回忆短片引擎</span><span class="muted" id="transInfo">--</span></h2>
+      <div class="row">
+        <input id="recapTitle" value="家庭精选回忆" placeholder="短片标题">
+        <input id="recapQuery" value="2026" placeholder="按关键词选图（未勾选搜图结果时）">
+        <input id="recapSec" type="number" step="0.5" min="1.5" max="6" value="3" style="width:90px;">
+        <button class="primary" onclick="createRecap()">🎬 一键生成回忆短片 (MP4)</button>
+        <button onclick="loadRecaps()">刷新状态</button>
+      </div>
+      <div id="recapList" class="grid2"></div>
+    </div>
+  </section>
+
+  <!-- 4. Doorbell History -->
+  <section class="panel" id="p-doorbell">
+    <div class="card">
+      <h2><span>近 7 天门口抓拍记录</span><button class="danger" onclick="clearDoorbell()">清空全部</button></h2>
+      <div id="doorbellGrid" class="grid"></div>
+    </div>
+  </section>
+
+  <!-- 5. Kids -->
+  <section class="panel" id="p-kids">
+    <div class="grid2">
+      <div class="card">
+        <h2><span>每日习惯打卡</span><span class="muted" id="kidsPoints">--</span></h2>
+        <div id="studioHabits"></div>
+        <div class="row" style="margin-top:10px;">
+          <input id="hbKid" value="全家宝贝" style="width:90px;">
+          <input id="hbTitle" placeholder="新增打卡项目" style="flex:1;">
+          <input id="hbPts" type="number" value="2" min="1" max="20" style="width:60px;">
+          <button class="ok" onclick="addHabit()">添加</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>每周课表与接送提醒</h2>
+        <div id="studioSched" style="margin-bottom:10px;"></div>
+        <div class="row">
+          <select id="scDay">
+            <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
+            <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option><option value="7">周日</option>
+          </select>
+          <input id="scTime" value="16:30" style="width:78px;">
+          <input id="scKid" value="浩浩" style="width:78px;">
+          <input id="scSubj" placeholder="课程/活动" style="flex:1;">
+          <button class="primary" onclick="addSched()">保存</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. Reminders & Consumables -->
+  <section class="panel" id="p-reminders">
+    <div class="card">
+      <h2>纪念日 / 生日 / 证件到期 / 耗材寿命</h2>
+      <div class="row">
+        <select id="rmKind">
+          <option value="birthday">生日</option><option value="anniversary">纪念日</option>
+          <option value="document">证件/保险到期</option><option value="consumable">耗材寿命</option>
+        </select>
+        <input id="rmTitle" placeholder="例如：净水器滤芯 / 结婚纪念日" style="flex:1;min-width:180px;">
+        <input id="rmDate" type="date">
+        <input id="rmDays" type="number" placeholder="周期(天)" style="width:92px;">
+        <label class="muted"><input id="rmYearly" type="checkbox"> 每年循环</label>
+        <button class="primary" onclick="addReminder()">添加</button>
+      </div>
+      <div id="reminderList" class="grid2"></div>
+    </div>
+  </section>
+
+  <!-- 7. Stickers -->
+  <section class="panel" id="p-stickers">
+    <div class="card">
+      <h2>家庭涂鸦与语音贴纸墙</h2>
+      <div id="stickerGrid" class="grid"></div>
+    </div>
+  </section>
+
+  <!-- 8. Energy Heatmap -->
+  <section class="panel" id="p-energy">
+    <div class="card">
+      <h2><span>近 90 天每日能耗热力图</span><span class="muted" id="momInfo">--</span></h2>
+      <div id="heatGrid" class="heat"></div>
+    </div>
+    <div class="card">
+      <h2>24 小时谷电（绿）/ 峰电（蓝）负荷曲线</h2>
+      <div id="hourBars" class="bars"></div>
+      <div id="valleyAdvice" class="muted" style="margin-top:10px;"></div>
+    </div>
+  </section>
+
+  <!-- 9. Ops / Digest / Backup -->
+  <section class="panel" id="p-ops">
+    <div class="grid2">
+      <div class="card">
+        <h2>人体存在自动息屏 & 光感亮度策略</h2>
+        <div class="row">
+          <label><input id="prEnabled" type="checkbox"> 启用联动</label>
+        </div>
+        <div class="row"><input id="prOcc" placeholder="人体传感器 entity_id" style="flex:1;"></div>
+        <div class="row"><input id="prLux" placeholder="光照传感器 entity_id (可选)" style="flex:1;"></div>
+        <div class="row">
+          <span class="muted">无人超时(分钟)：</span><input id="prIdle" type="number" value="15" style="width:80px;">
+          <button class="primary" onclick="savePresence()">保存策略</button>
+        </div>
+        <div id="prStatus" class="muted"></div>
+      </div>
+      <div class="card">
+        <h2>UPS 电源状态 & 异地备份</h2>
+        <div id="upsInfo" class="muted" style="margin-bottom:10px;"></div>
+        <div class="row">
+          <button class="ok" onclick="runOffsite()">执行异地备份同步</button>
+          <button class="primary" onclick="pushDigest()">立即推送家庭周报</button>
+        </div>
+        <pre id="digestBox">点击加载周报...</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const BASE = location.pathname.replace(/\/studio\/?$/, '');
+const api = p => `${BASE}${p}`;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const selectedRels = new Set();
+
+function toast(m) {
+  const el = document.getElementById('toast');
+  el.textContent = m; el.style.display = 'block';
+  clearTimeout(window.__t); window.__t = setTimeout(() => el.style.display = 'none', 2600);
+}
+async function jget(p) { return (await fetch(api(p), { credentials: 'same-origin' })).json(); }
+async function jpost(p, body) {
+  return (await fetch(api(p), {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  })).json();
+}
+function thumbUrl(rel) { return api('/thumb/' + rel.split('/').map(encodeURIComponent).join('/') + '?w=360'); }
+
+function switchTab(id) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'p-' + id));
+  location.hash = id;
+  if (id === 'trips') loadTrips();
+  if (id === 'recap') loadRecaps();
+  if (id === 'doorbell') loadDoorbell();
+  if (id === 'kids') loadKids();
+  if (id === 'reminders') loadReminders();
+  if (id === 'stickers') loadStickers();
+  if (id === 'energy') loadEnergy();
+  if (id === 'ops') loadOps();
+}
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchTab(t.dataset.tab));
+
+async function loadTrips() {
+  const d = await jget('/display/hub/ext/trips');
+  document.getElementById('geoCount').textContent = `已地理标记 ${d.total_geotagged || 0} 张 · ${(d.footprints || []).length} 个城市`;
+  const svg = document.getElementById('footprintSvg');
+  // Simple equirectangular projection over China bounds (lon 73..135, lat 18..54)
+  const proj = (lat, lon) => [(lon - 73) / 62 * 740 + 30, (54 - lat) / 36 * 360 + 30];
+  let grid = '';
+  for (let i = 1; i < 6; i++) grid += `<line x1="${i*133}" y1="0" x2="${i*133}" y2="420" stroke="rgba(148,163,184,0.08)"/>`;
+  for (let j = 1; j < 4; j++) grid += `<line x1="0" y1="${j*105}" x2="800" y2="${j*105}" stroke="rgba(148,163,184,0.08)"/>`;
+  const dots = (d.footprints || []).filter(c => c.lat && c.lon).map(c => {
+    const [x, y] = proj(c.lat, c.lon);
+    const r = Math.min(20, Math.max(5, Math.sqrt(c.count) * 0.45));
+    return `<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="rgba(56,189,248,0.45)" stroke="#7dd3fc"/><text x="${(x+r+3).toFixed(1)}" y="${(y+4).toFixed(1)}" fill="#e2e8f0" font-size="11">${esc(c.city)} (${c.count})</text></g>`;
+  }).join('');
+  svg.innerHTML = grid + dots;
+  document.getElementById('cityChips').innerHTML = (d.footprints || []).slice(0, 18).map(c =>
+    `<button data-city="${esc(c.city)}">${esc(c.city)} · ${c.count}</button>`
+  ).join('');
+  document.querySelectorAll('[data-city]').forEach(b => b.onclick = () => {
+    document.getElementById('searchInput').value = b.dataset.city;
+    switchTab('search'); doSearch();
+  });
+  document.getElementById('tripGrid').innerHTML = (d.trips || []).slice(0, 24).map(t => `
+    <div class="thumb-card" data-trip="${esc(t.city)} ${esc(t.start_date.slice(0,7))}" style="cursor:pointer;">
+      <img loading="lazy" src="${thumbUrl(t.cover)}">
+      <div class="meta"><b>${esc(t.title)}</b><br>${esc(t.start_date)} ~ ${esc(t.end_date)} · ${t.count} 张</div>
+    </div>
+  `).join('') || '<span class="muted">暂无可聚合行程</span>';
+  document.querySelectorAll('[data-trip]').forEach(el => el.onclick = () => {
+    document.getElementById('searchInput').value = el.dataset.trip;
+    switchTab('search'); doSearch();
+  });
+}
+
+async function doSearch() {
+  const q = document.getElementById('searchInput').value.trim();
+  const d = await jget('/display/hub/ext/search?limit=48&q=' + encodeURIComponent(q));
+  document.getElementById('searchInfo').textContent = `引擎：${d.engine || '--'} · 命中 ${d.total_matched || 0} 项（显示前 ${(d.results || []).length} 项）· 已勾选 ${selectedRels.size} 项`;
+  const box = document.getElementById('searchGrid');
+  box.innerHTML = (d.results || []).map(x => `
+    <div class="thumb-card ${selectedRels.has(x.rel) ? 'selected' : ''}" data-rel="${esc(x.rel)}">
+      <input type="checkbox" class="chk" ${selectedRels.has(x.rel) ? 'checked' : ''} data-pick="${esc(x.rel)}">
+      <img loading="lazy" src="${thumbUrl(x.rel)}">
+      <div class="meta">${x.is_video ? '🎬 ' : ''}${x.is_favorite ? '⭐ ' : ''}${esc(x.ym)} ${esc(x.location)}<br>${esc((x.reasons || []).join(' · '))}</div>
+    </div>
+  `).join('') || '<span class="muted">没有匹配结果</span>';
+  box.querySelectorAll('[data-pick]').forEach(chk => {
+    chk.onchange = () => {
+      const r = chk.dataset.pick;
+      if (chk.checked) selectedRels.add(r); else selectedRels.delete(r);
+      chk.closest('.thumb-card').classList.toggle('selected', chk.checked);
+      document.getElementById('searchInfo').textContent = `已勾选 ${selectedRels.size} 项`;
+    };
+  });
+}
+
+async function sendSelectedToRecap() {
+  if (selectedRels.size < 2) return toast('请至少勾选 2 张照片');
+  const d = await jpost('/display/hub/ext/recap/create', { rels: Array.from(selectedRels), title: '我的精选短片', sec_per_photo: 3 });
+  toast(d.ok ? '已开始后台合成短片！' : d.error);
+  if (d.ok) switchTab('recap');
+}
+async function exportSelectedPdf(layout) {
+  if (!selectedRels.size) return toast('请先勾选照片');
+  const r = await fetch(api('/display/hub/ext/print-pdf'), {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rels: Array.from(selectedRels), layout, title: 'FramePad 精选冲印' })
+  });
+  if (!r.ok) return toast('生成 PDF 失败');
+  const blob = await r.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `framepad-${layout}.pdf`; a.click();
+  toast('已开始下载冲印 PDF');
+}
+
+async function loadRecaps() {
+  const st = await jget('/display/hub/ext/transcoder/status');
+  document.getElementById('transInfo').textContent = `ffmpeg:${st.ffmpeg_installed ? '✓' : '✗'} · VAAPI:${st.vaapi_enabled ? '✓' : '✗'} · 转码缓存:${st.video_cache_mb}MB (${st.video_cache_files}个)`;
+  const d = await jget('/display/hub/ext/recap/list');
+  const runHtml = (d.running || []).map(j => `<div class="card"><b>⏳ ${esc(j.title)}</b><div class="muted">${esc(j.state)} · ${j.photo_count} 张</div></div>`).join('');
+  const doneHtml = (d.reels || []).map(j => `
+    <div class="card">
+      <b>${esc(j.title)}</b> <span class="muted">(${esc(j.encoder)} · ${(j.size/1048576).toFixed(2)} MB)</span>
+      <video controls playsinline style="width:100%;border-radius:10px;margin-top:8px;" src="${api('/display/hub/ext/recap/file/' + encodeURIComponent(j.id))}"></video>
+    </div>
+  `).join('');
+  document.getElementById('recapList').innerHTML = runHtml + doneHtml || '<span class="muted">暂无回忆短片，点击上方按钮一键生成。</span>';
+}
+async function createRecap() {
+  const d = await jpost('/display/hub/ext/recap/create', {
+    title: document.getElementById('recapTitle').value.trim(),
+    query: document.getElementById('recapQuery').value.trim(),
+    sec_per_photo: parseFloat(document.getElementById('recapSec').value) || 3,
+    rels: Array.from(selectedRels)
+  });
+  toast(d.ok ? '已加入后台合成队列' : (d.error || '失败'));
+  setTimeout(loadRecaps, 1200);
+}
+
+async function loadDoorbell() {
+  const d = await jget('/display/hub/ext/doorbell/history');
+  const box = document.getElementById('doorbellGrid');
+  box.innerHTML = (d.snapshots || []).map(s => `
+    <div class="thumb-card">
+      <img src="${api('/display/hub/ext/doorbell/file/' + encodeURIComponent(s.id))}">
+      <div class="meta">${esc(s.title)}<br>${new Date(s.created_at * 1000).toLocaleString()}</div>
+    </div>
+  `).join('') || '<span class="muted">暂无门口抓拍历史</span>';
+}
+async function clearDoorbell() {
+  if (!confirm('确认清空全部门口抓拍记录？')) return;
+  await jpost('/display/hub/ext/doorbell/delete', { id: 'all' });
+  loadDoorbell();
+}
+
+const WEEK_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+async function loadKids() {
+  const d = await jget('/display/hub/ext/kids');
+  document.getElementById('kidsPoints').textContent = Object.entries(d.total_points || {}).map(([k, v]) => `${k}累计 ${v}分`).join(' · ');
+  document.getElementById('studioHabits').innerHTML = (d.habits || []).map(h => `
+    <div class="row" style="justify-content:space-between;background:#0c1425;padding:7px 10px;border-radius:9px;">
+      <span>${esc(h.icon)} <b>${esc(h.title)}</b> <span class="muted">${esc(h.kid)} +${h.points}</span></span>
+      <span>
+        <button class="${h.done_today ? 'ok' : ''}" data-ck="${esc(h.id)}">${h.done_today ? '已完成' : '打卡'}</button>
+        <button class="danger" data-delhb="${esc(h.id)}">删</button>
+      </span>
+    </div>
+  `).join('');
+  document.querySelectorAll('[data-ck]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/kids/checkin', { habit_id: b.dataset.ck }); loadKids(); });
+  document.querySelectorAll('[data-delhb]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/kids/habits/delete', { id: b.dataset.delhb }); loadKids(); });
+  document.getElementById('studioSched').innerHTML = (d.schedule || []).map(s => `
+    <div class="row" style="justify-content:space-between;background:#0c1425;padding:6px 10px;border-radius:9px;">
+      <span><b>${WEEK_NAMES[s.weekday] || s.weekday} ${esc(s.time_slot)}</b> · ${esc(s.kid)} · ${esc(s.subject)}</span>
+      <button class="danger" data-delsc="${esc(s.id)}">删</button>
+    </div>
+  `).join('') || '<span class="muted">暂无课表安排</span>';
+  document.querySelectorAll('[data-delsc]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/kids/schedule/delete', { id: b.dataset.delsc }); loadKids(); });
+}
+async function addHabit() {
+  const title = document.getElementById('hbTitle').value.trim();
+  if (!title) return;
+  await jpost('/display/hub/ext/kids/habits', { kid: document.getElementById('hbKid').value.trim(), title, points: parseInt(document.getElementById('hbPts').value) || 1 });
+  document.getElementById('hbTitle').value = ''; loadKids();
+}
+async function addSched() {
+  const subject = document.getElementById('scSubj').value.trim();
+  if (!subject) return;
+  await jpost('/display/hub/ext/kids/schedule', {
+    weekday: parseInt(document.getElementById('scDay').value),
+    time_slot: document.getElementById('scTime').value.trim(),
+    kid: document.getElementById('scKid').value.trim(),
+    subject
+  });
+  document.getElementById('scSubj').value = ''; loadKids();
+}
+
+async function loadReminders() {
+  const d = await jget('/display/hub/ext/reminders');
+  document.getElementById('reminderList').innerHTML = (d.reminders || []).map(r => `
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin:0;">
+        <b>${esc(r.title)}</b>
+        ${r.urgent ? '<span class="badge urgent">临近</span>' : `<span class="badge">${esc(r.kind)}</span>`}
+      </div>
+      <div class="muted" style="margin-top:6px;">
+        ${r.days_left !== null ? `剩余 <b>${r.days_left}</b> 天 (${esc(r.next_date || r.due_date)})` : ''}
+        ${r.life_pct_computed !== null ? ` · 寿命 <b>${r.life_pct_computed}%</b>` : ''}
+      </div>
+      <div class="row" style="margin-top:8px;margin-bottom:0;">
+        ${r.kind === 'consumable' ? `<button class="ok" data-resetrm="${esc(r.id)}">已更换重置</button>` : ''}
+        <button class="danger" data-delrm="${esc(r.id)}">删除</button>
+      </div>
+    </div>
+  `).join('') || '<span class="muted">暂无纪念日或耗材记录</span>';
+  document.querySelectorAll('[data-resetrm]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/reminders/reset', { id: b.dataset.resetrm }); loadReminders(); });
+  document.querySelectorAll('[data-delrm]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/reminders/delete', { id: b.dataset.delrm }); loadReminders(); });
+}
+async function addReminder() {
+  const title = document.getElementById('rmTitle').value.trim();
+  if (!title) return;
+  await jpost('/display/hub/ext/reminders', {
+    kind: document.getElementById('rmKind').value,
+    title,
+    due_date: document.getElementById('rmDate').value,
+    total_days: parseInt(document.getElementById('rmDays').value) || 0,
+    repeat_yearly: document.getElementById('rmYearly').checked
+  });
+  document.getElementById('rmTitle').value = ''; loadReminders();
+}
+
+async function loadStickers() {
+  const d = await jget('/display/hub/ext/stickers');
+  document.getElementById('stickerGrid').innerHTML = (d.stickers || []).map(s => `
+    <div class="thumb-card" style="padding:8px;">
+      ${s.kind === 'doodle'
+        ? `<img style="object-fit:contain;background:#0b1222;" src="${api('/display/hub/ext/stickers/file/' + encodeURIComponent(s.id))}">`
+        : `<audio controls style="width:100%;" src="${api('/display/hub/ext/stickers/file/' + encodeURIComponent(s.id))}"></audio>`}
+      <div class="meta">${esc(s.sender)} · ${esc(s.caption)}<br><button class="danger" style="padding:3px 8px;margin-top:4px;" data-delst="${esc(s.id)}">删除</button></div>
+    </div>
+  `).join('') || '<span class="muted">暂无涂鸦/语音贴纸（可在手机 /remote/ 发送）</span>';
+  document.querySelectorAll('[data-delst]').forEach(b => b.onclick = async () => { await jpost('/display/hub/ext/stickers/delete', { id: b.dataset.delst }); loadStickers(); });
+}
+
+async function loadEnergy() {
+  const d = await jget('/display/hub/ext/energy/heatmap');
+  const mom = d.mom || {};
+  document.getElementById('momInfo').textContent = `本月 ${mom.current_kwh || 0} kWh · 上月 ${mom.prev_kwh || 0} kWh` + (mom.delta_pct != null ? ` (${mom.delta_pct > 0 ? '+' : ''}${mom.delta_pct}%)` : '');
+  const maxK = Math.max(1, ...(d.heatmap || []).map(x => x.est_kwh));
+  document.getElementById('heatGrid').innerHTML = (d.heatmap || []).map(x => {
+    const ratio = Math.min(1, x.est_kwh / maxK);
+    const col = ratio < 0.25 ? '#0e3a5c' : (ratio < 0.55 ? '#0284c7' : (ratio < 0.8 ? '#f59e0b' : '#ef4444'));
+    return `<div class="heat-cell" style="background:${col}" title="${esc(x.day)}: ${x.est_kwh} kWh (峰值 ${x.peak_w}W)"></div>`;
+  }).join('') || '<span class="muted">暂无能耗采样历史</span>';
+  const maxW = Math.max(50, ...(d.hourly_avg || []).map(x => x.avg_w));
+  document.getElementById('hourBars').innerHTML = (d.hourly_avg || []).map(x => {
+    const h = Math.max(3, Math.round(x.avg_w / maxW * 100));
+    return `<div class="bar" style="height:${h}%;background:${x.is_valley ? '#34d399' : '#38bdf8'};" title="${x.hour}:00 均功 ${x.avg_w}W (${x.is_valley ? '谷电' : '峰电'})"></div>`;
+  }).join('');
+  document.getElementById('valleyAdvice').innerHTML = (d.valley_advice || []).map(a => `💡 ${esc(a)}`).join('<br>');
+}
+
+async function loadOps() {
+  const [pr, ups, dg] = await Promise.all([
+    jget('/display/hub/ext/presence'),
+    jget('/display/hub/ext/ups'),
+    jget('/display/hub/ext/digest'),
+  ]);
+  const pol = pr.policy || {};
+  document.getElementById('prEnabled').checked = !!pol.enabled;
+  document.getElementById('prOcc').value = pol.presence_entity_id || '';
+  document.getElementById('prLux').value = pol.lux_entity_id || '';
+  document.getElementById('prIdle').value = pol.idle_minutes || 15;
+  document.getElementById('prStatus').textContent = `当前判定：${pr.screen_should_be_on ? '亮屏' : '息屏'} · 建议亮度 ${pr.suggested_brightness_pct}% · ${pr.reason}`;
+  document.getElementById('upsInfo').textContent = ups.configured
+    ? (ups.sensors || []).map(s => `${s.name}: ${s.state}${s.unit}`).join(' · ')
+    : 'HAOS 中暂未发现 UPS 实体（包含 ups/不间断 关键词时自动显示）';
+  document.getElementById('digestBox').textContent = dg.summary_text || '';
+}
+async function savePresence() {
+  const d = await jpost('/display/hub/ext/presence', {
+    enabled: document.getElementById('prEnabled').checked,
+    presence_entity_id: document.getElementById('prOcc').value.trim(),
+    lux_entity_id: document.getElementById('prLux').value.trim(),
+    idle_minutes: parseInt(document.getElementById('prIdle').value) || 15,
+  });
+  toast('已保存人体存在/光感策略');
+  loadOps();
+}
+async function runOffsite() {
+  const d = await jpost('/display/hub/ext/backup/offsite', {});
+  toast(d.ok ? '异地备份已完成！' : (d.error || '未配置'));
+}
+async function pushDigest() {
+  const d = await jpost('/display/hub/ext/digest/push', {});
+  toast(d.ok ? '已尝试通过 Webhook 推送周报' : (d.error || '失败'));
+}
+
+document.getElementById('lnkDisplay').href = `${BASE}/display/`;
+document.getElementById('lnkRemote').href = `${BASE}/remote/`;
+document.getElementById('lnkUpload').href = `${BASE}/upload/`;
+document.getElementById('lnkDevices').href = `${BASE}/display/devices/`;
+const initHash = (location.hash || '').replace('#', '');
+if (initHash && document.getElementById('p-' + initHash)) switchTab(initHash);
+else loadTrips();
+</script>
+</body>
+</html>

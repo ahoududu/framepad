@@ -1,8 +1,8 @@
-const FP_CACHE = 'framepad-shell-v2';
+const FP_CACHE = 'framepad-shell-v3';
 const SKIP_PREFIXES = [
   '/display/hub/', '/display/config', '/display/weather', '/display/clients',
   '/display/targets', '/display/security/', '/display/status',
-  '/lite/config', '/lite/weather',
+  '/lite/config', '/lite/weather', '/media/transcode', '/remote', '/studio',
   '/updates/', '/api/', '/feed', '/timeline', '/thumb/', '/meta', '/stories', '/cities', '/bgm', '/state', '/upload',
 ];
 self.addEventListener('install', e => {

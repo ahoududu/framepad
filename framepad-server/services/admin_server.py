@@ -523,6 +523,22 @@ location {web_prefix}/eink {{
     proxy_set_header Host $http_host;
 }}
 
+location {web_prefix}/remote {{
+    proxy_pass http://127.0.0.1:61210/remote;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/studio {{
+    proxy_pass http://127.0.0.1:61210/studio;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/media/transcode {{
+    proxy_pass http://127.0.0.1:61210/media/transcode;
+    proxy_set_header Host $http_host;
+    proxy_buffering off;
+}}
+
 location = {web_prefix}/display/devices/ {{
     proxy_pass http://127.0.0.1:61210/display/devices/;
     proxy_set_header Host $http_host;
@@ -817,6 +833,22 @@ location /framepad-admin/ {{
     location /eink/ {{
         proxy_pass http://127.0.0.1:61210/eink/;
         proxy_set_header Host $http_host;
+    }}
+
+    location /remote/ {{
+        proxy_pass http://127.0.0.1:61210/remote/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /studio/ {{
+        proxy_pass http://127.0.0.1:61210/studio/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /media/transcode {{
+        proxy_pass http://127.0.0.1:61210/media/transcode;
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
     }}
 
     location = /display/devices/ {{

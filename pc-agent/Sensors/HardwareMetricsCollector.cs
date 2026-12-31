@@ -146,10 +146,51 @@ public sealed class HardwareMetricsCollector : IDisposable
                 Gpu: gpu,
                 Memory: new MemoryMetrics(usedGb, totalGb, memPercent),
                 Network: net,
-                Version: FramePad.PcAgent.Services.PcAgentUpdater.CurrentVersion
+                Version: FramePad.PcAgent.Services.PcAgentUpdater.CurrentVersion,
+                FocusMode: DetectFocusMode()
             );
         }
     }
+
+    private static string? DetectFocusMode()
+    {
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcesses();
+            foreach (var p in procs)
+            {
+                try
+                {
+                    var n = p.ProcessName.ToLowerInvariant();
+                    if (n is "wemeetapp" or "zoom" or "teams" or "ms-teams" or "tencentmeeting")
+                        return "会议中";
+                }
+                catch { }
+            }
+            var fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero && GetWindowRect(fg, out var r))
+            {
+                var sw = GetSystemMetrics(0);
+                var sh = GetSystemMetrics(1);
+                if (sw > 0 && sh > 0 && (r.Right - r.Left) >= sw && (r.Bottom - r.Top) >= sh)
+                    return "全屏/游戏";
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
 
     private NetworkMetrics CollectNetworkRates()
     {

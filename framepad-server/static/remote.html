@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>FramePad 手机遥控器</title>
+<style>
+  :root {
+    --bg: #080d1a; --card: #111a2e; --border: rgba(148,163,184,0.16);
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #34d399; --warn: #fbbf24; --danger: #f87171;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 14px 14px 42px; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    max-width: 560px; margin-inline: auto;
+  }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  header h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  .nav-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--border);
+    padding: 5px 10px; border-radius: 999px; text-decoration: none;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px; margin-bottom: 12px;
+  }
+  .card h2 { font-size: 14px; margin: 0 0 10px; color: #cbd5e1; display: flex; justify-content: space-between; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  button, .btn {
+    border: 1px solid var(--border); background: #1a2642; color: var(--text);
+    border-radius: 11px; padding: 11px 8px; font-size: 13px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button:active { transform: scale(0.97); }
+  .btn-primary { background: rgba(56,189,248,0.18); border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+  .btn-ok { background: rgba(52,211,153,0.16); border-color: rgba(52,211,153,0.42); color: #6ee7b7; }
+  .btn-warn { background: rgba(251,191,36,0.15); border-color: rgba(251,191,36,0.4); color: #fcd34d; }
+  .btn-danger { background: rgba(248,113,113,0.15); border-color: rgba(248,113,113,0.4); color: #fca5a5; }
+  textarea, input, select {
+    width: 100%; background: #0b1222; color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 10px; font-size: 13px; outline: none;
+  }
+  .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: rgba(15,23,42,0.95); border: 1px solid rgba(56,189,248,0.5); color: #e0f2fe;
+    padding: 8px 16px; border-radius: 999px; font-size: 13px; display: none; z-index: 99;
+  }
+  .habit {
+    display: flex; align-items: center; justify-content: space-between; padding: 9px 10px;
+    border-radius: 10px; background: #0d1527; border: 1px solid var(--border); margin-bottom: 6px;
+  }
+  .habit.done { border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.08); }
+  canvas {
+    width: 100%; height: 150px; background: #0b1222; border: 1px dashed rgba(148,163,184,0.35);
+    border-radius: 10px; touch-action: none; display: block;
+  }
+  .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .shots img { width: 120px; height: 78px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex-shrink: 0; }
+  .muted { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📱 FramePad 遥控</h1>
+  <div class="nav-pills">
+    <a class="pill" id="lnkStudio" href="../studio/">扩展中心</a>
+    <a class="pill" id="lnkDisplay" href="../display/">大屏</a>
+    <a class="pill" id="lnkUpload" href="../upload/">传图</a>
+  </div>
+</header>
+
+<div class="card">
+  <h2><span>🎬 全屋同步画廊</span><span class="muted" id="syncBadge">加载中...</span></h2>
+  <div class="grid">
+    <button class="btn-primary" id="btnSyncToggle" onclick="toggleSync()">开启同步</button>
+    <button id="btnPause" onclick="togglePause()">暂停/继续</button>
+    <button onclick="openStudioSearch()">搜图投屏</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2><span>🖥️ 电脑快捷控制 (Win PC)</span><span class="muted" id="pcState">--</span></h2>
+  <div class="grid">
+    <button onclick="pcCmd('media_play_pause')">⏯️ 播放/暂停</button>
+    <button onclick="pcCmd('media_next')">⏭️ 下一曲</button>
+    <button onclick="pcCmd('volume_mute')">🔇 静音</button>
+    <button class="btn-warn" onclick="pcCmd('lock_screen')">🔒 锁屏</button>
+    <button class="btn-ok" onclick="pcWol()">⚡ 唤醒</button>
+    <button class="btn-danger" onclick="pcSleepConfirm()">🌙 睡眠</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2><span>📦 快递短信一键解析</span><span class="muted" id="parcelCount">--</span></h2>
+  <textarea id="smsInput" rows="2" placeholder="粘贴菜鸟/丰巢/顺丰短信，自动识别驿站与取件码..."></textarea>
+  <div class="row">
+    <button class="btn-primary" style="flex:1" onclick="parseParcel(true)">✨ 识别并同步玄关屏</button>
+    <button onclick="parseParcel(false)">仅预览</button>
+  </div>
+  <div class="muted" id="smsResult" style="margin-top:6px;"></div>
+</div>
+
+<div class="card">
+  <h2><span>⭐ 宝贝习惯打卡</span><span class="muted" id="kidsPts">--</span></h2>
+  <div id="habitList" class="muted">加载中...</div>
+</div>
+
+<div class="card">
+  <h2><span>🎨 涂鸦 & 语音便签贴纸</span><span class="muted">投送到全屋屏</span></h2>
+  <canvas id="doodlePad" width="480" height="180"></canvas>
+  <div class="row">
+    <button onclick="clearPad()">清空画板</button>
+    <input id="stickerCap" placeholder="附一句短语（可选）" style="flex:1">
+    <button class="btn-primary" onclick="sendDoodle()">发送涂鸦</button>
+  </div>
+  <div class="row">
+    <button id="btnRec" class="btn-ok" style="flex:1" onclick="toggleVoiceRec()">🎙️ 按下录 10 秒语音便签</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2><span>🚪 门口抓拍记录</span><a class="muted" href="../studio/#doorbell">全部 ›</a></h2>
+  <div id="doorbellStrip" class="shots"><span class="muted">暂无抓拍</span></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const BASE = location.pathname.replace(/\/remote\/?$/, '');
+const api = (p) => `${BASE}${p}`;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let syncState = { enabled: false, paused: false };
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window.__tt);
+  window.__tt = setTimeout(() => el.style.display = 'none', 2400);
+}
+
+async function jget(p) {
+  const r = await fetch(api(p), { credentials: 'same-origin' });
+  return r.json();
+}
+async function jpost(p, body) {
+  const r = await fetch(api(p), {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  return r.json();
+}
+
+async function loadSync() {
+  try {
+    const d = await jget('/display/hub/ext/sync');
+    syncState = d;
+    document.getElementById('syncBadge').textContent = d.enabled ? (d.paused ? '同步中 · 已暂停' : '同步中') : '未开启';
+    document.getElementById('btnSyncToggle').textContent = d.enabled ? '关闭同步' : '开启同步';
+  } catch {}
+}
+async function toggleSync() {
+  const d = await jpost('/display/hub/ext/sync', { enabled: !syncState.enabled, updated_by: 'remote' });
+  toast(d.enabled ? '已开启全屋同步画廊' : '已关闭同步画廊');
+  loadSync();
+}
+async function togglePause() {
+  const d = await jpost('/display/hub/ext/sync', { paused: !syncState.paused, updated_by: 'remote' });
+  toast(d.paused ? '已暂停轮播' : '已恢复轮播');
+  loadSync();
+}
+function openStudioSearch() { location.href = `${BASE}/studio/#search`; }
+
+async function loadPc() {
+  try {
+    const d = await jget('/display/hub/pc');
+    document.getElementById('pcState').textContent = d.online ? (`在线${d.focus_mode ? ' · ' + d.focus_mode : ''}`) : '离线';
+  } catch {}
+}
+async function pcCmd(cmd) {
+  const d = await jpost('/display/hub/pc/cmd', { cmd });
+  toast(d.ok ? `已发送：${cmd}` : (d.error || '发送失败'));
+}
+async function pcWol() {
+  const d = await jpost('/display/hub/pc/wol', {});
+  toast(d.ok ? '已发送 WOL 魔术包' : (d.error || '唤醒失败'));
+}
+async function pcSleepConfirm() {
+  if (!confirm('确认让 Win PC 进入睡眠？')) return;
+  pcCmd('sleep_pc');
+}
+
+async function parseParcel(save) {
+  const text = document.getElementById('smsInput').value.trim();
+  if (!text) return toast('请先粘贴短信内容');
+  const d = await jpost('/display/hub/ext/parcels/parse', { text, save });
+  const el = document.getElementById('smsResult');
+  if (!d.ok) { el.textContent = '❌ ' + (d.error || '解析失败'); return; }
+  const p = d.parsed;
+  el.textContent = `${save ? '✅ 已入库：' : '预览：'}${p.carrier} · ${p.station || '驿站'} · 取件码 ${p.code}`;
+  if (save) { document.getElementById('smsInput').value = ''; loadParcels(); toast('取件码已推送至玄关屏'); }
+}
+async function loadParcels() {
+  try {
+    const d = await jget('/display/hub/parcels');
+    document.getElementById('parcelCount').textContent = `待取 ${(d.parcels || []).length} 件`;
+  } catch {}
+}
+
+async function loadKids() {
+  try {
+    const d = await jget('/display/hub/ext/kids');
+    const pts = Object.entries(d.month_points || {}).map(([k, v]) => `${k} ${v.points}分`).join(' · ');
+    document.getElementById('kidsPts').textContent = pts || '本月 0 分';
+    const box = document.getElementById('habitList');
+    box.innerHTML = (d.habits || []).map(h => `
+      <div class="habit ${h.done_today ? 'done' : ''}" data-hid="${esc(h.id)}">
+        <span>${esc(h.icon)} <b>${esc(h.title)}</b> <span class="muted">(${esc(h.kid)} · +${h.points})</span></span>
+        <button class="${h.done_today ? 'btn-ok' : ''}" data-checkin="${esc(h.id)}">${h.done_today ? '已完成' : '打卡'}</button>
+      </div>
+    `).join('') || '<span class="muted">暂无打卡项目</span>';
+    box.querySelectorAll('[data-checkin]').forEach(btn => {
+      btn.onclick = async () => {
+        await jpost('/display/hub/ext/kids/checkin', { habit_id: btn.dataset.checkin });
+        loadKids();
+      };
+    });
+  } catch {}
+}
+
+// Doodle Canvas
+const pad = document.getElementById('doodlePad');
+const ctx = pad.getContext('2d');
+ctx.strokeStyle = '#38bdf8';
+ctx.lineWidth = 5;
+ctx.lineCap = 'round';
+ctx.lineJoin = 'round';
+let drawing = false;
+function getPos(e) {
+  const r = pad.getBoundingClientRect();
+  const pt = e.touches ? e.touches[0] : e;
+  return { x: (pt.clientX - r.left) * (pad.width / r.width), y: (pt.clientY - r.top) * (pad.height / r.height) };
+}
+pad.addEventListener('pointerdown', e => { drawing = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); });
+pad.addEventListener('pointermove', e => { if (!drawing) return; const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); });
+window.addEventListener('pointerup', () => drawing = false);
+function clearPad() { ctx.clearRect(0, 0, pad.width, pad.height); }
+async function sendDoodle() {
+  const data_url = pad.toDataURL('image/png');
+  const caption = document.getElementById('stickerCap').value.trim();
+  const d = await jpost('/display/hub/ext/stickers', { kind: 'doodle', data_url, caption, sender: '手机遥控', ttl_hours: 24 });
+  if (d.ok) { clearPad(); document.getElementById('stickerCap').value = ''; toast('涂鸦贴纸已发送到客厅屏！'); }
+  else toast(d.error || '发送失败');
+}
+
+// Voice Recorder
+let mediaRec = null, recChunks = [], recTimer = null;
+async function toggleVoiceRec() {
+  const btn = document.getElementById('btnRec');
+  if (mediaRec && mediaRec.state === 'recording') {
+    mediaRec.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
+    mediaRec = new MediaRecorder(stream, { mimeType: mime });
+    recChunks = [];
+    mediaRec.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+    mediaRec.onstop = async () => {
+      clearTimeout(recTimer);
+      stream.getTracks().forEach(t => t.stop());
+      btn.textContent = '🎙️ 按下录 10 秒语音便签';
+      const blob = new Blob(recChunks, { type: mime });
+      const fr = new FileReader();
+      fr.onload = async () => {
+        const d = await jpost('/display/hub/ext/stickers', {
+          kind: 'voice', data_url: fr.result, sender: '手机语音',
+          caption: document.getElementById('stickerCap').value.trim(), ttl_hours: 24
+        });
+        toast(d.ok ? '语音便签已发送！' : (d.error || '上传失败'));
+      };
+      fr.readAsDataURL(blob);
+    };
+    mediaRec.start();
+    btn.textContent = '⏹️ 录音中... 点击结束发送';
+    recTimer = setTimeout(() => { if (mediaRec && mediaRec.state === 'recording') mediaRec.stop(); }, 10000);
+  } catch (e) {
+    toast('需要麦克风权限：' + e.message);
+  }
+}
+
+async function loadDoorbell() {
+  try {
+    const d = await jget('/display/hub/ext/doorbell/history');
+    const el = document.getElementById('doorbellStrip');
+    const snaps = d.snapshots || [];
+    if (!snaps.length) { el.innerHTML = '<span class="muted">近 7 天暂无门口抓拍记录</span>'; return; }
+    el.innerHTML = snaps.slice(0, 10).map(s => `<img src="${api('/display/hub/ext/doorbell/file/' + encodeURIComponent(s.id))}" title="${esc(s.title)}">`).join('');
+  } catch {}
+}
+
+document.getElementById('lnkStudio').href = `${BASE}/studio/`;
+document.getElementById('lnkDisplay').href = `${BASE}/display/`;
+document.getElementById('lnkUpload').href = `${BASE}/upload/`;
+loadSync(); loadPc(); loadParcels(); loadKids(); loadDoorbell();
+setInterval(() => { loadSync(); loadPc(); }, 10000);
+</script>
+</body>
+</html>

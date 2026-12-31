@@ -11,7 +11,7 @@ import urllib.request
 
 SERVER_BASE = os.environ.get("FRAMEPAD_SERVER_BASE", "http://10.1.1.31:61209").rstrip("/")
 CLIENT_ID = os.environ.get("FRAMEPAD_CLIENT_ID", "onecloud-1").strip()
-AGENT_VERSION = "0.5.18"
+AGENT_VERSION = "0.5.19"
 XORG_CONF = "/etc/X11/xorg.conf.d/20-framepad-display.conf"
 ENV_FILE = "/etc/framepad-kiosk.env"
 START_SH = "/opt/framepad-kiosk/start-kiosk.sh"
@@ -345,6 +345,24 @@ def _handle_remote_command(cmd_obj: dict) -> None:
 
 
 _LAST_SCHED_ON: bool | None = None
+_LAST_PRESENCE_ON: bool | None = None
+
+
+def _enforce_presence_policy() -> None:
+    global _LAST_PRESENCE_ON
+    try:
+        pr = get_json(f"{SERVER_BASE}/display/hub/ext/presence")
+        if not pr or not pr.get("ok"):
+            return
+        if not (pr.get("policy") or {}).get("enabled"):
+            _LAST_PRESENCE_ON = None
+            return
+        want_on = bool(pr.get("screen_should_be_on", True))
+        if _LAST_PRESENCE_ON is None or want_on != _LAST_PRESENCE_ON:
+            _set_screen_power(want_on)
+            _LAST_PRESENCE_ON = want_on
+    except Exception:
+        pass
 
 
 def _enforce_screen_schedule(sched: str) -> None:
@@ -405,6 +423,10 @@ def main() -> None:
                 sched = str((cfg.get("desired") or {}).get("screen_schedule") or "")
                 if sched and now - last_sched >= 60.0:
                     _enforce_screen_schedule(sched)
+                    _enforce_presence_policy()
+                    last_sched = now
+                elif now - last_sched >= 60.0:
+                    _enforce_presence_policy()
                     last_sched = now
         except Exception as exc:
             print(f"[agent] poll error: {exc}", flush=True)

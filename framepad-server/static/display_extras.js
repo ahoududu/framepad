@@ -819,12 +819,99 @@
     renderExtras();
   };
 
+  // --- v0.5.19 Expansion: Quick links, Presence Dim, Sync Room, Sticker Toast ---
+  let _lastStickerId = '';
+  let _lastSyncSeq = -1;
+  function mountExtQuickLinks() {
+    if (document.getElementById('fpExtQuickBar')) return;
+    const dock = document.querySelector('#bottomDock, .bottom-dock, .dock');
+    const bar = document.createElement('div');
+    bar.id = 'fpExtQuickBar';
+    bar.style.cssText = 'position:fixed;top:10px;right:10px;z-index:60;display:flex;gap:6px;opacity:0.42;transition:opacity .2s;';
+    bar.onmouseenter = () => bar.style.opacity = '0.96';
+    bar.onmouseleave = () => bar.style.opacity = '0.42';
+    const mk = (href, txt) => {
+      const a = document.createElement('a');
+      a.href = api(href);
+      a.textContent = txt;
+      a.style.cssText = 'font-size:11px;color:#e2e8f0;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.3);padding:4px 9px;border-radius:999px;text-decoration:none;backdrop-filter:blur(6px);';
+      return a;
+    };
+    bar.appendChild(mk('/studio/', '✨ 扩展'));
+    bar.appendChild(mk('/remote/', '📱 遥控'));
+    if (dock || document.body) document.body.appendChild(bar);
+  }
+  async function pollPresenceAndStickers() {
+    try {
+      const pr = await fetch(api('/display/hub/ext/presence')).then(r => r.json());
+      if (pr && pr.ok && pr.policy && pr.policy.enabled) {
+        let ov = document.getElementById('fpPresenceDim');
+        if (!pr.screen_should_be_on) {
+          if (!ov) {
+            ov = document.createElement('div');
+            ov.id = 'fpPresenceDim';
+            ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:9990;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:14px;cursor:pointer;';
+            ov.textContent = '无人自动息屏省电中（点击唤醒）';
+            ov.onclick = () => ov.remove();
+            document.body.appendChild(ov);
+          }
+        } else if (ov) {
+          ov.remove();
+        }
+      }
+    } catch {}
+    try {
+      const st = await fetch(api('/display/hub/ext/stickers')).then(r => r.json());
+      const top = (st && st.stickers && st.stickers[0]) || null;
+      if (top && top.id !== _lastStickerId) {
+        const isFirst = !_lastStickerId;
+        _lastStickerId = top.id;
+        if (!isFirst && top.created_at > (Date.now() / 1000 - 120)) {
+          let box = document.getElementById('fpStickerToast');
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'fpStickerToast';
+            box.style.cssText = 'position:fixed;bottom:70px;left:18px;z-index:9980;max-width:260px;background:rgba(15,23,42,0.92);border:1px solid rgba(56,189,248,0.45);border-radius:14px;padding:10px;color:#e2e8f0;font-size:12px;';
+            document.body.appendChild(box);
+          }
+          box.innerHTML = '';
+          const hdr = document.createElement('div');
+          hdr.textContent = `💌 ${top.sender || '家人'}${top.caption ? '：' + top.caption : ''}`;
+          box.appendChild(hdr);
+          if (top.kind === 'doodle') {
+            const img = document.createElement('img');
+            img.src = api('/display/hub/ext/stickers/file/' + encodeURIComponent(top.id));
+            img.style.cssText = 'width:100%;max-height:110px;object-fit:contain;margin-top:6px;border-radius:8px;background:#0b1222;';
+            box.appendChild(img);
+          } else {
+            const au = document.createElement('audio');
+            au.controls = true; au.style.cssText = 'width:100%;margin-top:6px;';
+            au.src = api('/display/hub/ext/stickers/file/' + encodeURIComponent(top.id));
+            box.appendChild(au);
+          }
+          clearTimeout(window.__fpStT);
+          window.__fpStT = setTimeout(() => box.remove(), 18000);
+        }
+      }
+    } catch {}
+    try {
+      const sy = await fetch(api('/display/hub/ext/sync')).then(r => r.json());
+      if (sy && sy.ok && sy.enabled && sy.seq !== _lastSyncSeq) {
+        _lastSyncSeq = sy.seq;
+        window.dispatchEvent(new CustomEvent('framepad-sync-state', { detail: sy }));
+      }
+    } catch {}
+  }
+
   // Init
   checkSecurityGate();
   mountDockButtons();
+  mountExtQuickLinks();
   refreshAiFilterSets();
   refreshEnvAdvice();
   pollAlerts();
+  pollPresenceAndStickers();
   setInterval(refreshEnvAdvice, 180000);
   setInterval(pollAlerts, 25000);
+  setInterval(pollPresenceAndStickers, 15000);
 })();

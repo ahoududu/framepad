@@ -271,6 +271,16 @@ def trigger_doorbell(camera_entity_id: str = "", title: str = "门铃/门口动�
         "expires_at": int(now + max(10, min(120, duration_sec))),
     }
     emit_alert("doorbell", "doorbell", "warn", title, "门口触发动态提醒，已弹窗展示 30 秒监控画面", source=cam_eid, push=True, speak=True, cooldown_sec=30)
+    if cam_eid:
+        def _save_snap():
+            try:
+                from services import display_hub as _dh, vision_and_ops_hub as _vo
+                res_cam = _dh.get_camera_snapshot(cam_eid)
+                if res_cam and res_cam[0]:
+                    _vo.record_doorbell_snapshot(res_cam[0], title=title, source=cam_eid)
+            except Exception:
+                pass
+        threading.Thread(target=_save_snap, daemon=True).start()
     return {"ok": True, "doorbell": _ACTIVE_DOORBELL}
 
 
@@ -704,7 +714,14 @@ def sync_backups_offsite() -> dict:
     bk_cfg = (ensure_config().get("backup") or {})
     remote = str(bk_cfg.get("rclone_remote") or "").strip()
     if not remote:
-        return {"ok": False, "configured": False, "error": "未配置 backup.rclone_remote（示例：gdrive:framepad-backups）"}
+        try:
+            from services import vision_and_ops_hub as _vo
+            res = _vo.run_offsite_backup_sync()
+            if res.get("configured", True) or res.get("ok"):
+                return res
+        except Exception:
+            pass
+        return {"ok": False, "configured": False, "error": "未配置 backup.rclone_remote 或 offsite_backup.target（示例：gdrive:framepad-backups 或 /mnt/nas-backup）"}
     if not shutil.which("rclone"):
         return {"ok": False, "configured": True, "error": "服务端未安装 rclone"}
     src = os.path.join(BASE_DIR, "backups")

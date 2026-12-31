@@ -315,6 +315,15 @@ internal sealed class TrayAppContext : ApplicationContext
             case "volume_mute":
                 TapVirtualKey(0xAD); // VK_VOLUME_MUTE
                 break;
+            case "volume_up":
+                TapVirtualKey(0xAF); // VK_VOLUME_UP
+                break;
+            case "volume_down":
+                TapVirtualKey(0xAE); // VK_VOLUME_DOWN
+                break;
+            case "sleep_pc":
+                SetSuspendState(false, false, false);
+                break;
             case "volume_set":
                 if (cmd.Value is int target && target is >= 0 and <= 100)
                 {
@@ -356,6 +365,9 @@ internal sealed class TrayAppContext : ApplicationContext
 
     [DllImport("user32.dll")]
     private static extern bool LockWorkStation();
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
 
     private static Icon? LoadAppTrayIcon()
     {
