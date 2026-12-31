@@ -21,7 +21,7 @@
   const css = document.createElement('style');
   css.textContent = `
     #fpAlertBanner {
-      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 62px; left: 50%; transform: translateX(-50%);
       z-index: 90; display: none; align-items: center; gap: 10px; max-width: 78vw;
       padding: 8px 14px; border-radius: 999px;
       background: rgba(127, 29, 29, 0.92); border: 1px solid rgba(251, 113, 133, 0.55);

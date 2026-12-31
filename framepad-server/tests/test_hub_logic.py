@@ -108,6 +108,25 @@ class TestFramePadHubLogic(unittest.TestCase):
         self.assertTrue(st["ok"])
         self.assertIn("video_cache_mb", st)
 
+    def test_nas_cpu_vs_disk_temp_thresholds(self):
+        from services import smart_hub as sh
+        with tempfile.TemporaryDirectory() as td:
+            orig_db = sh.DB_PATH
+            sh.DB_PATH = os.path.join(td, "hub.db")
+            sh._LAST_FIRED.clear()
+            try:
+                nas = {"sensors": [
+                    {"label": "[威联通] CPU", "value": 56.0},
+                    {"label": "[威联通] HDD1", "value": 56.0},
+                ]}
+                fired = sh.run_alert_checks(haos=None, energy=None, pve=None, nas=nas, weather=None)
+                titles = [f["title"] for f in fired]
+                self.assertFalse(any("CPU" in t for t in titles), f"CPU 56C should not alert: {titles}")
+                self.assertTrue(any("HDD1" in t for t in titles), f"HDD 56C should alert: {titles}")
+            finally:
+                sh.DB_PATH = orig_db
+                sh._LAST_FIRED.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

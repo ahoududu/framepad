@@ -485,12 +485,20 @@ def run_alert_checks(haos: dict | None, energy: dict | None, pve: dict | None, n
                     fired.append(r)
 
     if nas:
-        t_warn = float(al_cfg.get("disk_temp_warn_c", 55) or 55)
+        disk_warn = float(al_cfg.get("disk_temp_warn_c", 55) or 55)
+        cpu_warn = float(al_cfg.get("cpu_temp_warn_c", 75) or 75)
         u_warn = float(al_cfg.get("disk_usage_warn_pct", 88) or 88)
         for s in (nas.get("sensors") or []):
+            lbl = str(s.get("label") or "")
+            lbl_low = lbl.lower()
             v = float(s.get("value") or 0.0)
+            is_cpu_or_sys = any(k in lbl_low for k in ("cpu", "soc", "core", "package", "acpi", "system", "sys", "主板", "系统", "处理器"))
+            is_disk = any(k in lbl_low for k in ("disk", "hdd", "ssd", "nvme", "drive", "硬盘", "磁盘"))
+            use_disk = is_disk and not is_cpu_or_sys
+            t_warn = disk_warn if use_disk else cpu_warn
             if v >= t_warn:
-                r = emit_alert(f"nas_temp:{s.get('label')}", "infra", "warn", f"NAS 温度偏高: {s.get('label')}", f"当前 {v:.1f}°C（阈值 {t_warn:.0f}°C）", source="nas")
+                kind_lbl = "硬盘" if use_disk else "CPU/系统"
+                r = emit_alert(f"nas_temp:{lbl}", "infra", "warn", f"NAS {kind_lbl}温度偏高: {lbl}", f"当前 {v:.1f}°C（阈值 {t_warn:.0f}°C）", source="nas")
                 if r:
                     fired.append(r)
         for dk in (nas.get("disks") or []):
