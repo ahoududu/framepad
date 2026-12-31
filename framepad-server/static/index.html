@@ -6,78 +6,207 @@
 <title>FramePad Server 管理控制台</title>
 <style>
   :root {
-    --bg: #0b1120;
-    --panel: #111827;
-    --panel2: #172033;
-    --border: #263248;
+    --bg: #070b14;
+    --sidebar: #0b1120;
+    --panel: #0f172a;
+    --panel2: #162036;
+    --panel-hover: #1b2844;
+    --border: rgba(148,163,184,0.14);
+    --border-strong: rgba(148,163,184,0.26);
     --text: #e2e8f0;
     --muted: #94a3b8;
+    --dim: #64748b;
     --accent: #38bdf8;
+    --accent-soft: rgba(56,189,248,0.14);
     --green: #34d399;
     --amber: #fbbf24;
     --red: #f87171;
+    --radius: 14px;
+    --side-w: 224px;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Shell: Fixed left sidebar + fluid main content */
   header {
-    position: sticky; top: 0; z-index: 20;
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
-    padding: 14px 22px; background: rgba(11,17,32,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 30;
+    height: 58px; margin-left: var(--side-w);
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    padding: 0 24px;
+    background: rgba(11,17,32,0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .brand h1 { margin: 0; font-size: 18px; letter-spacing: .3px; }
-  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(56,189,248,.14); color: var(--accent); border: 1px solid rgba(56,189,248,.3); }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+  .pill {
+    font-size: 11.5px; padding: 3px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid rgba(56,189,248,0.3); white-space: nowrap;
+  }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button {
-    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
-    padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--border-strong); background: var(--panel2); color: var(--text);
+    padding: 7px 13px; border-radius: 9px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+    transition: border-color .15s, background .15s, transform .1s;
+    white-space: nowrap;
   }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); }
-  button.danger { border-color: rgba(248,113,113,.4); color: var(--red); }
-  button.sm { padding: 4px 9px; font-size: 12px; }
-  nav {
-    display: flex; gap: 6px; overflow-x: auto; padding: 10px 22px 0; border-bottom: 1px solid var(--border); background: var(--panel);
+  button:hover { border-color: var(--accent); background: var(--panel-hover); }
+  button:active { transform: scale(0.98); }
+  button.primary {
+    background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+    color: #041e30; border-color: transparent;
+    box-shadow: 0 2px 10px rgba(56,189,248,0.25);
   }
-  nav button {
-    border: 0; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;
-    background: transparent; color: var(--muted); padding: 9px 14px;
+  button.primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, #38bdf8, #0ea5e9); }
+  button.danger { border-color: rgba(248,113,113,.38); color: var(--red); background: rgba(248,113,113,.08); }
+  button.danger:hover { border-color: var(--red); background: rgba(248,113,113,.18); }
+  button.sm { padding: 4px 10px; font-size: 11.5px; border-radius: 7px; }
+
+  nav#tabs {
+    position: fixed; top: 0; left: 0; bottom: 0; width: var(--side-w); z-index: 40;
+    display: flex; flex-direction: column; gap: 3px;
+    padding: 14px 10px 18px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
   }
-  nav button.active { color: var(--accent); border-bottom-color: var(--accent); background: rgba(56,189,248,.07); }
-  main { max-width: 1220px; margin: 18px auto 60px; padding: 0 18px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
-  .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; }
-  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-  label { display: block; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .side-brand {
+    display: flex; align-items: center; gap: 9px;
+    padding: 4px 10px 14px; margin-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    font-weight: 700; font-size: 15px; color: #f8fafc;
+  }
+  .side-logo {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(135deg, #38bdf8, #6366f1);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; box-shadow: 0 4px 12px rgba(56,189,248,0.3);
+  }
+  .nav-group {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .08em;
+    color: var(--dim); padding: 12px 12px 4px; text-transform: uppercase;
+  }
+  nav#tabs button {
+    display: flex; align-items: center; gap: 9px;
+    width: 100%; text-align: left;
+    border: 1px solid transparent; border-radius: 10px;
+    background: transparent; color: var(--muted);
+    padding: 9px 12px; font-size: 13px; font-weight: 500;
+  }
+  nav#tabs button:hover { color: var(--text); background: rgba(148,163,184,0.08); border-color: transparent; }
+  nav#tabs button.active {
+    color: #e0f2fe; background: var(--accent-soft);
+    border-color: rgba(56,189,248,0.32); font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  main {
+    margin-left: var(--side-w);
+    padding: 20px 24px 64px;
+    max-width: none;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.18);
+  }
+  .card h2, .card h3 { margin: 0 0 10px; font-size: 15px; font-weight: 650; color: #f1f5f9; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
+  label { display: block; font-size: 11.5px; color: var(--muted); margin-top: 8px; font-weight: 500; }
   input[type=text], input[type=number], input[type=password], select, textarea {
-    width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-size: 13px;
+    width: 100%; margin-top: 4px; padding: 8px 11px; border-radius: 9px;
+    border: 1px solid var(--border-strong); background: #0a1222; color: var(--text);
+    font-size: 13px; transition: border-color .15s, box-shadow .15s;
+    outline: none;
   }
-  textarea { font-family: ui-monospace, Consolas, monospace; min-height: 76px; resize: vertical; }
-  .chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--text); cursor: pointer; }
-  .chk input { width: auto; margin: 0; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
-  .ok { background: rgba(52,211,153,.16); color: var(--green); }
-  .err { background: rgba(248,113,113,.16); color: var(--red); }
-  .warn { background: rgba(251,191,36,.16); color: var(--amber); }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(56,189,248,0.14);
+  }
+  textarea { font-family: ui-monospace, Consolas, monospace; min-height: 78px; resize: vertical; }
+  .pw-wrap { position: relative; }
+  .pw-wrap input { padding-right: 36px; }
+  .pw-eye {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-42%);
+    border: 0; background: transparent; padding: 4px; font-size: 13px;
+    color: var(--muted); cursor: pointer;
+  }
+  .pw-eye:hover { color: var(--text); background: transparent; }
+  details.adv-box {
+    margin-top: 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: #0a1020; padding: 10px 14px;
+  }
+  details.adv-box summary {
+    cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--accent);
+    user-select: none; list-style: none;
+  }
+  details.adv-box summary::-webkit-details-marker { display: none; }
+  details.adv-box summary::before { content: "▸ "; }
+  details.adv-box[open] summary::before { content: "▾ "; }
+  .chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+  .chk input { width: auto; margin: 0; accent-color: var(--accent); }
+  .badge { font-size: 11px; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
+  .ok { background: rgba(52,211,153,.15); color: var(--green); border: 1px solid rgba(52,211,153,.28); }
+  .err { background: rgba(248,113,113,.15); color: var(--red); border: 1px solid rgba(248,113,113,.28); }
+  .warn { background: rgba(251,191,36,.15); color: var(--amber); border: 1px solid rgba(251,191,36,.28); }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-  .svc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
-  .svc-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
-  .node-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-top: 12px; }
-  .node-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
-  .thumbs img { width: 100%; height: 92px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #000; }
+  .svc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .svc-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; line-height: 1.5; }
+  /* Tablet cards as clean responsive grid */
+  #deviceList { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; margin-top: 12px; }
+  .node-card {
+    background: var(--panel2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px; margin-top: 0;
+    transition: border-color .15s;
+  }
+  .node-card:hover { border-color: rgba(56,189,248,0.35); }
+  .node-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .quick-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .quick-link {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 13px; border-radius: 10px; text-decoration: none;
+    font-size: 12.5px; font-weight: 500; color: var(--text);
+    background: var(--panel2); border: 1px solid var(--border);
+    transition: border-color .15s, background .15s;
+  }
+  .quick-link:hover { border-color: var(--accent); background: var(--accent-soft); color: #e0f2fe; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; margin-top: 10px; }
+  .thumbs img { width: 100%; height: 94px; object-fit: cover; border-radius: 9px; border: 1px solid var(--border); background: #000; }
   pre {
-    background: #070b14; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
-    overflow: auto; max-height: 440px; font-size: 12px; line-height: 1.45; color: #cbd5e1;
+    background: #060a12; border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    overflow: auto; max-height: 440px; font-size: 12px; line-height: 1.5; color: #cbd5e1;
   }
   .toast {
-    position: fixed; right: 20px; bottom: 20px; z-index: 50; padding: 11px 16px;
-    border-radius: 10px; background: #0f172a; border: 1px solid var(--accent); color: var(--text);
-    box-shadow: 0 12px 32px rgba(0,0,0,.45); display: none; max-width: 420px; font-size: 13px;
+    position: fixed; right: 22px; bottom: 22px; z-index: 60; padding: 11px 16px;
+    border-radius: 11px; background: #0f172a; border: 1px solid var(--accent); color: var(--text);
+    box-shadow: 0 12px 32px rgba(0,0,0,.5); display: none; max-width: 420px; font-size: 13px;
   }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
+  @media (max-width: 960px) {
+    :root { --side-w: 0px; }
+    nav#tabs {
+      position: sticky; top: 58px; width: 100%; height: auto; bottom: auto;
+      flex-direction: row; overflow-x: auto; padding: 8px 12px;
+      border-right: 0; border-bottom: 1px solid var(--border);
+    }
+    .side-brand, .nav-group { display: none; }
+    nav#tabs button { width: auto; white-space: nowrap; padding: 7px 11px; }
+    header { margin-left: 0; padding: 0 14px; }
+    main { margin-left: 0; padding: 14px; }
+    .grid-2 { grid-template-columns: 1fr; }
+    #deviceList { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -94,15 +223,20 @@
 </header>
 
 <nav id="tabs">
-  <button class="active" data-tab="overview">总览</button>
-  <button data-tab="devices">设备下发</button>
-  <button data-tab="webdisplay">网页与调优</button>
-  <button data-tab="floorplan">户型灯光</button>
-  <button data-tab="photo">相册与 AI</button>
-  <button data-tab="snmp">NAS 与监控</button>
-  <button data-tab="alerts">告警与联动</button>
-  <button data-tab="system">安全备份更新</button>
-  <button data-tab="debug">调试与日志</button>
+  <div class="side-brand"><div class="side-logo">F</div><span>FramePad</span></div>
+  <div class="nav-group">监控与大盘</div>
+  <button class="active" data-tab="overview">📊 总览</button>
+  <button data-tab="webdisplay">🎛️ 网页与调优</button>
+  <div class="nav-group">终端与空间</div>
+  <button data-tab="devices">📱 设备下发</button>
+  <button data-tab="floorplan">💡 户型灯光</button>
+  <div class="nav-group">媒体与数据</div>
+  <button data-tab="photo">🖼️ 相册与 AI</button>
+  <button data-tab="snmp">🗄️ NAS 与监控</button>
+  <div class="nav-group">智能与运维</div>
+  <button data-tab="alerts">🔔 告警与联动</button>
+  <button data-tab="system">🔐 安全备份更新</button>
+  <button data-tab="debug">🛠️ 调试与日志</button>
 </nav>
 
 <main>
@@ -110,14 +244,14 @@
     <div class="grid" id="svcGrid"></div>
     <div class="card" style="margin-top:14px">
       <h3 style="margin-top:0">全端常用入口</h3>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/display/" target="_blank">🖥️ 完整版大屏 /display/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/lite/" target="_blank">🪶 精简版 /lite/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/remote/" target="_blank">📱 手机遥控 /remote/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/studio/" target="_blank">✨ 扩展中心 /studio/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/upload/" target="_blank">📤 手机快传 /upload/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/eink/" target="_blank">📰 墨水屏 /eink/</a>
-        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/display/devices/" target="_blank">🎛️ 舰队与调优 /display/devices/</a>
+      <div class="quick-bar">
+        <a class="quick-link" href="http://10.1.1.31:61209/display/" target="_blank">🖥️ 完整版大屏</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/lite/" target="_blank">🪶 精简版</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/remote/" target="_blank">📱 手机遥控</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/studio/" target="_blank">✨ 扩展中心</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/upload/" target="_blank">📤 手机快传</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/eink/" target="_blank">📰 墨水屏</a>
+        <a class="quick-link" href="http://10.1.1.31:61209/display/devices/" target="_blank">🎛️ 舰队调优</a>
       </div>
     </div>
     <div class="card" style="margin-top:14px">
@@ -152,47 +286,38 @@
     <div class="card">
       <div class="svc-head">
         <div>
-          <h2 style="margin:0">已接入平板设备与在线监控</h2>
-          <div class="svc-meta" style="margin:4px 0 0">平板设置页绑定当前控制中心后，每次启动或每 45 秒自动心跳同步配置，并支持在此一键远程控制或实时推送。</div>
+          <h2 style="margin:0">📱 已接入平板设备与在线监控</h2>
+          <div class="svc-meta" style="margin:4px 0 0">平板绑定控制中心后每 45 秒自动同步配置，支持一键远程控制与实时推送。</div>
         </div>
         <div class="actions">
-          <label class="chk" style="margin:0;padding:4px 8px;border:1px solid var(--border);border-radius:8px"><input type="checkbox" id="dev_auto_refresh" checked onchange="toggleDevAutoRefresh()"> 15s 自动刷新</label>
-          <button onclick="loadDevices()">刷新设备状态</button>
-          <a href="#" onclick="downloadDevicesBundle(); return false;"><button type="button">导出备份</button></a>
+          <label class="chk" style="margin:0;padding:5px 10px;border:1px solid var(--border);border-radius:9px;background:#0a1222"><input type="checkbox" id="dev_auto_refresh" checked onchange="toggleDevAutoRefresh()"> 15s 自动刷新</label>
+          <button onclick="loadDevices()">刷新状态</button>
+          <a href="#" onclick="downloadDevicesBundle(); return false;" style="text-decoration:none"><button type="button">导出备份</button></a>
           <label style="margin:0"><input type="file" id="devBundleFile" accept=".json,application/json" style="display:none" onchange="importDevicesBundle(this.files[0])"><button type="button" onclick="document.getElementById('devBundleFile').click()">导入备份</button></label>
           <button class="primary" onclick="openNewDeviceEditor()">+ 新增平板档案</button>
         </div>
       </div>
       <div id="deviceList"></div>
-      <div class="row" style="margin-top:12px;align-items:end">
-        <div>
-          <label>服务端滚动快照回滚（每次改动自动保留最近 20 份）</label>
-          <select id="dev_snapshot_sel"><option value="">选择历史快照...</option></select>
-        </div>
-        <div>
-          <button class="danger" onclick="restoreSelectedSnapshot()">回滚到所选快照</button>
-        </div>
-      </div>
     </div>
 
-    <div class="card hidden" id="deviceEditorCard" style="margin-top:14px">
+    <div class="card hidden" id="deviceEditorCard" style="margin-top:16px">
       <div class="svc-head">
         <h3 style="margin:0" id="devEditTitle">编辑平板档案与房间专属差异</h3>
         <button class="sm" onclick="closeDeviceEditor()">收起</button>
       </div>
       <div class="row">
-        <div><label>设备档案 ID（英文/短横线，需与平板填写一致）</label><input type="text" id="dev_id" placeholder="如 study-xiaomi"></div>
+        <div><label>设备档案 ID（英文/短横线，需与平板一致）</label><input type="text" id="dev_id" placeholder="如 study-xiaomi"></div>
         <div><label>展示名称</label><input type="text" id="dev_name" placeholder="如 小屋 · 小米平板 7S Pro"></div>
         <div><label>所在房间</label><input type="text" id="dev_room" placeholder="如 小屋 / 客厅"></div>
       </div>
-      <label class="chk"><input type="checkbox" id="dev_use_common" checked> 继承全屋公共基础配置模板（仅覆盖下方本设备专属差异项）</label>
+      <label class="chk"><input type="checkbox" id="dev_use_common" checked> 继承全屋公共基础配置模板（仅覆盖本设备专属差异项）</label>
       <div class="row" style="margin-top:8px">
-        <div><label>专属底栏快捷实体 (haosEntityIds，逗号分隔)</label><input type="text" id="dev_ovr_entities" placeholder="留空表示继承公共模板"></div>
+        <div><label>专属底栏快捷实体 (haosEntityIds)</label><input type="text" id="dev_ovr_entities" placeholder="留空继承公共模板"></div>
         <div><label>专属室内温度实体 (haosTempEntityId)</label><input type="text" id="dev_ovr_temp"></div>
         <div><label>专属室内湿度实体 (haosHumidityEntityId)</label><input type="text" id="dev_ovr_hum"></div>
       </div>
       <div class="row">
-        <div><label>专属人体传感器 (haosOccupancyEntityId，填入 "" 表示清空)</label><input type="text" id="dev_ovr_occ"></div>
+        <div><label>专属人体传感器 (haosOccupancyEntityId)</label><input type="text" id="dev_ovr_occ"></div>
         <div><label>日间亮度 % (dayBrightnessPct)</label><input type="number" id="dev_ovr_bright" placeholder="留空继承"></div>
         <div><label>夜间自动纯时钟 (autoNightClockMode)</label>
           <select id="dev_ovr_night"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
@@ -201,80 +326,94 @@
           <select id="dev_ovr_lock"><option value="">继承公共模板</option><option value="true">开启 (true)</option><option value="false">关闭 (false)</option></select>
         </div>
       </div>
-      <label>快捷套用布局预设（自动填入下方差异 JSON，可再微调）</label>
-      <div class="actions" style="margin-top:6px;margin-bottom:6px">
+      <label>快捷套用布局预设</label>
+      <div class="actions" style="margin-top:6px">
         <button type="button" class="sm" onclick="applyPresetToOvr('balanced')">均衡运维 (堆叠 57%)</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('floating')">沉浸画框 + 四角浮动</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('home')">极简家居中控</button>
         <button type="button" class="sm" onclick="applyPresetToOvr('ops')">运维监控大屏 (轮换)</button>
       </div>
-      <label>完整差异覆盖 JSON（`overrides`，支持 FramePadConfig 任意字段，保存前自动合并上方表单项）</label>
-      <textarea id="dev_ovr_json" style="min-height:140px"></textarea>
-      <div class="actions" style="margin-top:12px">
+      <details class="adv-box">
+        <summary>高级：查看 / 编辑差异覆盖原始 JSON (overrides)</summary>
+        <textarea id="dev_ovr_json" style="min-height:150px;margin-top:8px"></textarea>
+      </details>
+      <div class="actions" style="margin-top:14px">
         <button class="primary" onclick="saveDeviceProfile(true)">保存档案并立即下发到平板</button>
         <button onclick="saveDeviceProfile(false)">仅保存档案（等心跳拉取）</button>
       </div>
     </div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="svc-head">
-        <div>
-          <h2 style="margin:0">家庭留言板贴纸（同步展示在平板电子相框）</h2>
-          <div class="svc-meta" style="margin:4px 0 0">发送一条简短提醒（如“今晚晚归 / 快递在门口”），平板将在相框角落半透明贴出。</div>
+    <div class="grid-2" style="margin-top:16px">
+      <div class="card">
+        <h2 style="margin:0 0 4px">📝 家庭留言板贴纸</h2>
+        <div class="svc-meta">同步展示在平板电子相框角落，支持定时自动撤下。</div>
+        <div class="row">
+          <div style="grid-column:span 2"><label>留言内容</label><input type="text" id="note_text" placeholder="如：快递在门口鞋柜，记得拿一下"></div>
+          <div><label>署名</label><input type="text" id="note_author" value="家人"></div>
+        </div>
+        <div class="row">
+          <div><label>推送目标</label><select id="note_target"><option value="">全屋所有平板</option></select></div>
+          <div><label>有效时长</label>
+            <select id="note_ttl"><option value="1">1 小时</option><option value="6">6 小时</option><option value="24" selected>24 小时</option><option value="0">永久保留</option></select>
+          </div>
+        </div>
+        <div class="actions" style="margin-top:10px">
+          <button type="button" class="sm" onclick="fillFamilyNotePreset('快递在门口鞋柜，记得拿一下')">📦 快递在门口</button>
+          <button type="button" class="sm" onclick="fillFamilyNotePreset('今晚晚归，不用等我吃饭啦')">🍲 今晚晚归</button>
+          <button type="button" class="sm" onclick="fillFamilyNotePreset('记得按时喝水吃药')">💊 按时吃药</button>
+          <button type="button" class="sm" onclick="fillFamilyNotePreset('洗衣机洗完记得晾晒')">🧺 记得晾衣</button>
+          <button type="button" class="sm" onclick="fillFamilyNotePreset('出门前记得关好窗户和燃气灶')">🪟 关窗锁门</button>
+        </div>
+        <div class="actions" style="margin-top:12px">
+          <button class="primary" onclick="sendFamilyNote()">发送留言贴纸</button>
+        </div>
+        <div id="noteList" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin:0 0 4px">⏪ 配置快照回滚</h2>
+        <div class="svc-meta">每次修改设备档案或公共模板都会自动保存一份历史快照（最多保留 20 份），误操作可秒级还原。</div>
+        <label>选择历史快照</label>
+        <select id="dev_snapshot_sel"><option value="">选择历史快照...</option></select>
+        <div class="actions" style="margin-top:12px">
+          <button class="danger" onclick="restoreSelectedSnapshot()">回滚到所选快照</button>
         </div>
       </div>
-      <div class="row">
-        <div><label>留言内容</label><input type="text" id="note_text" placeholder="如：快递在门口鞋柜，记得拿一下"></div>
-        <div><label>署名</label><input type="text" id="note_author" value="家人"></div>
-        <div><label>推送目标</label><select id="note_target"><option value="">全屋所有平板</option></select></div>
-        <div><label>有效时长</label>
-          <select id="note_ttl"><option value="1">1 小时</option><option value="6">6 小时</option><option value="24" selected>24 小时</option><option value="0">永久保留</option></select>
-        </div>
-      </div>
-      <div class="actions" style="margin-top:8px">
-        <button type="button" class="sm" onclick="fillFamilyNotePreset('快递在门口鞋柜，记得拿一下')">📦 快递在门口</button>
-        <button type="button" class="sm" onclick="fillFamilyNotePreset('今晚晚归，不用等我吃饭啦')">🍲 今晚晚归</button>
-        <button type="button" class="sm" onclick="fillFamilyNotePreset('记得按时喝水吃药')">💊 按时吃药</button>
-        <button type="button" class="sm" onclick="fillFamilyNotePreset('洗衣机洗完记得晾晒')">🧺 记得晾衣</button>
-        <button type="button" class="sm" onclick="fillFamilyNotePreset('出门前记得关好窗户和燃气灶')">🪟 关窗锁门</button>
-      </div>
-      <div class="actions" style="margin-top:10px">
-        <button class="primary" onclick="sendFamilyNote()">发送留言贴纸</button>
-      </div>
-      <div id="noteList" style="margin-top:10px"></div>
     </div>
 
-    <div class="card" style="margin-top:14px">
+    <div class="card" style="margin-top:16px">
       <div class="svc-head">
         <div>
-          <h2 style="margin:0">全屋公共基础配置模板（继承型平板共享）</h2>
-          <div class="svc-meta" style="margin:4px 0 0">相册地址、PVE/NAS/WinPC、HAOS 地址与 Token、天气与 3D 户型图等公共参数在此统一维护。</div>
+          <h2 style="margin:0">🧩 全屋公共基础配置模板（继承型平板共享）</h2>
+          <div class="svc-meta" style="margin:4px 0 0">统一维护相册、PVE、WinPC、HAOS 与天气实体；Token 默认掩码保护，点击右侧小眼睛可临时查看。</div>
         </div>
         <div class="actions">
-          <button onclick="introspectHaosSchema()">探测 HAOS 插件与服务</button>
-          <button onclick="fillCommonFromDevice()">从在线设备快速填充</button>
-          <button class="primary" onclick="saveCommonTemplate()">保存公共模板并下发全屋</button>
+          <button onclick="introspectHaosSchema()">探测 HAOS 服务</button>
+          <button onclick="fillCommonFromDevice()">从在线设备填充</button>
+          <button class="primary" onclick="saveCommonTemplate()">保存并下发全屋</button>
         </div>
       </div>
-      <div id="haosIntrospectBox" class="mono hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:#0f172a;font-size:12px"></div>
+      <div id="haosIntrospectBox" class="mono hidden" style="margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:#0a1020;font-size:12px"></div>
       <div class="row">
-        <div><label>设备同步校验密钥 sync_token（留空表示不校验）</label><input type="text" id="dev_sync_token" placeholder="可选"></div>
         <div><label>相册索引地址 (photoSourceUrl)</label><input type="text" id="com_photo_url"></div>
         <div><label>Win PC IP (pcHost)</label><input type="text" id="com_pc_host"></div>
+        <div><label>设备同步密钥 (sync_token，可选)</label><div class="pw-wrap"><input type="password" id="dev_sync_token" placeholder="留空不校验"><button type="button" class="pw-eye" onclick="togglePw('dev_sync_token')">👁</button></div></div>
       </div>
       <div class="row">
         <div><label>PVE 地址 (pveBaseUrl)</label><input type="text" id="com_pve_url"></div>
         <div><label>PVE 节点 (pveNode)</label><input type="text" id="com_pve_node"></div>
-        <div><label>PVE Token (pveToken)</label><input type="text" id="com_pve_token"></div>
+        <div><label>PVE Token (pveToken)</label><div class="pw-wrap"><input type="password" id="com_pve_token"><button type="button" class="pw-eye" onclick="togglePw('com_pve_token')">👁</button></div></div>
       </div>
       <div class="row">
         <div><label>HAOS 地址 (haosBaseUrl)</label><input type="text" id="com_haos_url"></div>
-        <div><label>HAOS Token (haosToken)</label><input type="text" id="com_haos_token"></div>
+        <div><label>HAOS Token (haosToken)</label><div class="pw-wrap"><input type="password" id="com_haos_token"><button type="button" class="pw-eye" onclick="togglePw('com_haos_token')">👁</button></div></div>
         <div><label>天气实体 (haosWeatherEntityId)</label><input type="text" id="com_weather"></div>
         <div><label>室外温度实体 (haosOutdoorTempEntityId)</label><input type="text" id="com_outdoor"></div>
       </div>
-      <label>全屋公共模板完整 JSON（含 3D 户型图 haosFloorplanYaml、布局参数等；保存时会与上方输入框合并）</label>
-      <textarea id="com_json" style="min-height:170px"></textarea>
+      <details class="adv-box">
+        <summary>高级：查看 / 编辑全屋公共模板原始 JSON（含 3D 户型图 haosFloorplanYaml 与布局参数）</summary>
+        <textarea id="com_json" style="min-height:220px;margin-top:8px"></textarea>
+      </details>
     </div>
   </section>
 
@@ -1023,6 +1162,11 @@ async function saveAllConfig() {
     document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
   a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
 });
+window.togglePw = function(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.type = el.type === "password" ? "text" : "password";
+};
 loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
