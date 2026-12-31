@@ -136,7 +136,7 @@
       }
       if (sessionStorage.getItem('fp_unlocked') === '1') return;
       const st = await (await fetch(api('/display/security/status'), { cache: 'no-store' })).json();
-      if (st && st.pin_required) {
+      if (st && st.pin_required && st.authorized === false) {
         pinGate.style.display = 'flex';
         document.getElementById('fpPinBtn').onclick = async () => {
           const pin = document.getElementById('fpPinInput').value.trim();
@@ -367,7 +367,7 @@
           <div class="fp-ex-card"><span class="hint">异常功耗告警</span><strong style="font-size:13px;color:${(r.anomalies || []).length ? '#fb7185' : '#4ade80'}">${(r.anomalies || []).length ? r.anomalies.join('；') : '当前负载正常'}</strong></div>
         </div>
         <div class="fp-ex-card">
-          <strong>近 14 日用电估算趋势（kWh）</strong>
+          <div class="fp-ex-row"><strong>近 14 日用电估算趋势（kWh）</strong><button class="mbtn" onclick="fpBackfillEnergy()">从 HAOS 回填 14 天历史</button></div>
           <div style="display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:8px">
             ${daily.map(d => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">
               <span style="font-size:10px;color:#94a3b8">${d.est_kwh}</span>
@@ -403,7 +403,7 @@
         <div class="fp-ex-card">
           <div class="fp-ex-row">
             <strong>离线增量精选分析</strong>
-            <button class="mbtn pri" onclick="fpStartCurate()">立即分析下一批 240 张</button>
+            <div style="display:flex;gap:6px"><button class="mbtn" onclick="fpRunBackup()">立即备份数据库</button><button class="mbtn pri" onclick="fpStartCurate()">立即分析下一批 240 张</button></div>
           </div>
           <div class="hint">${esc(cu.scan_state?.message || '')}</div>
         </div>
@@ -462,6 +462,17 @@
     await fetch(api('/display/hub/curator/scan'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ limit: 240 }) });
     window.toast?.('已启动离线 AI 精选扫描');
     setTimeout(renderExtras, 1200);
+  };
+  window.fpBackfillEnergy = async () => {
+    window.toast?.('正在从 HAOS 回填近 14 天功率历史…');
+    const r = await (await fetch(api('/display/hub/energy/backfill'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days: 14 }) })).json();
+    window.toast?.(r.ok ? `回填完成：新增 ${r.buckets_inserted} 个小时样本` : ('回填失败: ' + (r.error || '')));
+    renderExtras();
+  };
+  window.fpRunBackup = async () => {
+    const r = await (await fetch(api('/display/hub/backup/run'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+    window.toast?.(r.ok ? `已备份 ${(r.files || []).join(', ')} 到 ${r.dir}` : '备份失败');
+    renderExtras();
   };
   window.fpSaveRule = async () => {
     const title = document.getElementById('arTitle').value.trim();

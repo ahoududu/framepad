@@ -733,9 +733,13 @@ class HaosClient(
                   val (wEntityId, fType) = target
                   val list = parseForecastResponse(msg.result, wEntityId)
                   if (list.isNotEmpty()) {
-                    if (fType == "hourly") hourlyForecastCache[wEntityId] = list
-                    else dailyForecastCache[wEntityId] = list
+                    if (fType == "hourly") {
+                      hourlyForecastCache[wEntityId] = list
+                      if (list.size < 3) maybeFetchHourlyFallbackFromMirror(wEntityId, activeCfg)
+                    } else dailyForecastCache[wEntityId] = list
                     publishSnapshot(activeCfg)
+                  } else if (fType == "hourly") {
+                    maybeFetchHourlyFallbackFromMirror(wEntityId, activeCfg)
                   }
                 }
               }
@@ -1319,6 +1323,63 @@ class HaosClient(
       val payload = """{"id":$id,"type":"call_service","domain":"weather","service":"get_forecasts","service_data":{"type":"$ftype"},"target":{"entity_id":$escapedId},"return_response":true}"""
       ws.send(payload)
     }
+  }
+
+  private val hourlyFallbackLastFetch = ConcurrentHashMap<String, Long>()
+
+  private fun deriveServerWeatherUrl(cfg: HaosWatchConfig): String? {
+    val raw = cfg.baseUrl.trim()
+    val host = runCatching { java.net.URI(raw).host }.getOrNull() ?: return null
+    // Prefer standard FramePad server on same subnet (.31) if configured via fallback env or same host
+    return if (host.isNotBlank()) "http://$host:61209/display/weather" else null
+  }
+
+  private fun maybeFetchHourlyFallbackFromMirror(weatherEntityId: String, activeCfg: HaosWatchConfig) {
+    val cur = hourlyForecastCache[weatherEntityId].orEmpty()
+    if (cur.size >= 3) return
+    val now = System.currentTimeMillis()
+    val prev = hourlyFallbackLastFetch[weatherEntityId] ?: 0L
+    if (now - prev < 20 * 60 * 1000L) return
+    hourlyFallbackLastFetch[weatherEntityId] = now
+    val cands = linkedSetOf<String>()
+    deriveServerWeatherUrl(activeCfg)?.let { cands.add(it) }
+    // Also probe local LAN server 10.1.1.31 when on same private network
+    if (activeCfg.baseUrl.contains("10.1.1.")) {
+      cands.add("http://10.1.1.31:61209/display/weather")
+    }
+    Thread {
+      for (url in cands) {
+        val parsed = runCatching {
+          val req = okhttp3.Request.Builder().url(url).get().build()
+          com.framepad.data.network.HttpClientFactory.shared.newBuilder()
+            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+            .newCall(req).execute().use { resp ->
+              if (!resp.isSuccessful) return@use emptyList()
+              val body = resp.body?.string().orEmpty()
+              val root = json.parseToJsonElement(body).jsonObject
+              val arr = root["hourly"] as? JsonArray ?: return@use emptyList()
+              val todayStr = java.time.LocalDate.now().toString()
+              arr.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val hm = obj.str("time") ?: return@mapNotNull null
+                val dtIso = if (hm.length == 5 && ':' in hm) "${todayStr}T${hm}:00+08:00" else hm
+                val temp = obj.str("temp")?.toDoubleOrNull()
+                val hum = obj.str("humidity")?.toDoubleOrNull()
+                val prc = obj.str("precip")?.toDoubleOrNull()
+                val cond = obj.str("condition") ?: "cloudy"
+                HaosWeatherForecastItem(dtIso, cond, temp, temp, prc, null, hum)
+              }
+            }
+        }.getOrDefault(emptyList())
+        if (parsed.size >= 3) {
+          hourlyForecastCache[weatherEntityId] = parsed
+          publishSnapshot(activeCfg)
+          break
+        }
+      }
+    }.apply { isDaemon = true; name = "fp-wx-fallback" }.start()
   }
 
   private fun parseForecastResponse(resultEl: kotlinx.serialization.json.JsonElement, entityId: String): List<HaosWeatherForecastItem> {

@@ -549,7 +549,7 @@ def get_library_health(nas: dict | None = None) -> dict:
     bak_dir = os.path.join(BASE_DIR, "backups")
     bak_cnt = 0
     if os.path.isdir(bak_dir):
-        bak_cnt = len([d for d in os.listdir(bak_dir) if d.startswith("update-")])
+        bak_cnt = len([d for d in os.listdir(bak_dir) if d.startswith(("update-", "data-"))])
     return {
         "ok": True,
         "catalog_count": cat_lines,
@@ -560,3 +560,146 @@ def get_library_health(nas: dict | None = None) -> dict:
         "disk_warnings": disk_warns,
         "status": "warn" if (disk_warns or (stale_hours is not None and stale_hours > 24)) else "ok",
     }
+
+
+def backfill_energy_history_from_haos(days: int = 14) -> dict:
+    """Backfill hourly energy_samples from HAOS Recorder /api/history/period."""
+    from services import display_hub as dh
+    days = max(1, min(30, int(days or 14)))
+    en = dh.get_energy_summary()
+    if not en or not en.get("ok"):
+        return {"ok": False, "error": "energy overview unavailable"}
+    socks = [s for s in (en.get("sockets") or []) if not s.get("is_excluded") and s.get("entity_id")]
+    if not socks:
+        return {"ok": False, "error": "no active power sensors"}
+    id_to_name = {s["entity_id"]: s.get("name") or s["entity_id"] for s in socks}
+    eids = list(id_to_name.keys())[:24]
+    cfg = dh._load_merged_config()
+
+    end_dt = datetime.datetime.now(datetime.timezone.utc)
+    start_dt = end_dt - datetime.timedelta(days=days)
+    start_iso = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_iso = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    qs = urllib.parse.urlencode({"filter_entity_id": ",".join(eids), "end_time": end_iso})
+    try:
+        raw = dh._haos_req(cfg, f"/api/history/period/{start_iso}?{qs}", timeout=25.0)
+    except Exception as exc:
+        return {"ok": False, "error": f"HAOS history fetch failed: {exc}"}
+    if not isinstance(raw, list):
+        return {"ok": False, "error": "unexpected HAOS history payload"}
+
+    # Aggregate into (day, hour) -> {entity_id: [watts...]}
+    buckets: dict[tuple[str, int], dict[str, list[float]]] = {}
+    tz_local = datetime.datetime.now().astimezone().tzinfo
+    for series in raw:
+        if not isinstance(series, list) or not series:
+            continue
+        eid = str(series[0].get("entity_id") or "")
+        if eid not in id_to_name:
+            continue
+        for pt in series:
+            if not isinstance(pt, dict):
+                continue
+            try:
+                val = float(pt.get("state"))
+            except Exception:
+                continue
+            if val < 0 or val > 25000:
+                continue
+            lc = str(pt.get("last_changed") or pt.get("last_updated") or "")
+            if not lc:
+                continue
+            try:
+                dt = datetime.datetime.fromisoformat(lc.replace("Z", "+00:00")).astimezone(tz_local)
+            except Exception:
+                continue
+            key = (dt.strftime("%Y-%m-%d"), dt.hour)
+            buckets.setdefault(key, {}).setdefault(eid, []).append(val)
+
+    rows = []
+    for (day, hour), ent_map in buckets.items():
+        sock_list = []
+        tot_w = 0.0
+        for eid, vals in ent_map.items():
+            avg_w = round(sum(vals) / len(vals), 2)
+            tot_w += avg_w
+            sock_list.append({"id": eid, "name": id_to_name[eid], "w": avg_w})
+        dt_slot = datetime.datetime.strptime(f"{day} {hour:02d}:00:00", "%Y-%m-%d %H:%M:%S")
+        rows.append((int(dt_slot.timestamp()), day, hour, round(tot_w, 2), json.dumps(sock_list, ensure_ascii=False)))
+
+    if rows:
+        with _DB_LOCK:
+            c = _conn()
+            c.executemany(
+                "INSERT OR IGNORE INTO energy_samples (ts, day, hour, total_power_w, sockets_json) VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+            c.commit()
+            c.close()
+    return {"ok": True, "days": days, "sensors": len(eids), "buckets_inserted": len(rows)}
+
+
+def run_data_backup(keep: int = 7) -> dict:
+    """Safely back up devices.json, framepad_hub.db, and ai_curator.db using SQLite online backup."""
+    import shutil
+    day = datetime.datetime.now().strftime("%Y%m%d")
+    root = os.path.join(BASE_DIR, "backups")
+    dst_dir = os.path.join(root, f"data-{day}")
+    os.makedirs(dst_dir, exist_ok=True)
+    saved = []
+
+    for db_src in (DB_PATH, os.path.join(CACHE_DIR, "ai_curator.db")):
+        if not os.path.isfile(db_src):
+            continue
+        dst_db = os.path.join(dst_dir, os.path.basename(db_src))
+        try:
+            src_c = sqlite3.connect(db_src, timeout=10)
+            dst_c = sqlite3.connect(dst_db, timeout=10)
+            src_c.backup(dst_c)
+            dst_c.close()
+            src_c.close()
+            saved.append(os.path.basename(db_src))
+        except Exception:
+            pass
+
+    dev_src = os.path.join(BASE_DIR, "config", "devices.json")
+    if os.path.isfile(dev_src):
+        try:
+            shutil.copy2(dev_src, os.path.join(dst_dir, "devices.json"))
+            saved.append("devices.json")
+        except Exception:
+            pass
+
+    # Prune old rolling backups
+    if os.path.isdir(root):
+        old_dirs = sorted(
+            [d for d in os.listdir(root) if d.startswith("data-") and os.path.isdir(os.path.join(root, d))],
+            reverse=True,
+        )
+        for old in old_dirs[max(1, keep):]:
+            shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+    return {"ok": True, "dir": os.path.basename(dst_dir), "files": saved}
+
+
+_BACKUP_DAEMON_STARTED = False
+
+
+def start_daily_backup_daemon() -> None:
+    global _BACKUP_DAEMON_STARTED
+    if _BACKUP_DAEMON_STARTED:
+        return
+    _BACKUP_DAEMON_STARTED = True
+
+    def _loop() -> None:
+        last_day = ""
+        while True:
+            cur_day = datetime.datetime.now().strftime("%Y%m%d")
+            if cur_day != last_day:
+                try:
+                    run_data_backup(keep=7)
+                    last_day = cur_day
+                except Exception:
+                    pass
+            time.sleep(3600)
+
+    threading.Thread(target=_loop, daemon=True, name="fp-daily-backup").start()

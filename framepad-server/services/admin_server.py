@@ -1751,6 +1751,34 @@ class AdminHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if path == "/api/broadcast":
+            try:
+                body = self._read_json()
+                text = str(body.get("text") or "").strip()[:300]
+                if not text:
+                    self._send_json({"ok": False, "error": "消息内容不能为空"}, 400)
+                    return
+                author = str(body.get("author") or "家人").strip()[:24] or "家人"
+                ttl_h = max(1, min(168, int(body.get("ttl_hours") or 24)))
+                out = {"ok": True, "note": False, "speak": False, "webhooks": []}
+                if body.get("to_note", True):
+                    _device_mod.add_family_note(text=text, author=author, target_device="", ttl_hours=ttl_h)
+                    out["note"] = True
+                if body.get("to_speak", False):
+                    al_cfg = (ensure_config().get("alerts") or {})
+                    spk = str(al_cfg.get("speaker_entity_id") or "").strip()
+                    if spk:
+                        from services import display_hub as _dh
+                        sr = _dh.haos_speak(spk, text)
+                        out["speak"] = bool(sr.get("ok"))
+                if body.get("to_webhook", False):
+                    from services import smart_hub as _sh
+                    out["webhooks"] = _sh.dispatch_webhooks(f"{author} 的家庭消息", text)
+                self._send_json(out)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if path == "/api/fleet/rollout":
             try:
                 body = self._read_json()

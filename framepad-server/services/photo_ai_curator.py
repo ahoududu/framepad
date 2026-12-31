@@ -241,3 +241,42 @@ def get_memory_cards() -> dict:
     if scanned > 0:
         cards.append({"kind": "ai", "title": "AI 精选净屏", "subtitle": f"已完成 {scanned} 张清晰度与连拍去重评分"})
     return {"ok": True, "cards": cards}
+
+
+def get_filter_sets(limit: int = 3000) -> dict:
+    """Return lists of AI-flagged bad (blurry/duplicate/screenshot) and top highlight rels."""
+    with _LOCK:
+        c = _conn()
+        bad = [r[0] for r in c.execute(
+            "SELECT rel FROM scores WHERE is_blurry=1 OR is_duplicate=1 OR is_screenshot=1 LIMIT ?",
+            (max(1, min(5000, limit)),),
+        ).fetchall()]
+        hi = [r[0] for r in c.execute(
+            "SELECT rel FROM scores WHERE quality_score >= 60 AND is_blurry=0 AND is_duplicate=0 AND is_screenshot=0 ORDER BY quality_score DESC LIMIT ?",
+            (max(1, min(5000, limit)),),
+        ).fetchall()]
+        c.close()
+    return {"ok": True, "bad_rels": bad, "highlight_rels": hi}
+
+
+_NIGHTLY_STARTED = False
+
+
+def start_nightly_curator_daemon() -> None:
+    """Incrementally curate 150 photos per 15 min during idle hours 02:00-06:00."""
+    global _NIGHTLY_STARTED
+    if _NIGHTLY_STARTED:
+        return
+    _NIGHTLY_STARTED = True
+
+    def _loop() -> None:
+        while True:
+            try:
+                hr = datetime.datetime.now().hour
+                if 2 <= hr < 6 and not _SCAN_LOCK.locked():
+                    _run_curation(limit=150)
+            except Exception:
+                pass
+            time.sleep(900)
+
+    threading.Thread(target=_loop, daemon=True, name="fp-ai-nightly").start()

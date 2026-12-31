@@ -145,7 +145,8 @@ public sealed class HardwareMetricsCollector : IDisposable
                 Cpu: new CpuMetrics(res.CpuName, safeCpuUsage, Sanitize(res.CpuTemp), Sanitize(res.CpuPower)),
                 Gpu: gpu,
                 Memory: new MemoryMetrics(usedGb, totalGb, memPercent),
-                Network: net
+                Network: net,
+                Version: FramePad.PcAgent.Services.PcAgentUpdater.CurrentVersion
             );
         }
     }

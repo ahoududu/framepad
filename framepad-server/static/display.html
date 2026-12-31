@@ -751,12 +751,22 @@
   }
 
   let webEvents = [];
+  let _calUserScrollAt = 0;
+  function bindCalScrollGuard() {
+    const ws = $('weekStrip');
+    if (!ws || ws._guardBound) return;
+    ws._guardBound = true;
+    ws.addEventListener('wheel', () => { _calUserScrollAt = Date.now(); }, { passive: true });
+    ws.addEventListener('touchmove', () => { _calUserScrollAt = Date.now(); }, { passive: true });
+  }
   window.toggleCalInlineMonth = () => {
+    _calUserScrollAt = 0;
     cfg.calendarDefaultView = (cfg.calendarDefaultView === 'MONTH') ? 'WEEK' : 'MONTH';
     saveCfg();
     renderClockAndWeek();
   };
   window.cycleCalCardView = () => {
+    _calUserScrollAt = 0;
     const order = ['WEEK', 'MONTH', 'COLLAPSED'];
     const i = order.indexOf(cfg.calendarDefaultView || 'WEEK');
     cfg.calendarDefaultView = order[(i + 1) % order.length];
@@ -819,16 +829,20 @@
       }
       mHtml += `<div id="wkMonthSpacer" style="grid-column:1/-1;height:0px"></div>`;
       wsEl.innerHTML = mHtml;
-      // Automatically scroll the current week's row to the VERY top row of the inline month view
-      requestAnimationFrame(() => {
-        const todayEl = wsEl.querySelector('[data-today-row="1"]');
-        if (!todayEl) return;
-        const rowH = todayEl.getBoundingClientRect().height || 40;
-        const spacer = $('wkMonthSpacer');
-        if (spacer) spacer.style.height = Math.max(0, Math.round(wsEl.clientHeight - rowH - 2)) + 'px';
-        const relTop = todayEl.getBoundingClientRect().top - wsEl.getBoundingClientRect().top + wsEl.scrollTop;
-        wsEl.scrollTop = Math.max(0, Math.round(relTop));
-      });
+      bindCalScrollGuard();
+      // Automatically scroll current week to row 1 unless user scrolled manually within 30s
+      const skipAutoScroll = (Date.now() - _calUserScrollAt) < 30000;
+      if (!skipAutoScroll) {
+        requestAnimationFrame(() => {
+          const todayEl = wsEl.querySelector('[data-today-row="1"]');
+          if (!todayEl) return;
+          const rowH = todayEl.getBoundingClientRect().height || 40;
+          const spacer = $('wkMonthSpacer');
+          if (spacer) spacer.style.height = Math.max(0, Math.round(wsEl.clientHeight - rowH - 2)) + 'px';
+          const relTop = todayEl.getBoundingClientRect().top - wsEl.getBoundingClientRect().top + wsEl.scrollTop;
+          wsEl.scrollTop = Math.max(0, Math.round(relTop));
+        });
+      }
     } else {
       if (whEl) whEl.style.display = 'none';
       wsEl.style.display = 'grid';

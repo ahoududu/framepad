@@ -2058,18 +2058,51 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
             "/display/hub/health", f"{web_prefix}/display/hub/health",
             "/display/hub/curator", f"{web_prefix}/display/hub/curator",
+            "/display/hub/curator/filter-sets", f"{web_prefix}/display/hub/curator/filter-sets",
             "/display/hub/memories", f"{web_prefix}/display/hub/memories",
             "/display/security/status", f"{web_prefix}/display/security/status",
             "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
         ):
+            def _is_lan_ip(ip_s: str) -> bool:
+                s = str(ip_s or "").strip()
+                return s.startswith(("10.", "192.168.", "127.", "::1", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31."))
+
+            def _auth_ok() -> bool:
+                sec_cfg = (ensure_config().get("security") or {})
+                pin = str(sec_cfg.get("display_pin") or "").strip()
+                tok = str(sec_cfg.get("guest_token") or "").strip()
+                if not pin and not tok:
+                    return True
+                remote_ip = str(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",", 1)[0].strip()
+                if sec_cfg.get("lan_bypass", True) and _is_lan_ip(remote_ip):
+                    return True
+                q_tok = (qs.get("token", [""])[0] or "").strip()
+                hdr_pin = str(self.headers.get("X-FramePad-Pin") or "").strip()
+                ck = str(self.headers.get("Cookie") or "")
+                if tok and q_tok == tok:
+                    return True
+                if pin and hdr_pin == pin:
+                    return True
+                import hashlib as _hl
+                expect_ck = _hl.sha256((pin or tok).encode("utf-8")).hexdigest()[:24]
+                if f"fp_auth={expect_ck}" in ck:
+                    return True
+                return False
+
             if path.endswith("/security/status"):
                 sec_cfg = (ensure_config().get("security") or {})
+                remote_ip = str(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",", 1)[0].strip()
                 self._send_json({
                     "ok": True,
                     "pin_required": bool(str(sec_cfg.get("display_pin") or "").strip()),
                     "guest_token_required": bool(str(sec_cfg.get("guest_token") or "").strip()),
                     "lan_bypass": bool(sec_cfg.get("lan_bypass", True)),
+                    "is_lan": _is_lan_ip(remote_ip),
+                    "authorized": _auth_ok(),
                 }, cache_sec=0)
+                return
+            if not _auth_ok():
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
                 return
             if path.endswith("/clients/screenshot"):
                 cid = (qs.get("client", [""])[0] or "").strip()[:48]
@@ -2085,7 +2118,11 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 self.wfile.write(raw_img)
                 return
             from services import smart_hub as _sh, photo_ai_curator as _ac
-            if path.endswith("/curator"):
+            _sh.start_daily_backup_daemon()
+            _ac.start_nightly_curator_daemon()
+            if path.endswith("/curator/filter-sets"):
+                self._send_json(_ac.get_filter_sets(), cache_sec=60)
+            elif path.endswith("/curator"):
                 self._send_json(_ac.get_curated_stats(), cache_sec=0)
             elif path.endswith("/memories"):
                 self._send_json(_ac.get_memory_cards(), cache_sec=60)
@@ -2676,6 +2713,8 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
             "/display/hub/alerts/dismiss", f"{web_prefix}/display/hub/alerts/dismiss",
             "/display/hub/doorbell/trigger", f"{web_prefix}/display/hub/doorbell/trigger",
+            "/display/hub/energy/backfill", f"{web_prefix}/display/hub/energy/backfill",
+            "/display/hub/backup/run", f"{web_prefix}/display/hub/backup/run",
             "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
             "/display/hub/appliance-rules/delete", f"{web_prefix}/display/hub/appliance-rules/delete",
             "/display/hub/curator/scan", f"{web_prefix}/display/hub/curator/scan",
@@ -2726,10 +2765,23 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     got_pin = str(body.get("pin") or "").strip()
                     got_tok = str(body.get("token") or "").strip()
                     ok = (not pin and not tok) or (pin and got_pin == pin) or (tok and got_tok == tok)
-                    self._send_json({"ok": bool(ok)}, status=200 if ok else 403)
+                    raw = json.dumps({"ok": bool(ok)}).encode("utf-8")
+                    self.send_response(200 if ok else 403)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    if ok and (pin or tok):
+                        import hashlib as _hl
+                        ck_val = _hl.sha256((pin or tok).encode("utf-8")).hexdigest()[:24]
+                        self.send_header("Set-Cookie", f"fp_auth={ck_val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
                     return
                 from services import smart_hub as _sh, photo_ai_curator as _ac
-                if path.endswith("/alerts/dismiss"):
+                if path.endswith("/energy/backfill"):
+                    self._send_json(_sh.backfill_energy_history_from_haos(int(body.get("days") or 14)))
+                elif path.endswith("/backup/run"):
+                    self._send_json(_sh.run_data_backup(keep=7))
+                elif path.endswith("/alerts/dismiss"):
                     self._send_json(_sh.dismiss_alert(str(body.get("id") or "all")))
                 elif path.endswith("/doorbell/trigger"):
                     self._send_json(_sh.trigger_doorbell(str(body.get("camera_entity_id") or ""), str(body.get("title") or "门铃/门口动态抓拍")))
