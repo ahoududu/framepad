@@ -224,10 +224,17 @@
   .chip-pill.teal { background: rgba(45,212,191,0.14); border-color: rgba(45,212,191,0.38); color: #99f6e4; }
 
   /* Clock Card */
-  #clockNum { font-size: 46px; font-weight: 700; line-height: 1.0; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
-  #clockSub { font-size: 13px; color: var(--muted); cursor: pointer; }
+  #widgetCol { container-type: inline-size; }
+  #clockNum { font-size: 46px; font-weight: 700; line-height: 1.0; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #clockSub { font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #clockFest { font-size: 12.5px; color: #fbbf24; font-weight: 600; }
   #clockFest:empty { display: none; }
+  #pillTemp, #pillWeather { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @container (max-width: 420px) {
+    #cardClock .clock-top { flex-direction: column !important; align-items: flex-start !important; gap: 6px !important; }
+    #cardClock .clock-side { align-items: flex-start !important; width: 100%; }
+    #clockNum { font-size: 36px; }
+  }
 
   /* Calendar Card */
   .week-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-top: 2px; }
@@ -462,13 +469,13 @@
     <aside id="widgetCol">
       <!-- 1. Clock + Weather + Indoor/Outdoor -->
       <section class="wcard" id="cardClock">
-        <div class="wrow" style="align-items:flex-start">
-          <div>
+        <div class="wrow clock-top" style="align-items:flex-start">
+          <div style="min-width:0;max-width:100%">
             <div id="clockNum">--:--</div>
             <div id="clockSub" onclick="openModal('calendar')">----</div>
             <div id="clockFest"></div>
           </div>
-          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+          <div class="clock-side" style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0;max-width:100%">
             <button class="chip-pill sky" id="pillTemp" onclick="openModal('history')">🌡 --° · --% | 室外 --° ›</button>
             <div style="font-size:11.5px;color:var(--dim);cursor:pointer" id="brightnessNote" onclick="openModal('brightness')">完整版 · 同步中</div>
           </div>

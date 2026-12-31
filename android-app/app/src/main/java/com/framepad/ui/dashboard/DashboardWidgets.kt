@@ -535,169 +535,228 @@ private fun ClockAndEnvironmentWidget(
     floatingStyle = floatingStyle,
     onClick = onClick
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+    val pctTxt = if (state.battery.hasBattery && state.battery.levelPercent >= 0) {
+      "${state.battery.levelPercent}% · "
+    } else {
+      "常供电 · "
+    }
+    val clockTimeBlock: @Composable (androidx.compose.ui.unit.TextUnit) -> Unit = { sz ->
+      Text(
+        text = state.clock.timeText,
+        color = FrameTextPrimary,
+        fontSize = sz,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        maxLines = 1,
+        softWrap = false
+      )
+    }
+    val dateBlock: @Composable () -> Unit = {
+      Column(
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onOpenCalendar()
+          }
+          .padding(vertical = 1.dp, horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+      ) {
         Text(
-          text = state.clock.timeText,
-          color = FrameTextPrimary,
-          fontSize = if (floatingStyle != null) 34.sp else 30.sp,
-          fontWeight = FontWeight.Bold,
-          letterSpacing = 1.sp
+          text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText} ›",
+          color = FrameTextMuted,
+          fontSize = 11.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
         )
-        Column(
-          modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onOpenCalendar()
-            }
-            .padding(vertical = 1.dp, horizontal = 2.dp),
-          verticalArrangement = Arrangement.spacedBy(1.dp)
+        state.clock.festivalOrTerm?.let { fest ->
+          Text(fest, color = FrameAccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+    val batteryRow: @Composable () -> Unit = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .clickable {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+          }
+          .padding(horizontal = 4.dp, vertical = 2.dp)
+      ) {
+        Icon(
+          Icons.Outlined.BatteryChargingFull,
+          contentDescription = null,
+          tint = if (state.battery.levelPercent in 0..20) FrameAccentRed else FrameAccentGreen,
+          modifier = Modifier.size(13.dp)
+        )
+        Text(text = "$pctTxt$brightText ›", color = FrameTextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      }
+    }
+    val tempPill: @Composable () -> Unit = {
+      if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null || haosData.outdoorTempC != null)) {
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = FrameAccentBlue.copy(alpha = 0.12f),
+          border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.32f)),
+          modifier = Modifier.clickable(onClick = onOpenTempHistory)
         ) {
-          Text(
-            text = "${state.clock.dateText} ${state.clock.weekdayText} · ${state.clock.lunarText} ›",
-            color = FrameTextMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          state.clock.festivalOrTerm?.let { fest ->
-            Text(fest, color = FrameAccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-          }
-        }
-        haosData?.weatherSummary?.let { w ->
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = FrameAccentBlue.copy(alpha = 0.14f),
-            border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.35f)),
-            modifier = Modifier.clickable(onClick = onOpenWeather)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
           ) {
+            Icon(Icons.Outlined.Thermostat, contentDescription = "温湿度曲线", tint = FrameAccentBlue, modifier = Modifier.size(14.dp))
+            val indoorPart = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · ")
+            val outdoorPart = haosData.outdoorTempC?.let { "室外 $it" }
             Text(
-              text = "$w ›",
-              color = FrameAccentBlue,
-              fontSize = 10.sp,
+              text = listOfNotNull(indoorPart.ifBlank { null }, outdoorPart).joinToString("  |  ") + " ›",
+              color = FrameTextPrimary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-          }
-        }
-        haosData?.weatherWarnings?.firstOrNull()?.let { warn ->
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = FrameAccentAmber.copy(alpha = 0.18f),
-            border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
-            modifier = Modifier.clickable(onClick = onOpenWeather)
-          ) {
-            Text(
-              text = "⚠ $warn",
-              color = FrameAccentAmber,
-              fontSize = 10.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
       }
-
-      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (state.timerRunning && state.timerRemainingSec > 0) {
-          val m = state.timerRemainingSec / 60
-          val s = state.timerRemainingSec % 60
-          val urgent = state.timerRemainingSec <= 10
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(999.dp))
-              .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onOpenCalendar()
-              }
-          ) {
-            BreathingStatusPill(
-              text = String.format(Locale.US, "⏰ %s %02d:%02d", state.timerLabel.ifBlank { "计时" }, m, s),
-              color = if (urgent) FrameAccentRed else FrameAccentAmber,
-              pulse = true
-            )
-          }
+    }
+    val weatherChips: @Composable () -> Unit = {
+      haosData?.weatherSummary?.let { w ->
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = FrameAccentBlue.copy(alpha = 0.14f),
+          border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.35f)),
+          modifier = Modifier.clickable(onClick = onOpenWeather)
+        ) {
+          Text(
+            text = "$w ›",
+            color = FrameAccentBlue,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+          )
         }
-        if (haosData != null && (haosData.indoorTempC != null || haosData.indoorHumidityPct != null || haosData.outdoorTempC != null)) {
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = FrameAccentBlue.copy(alpha = 0.12f),
-            border = BorderStroke(0.5.dp, FrameAccentBlue.copy(alpha = 0.32f)),
-            modifier = Modifier.clickable(onClick = onOpenTempHistory)
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-            ) {
-              Icon(Icons.Outlined.Thermostat, contentDescription = "温湿度曲线", tint = FrameAccentBlue, modifier = Modifier.size(14.dp))
-              val indoorPart = listOfNotNull(haosData.indoorTempC, haosData.indoorHumidityPct).joinToString(" · ")
-              val outdoorPart = haosData.outdoorTempC?.let { "室外 $it" }
-              Text(
-                text = listOfNotNull(indoorPart.ifBlank { null }, outdoorPart).joinToString("  |  ") + " ›",
-                color = FrameTextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
+      }
+      haosData?.weatherWarnings?.firstOrNull()?.let { warn ->
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = FrameAccentAmber.copy(alpha = 0.18f),
+          border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
+          modifier = Modifier.clickable(onClick = onOpenWeather)
+        ) {
+          Text(
+            text = "⚠ $warn",
+            color = FrameAccentAmber,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+          )
+        }
+      }
+    }
+    val timerPill: @Composable () -> Unit = {
+      if (state.timerRunning && state.timerRemainingSec > 0) {
+        val m = state.timerRemainingSec / 60
+        val s = state.timerRemainingSec % 60
+        val urgent = state.timerRemainingSec <= 10
+        Box(
+          modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onOpenCalendar()
             }
-          }
+        ) {
+          BreathingStatusPill(
+            text = String.format(Locale.US, "⏰ %s %02d:%02d", state.timerLabel.ifBlank { "计时" }, m, s),
+            color = if (urgent) FrameAccentRed else FrameAccentAmber,
+            pulse = true
+          )
         }
-        if (haosData != null && haosData.securityAlerts.isNotEmpty()) {
-          Surface(
-            shape = RoundedCornerShape(6.dp),
-            color = FrameAccentAmber.copy(alpha = 0.16f),
-            border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
-            modifier = Modifier
-              .clip(RoundedCornerShape(6.dp))
-              .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onOpenSpaces()
-              }
-          ) {
-            Text(
-              text = "⚠ ${haosData.securityAlerts.first()} ›",
-              color = FrameAccentAmber,
-              fontSize = 10.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-          }
-        }
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+      }
+    }
+    val securityPill: @Composable () -> Unit = {
+      if (haosData != null && haosData.securityAlerts.isNotEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = FrameAccentAmber.copy(alpha = 0.16f),
+          border = BorderStroke(0.5.dp, FrameAccentAmber.copy(alpha = 0.45f)),
           modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .clickable {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onClick()
+              onOpenSpaces()
             }
-            .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-          Icon(
-            Icons.Outlined.BatteryChargingFull,
-            contentDescription = null,
-            tint = if (state.battery.levelPercent in 0..20) FrameAccentRed else FrameAccentGreen,
-            modifier = Modifier.size(13.dp)
+          Text(
+            text = "⚠ ${haosData.securityAlerts.first()} ›",
+            color = FrameAccentAmber,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
           )
-          val pctTxt = if (state.battery.hasBattery && state.battery.levelPercent >= 0) {
-            "${state.battery.levelPercent}% · "
-          } else {
-            "常供电 · "
+        }
+      }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+      val isCompact = maxWidth < 340.dp
+      if (isCompact) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            clockTimeBlock(if (floatingStyle != null) 30.sp else 27.sp)
+            batteryRow()
           }
-          Text(text = "$pctTxt$brightText ›", color = FrameTextMuted, fontSize = 11.sp)
+          dateBlock()
+          timerPill()
+          tempPill()
+          weatherChips()
+          securityPill()
+        }
+      } else {
+        val rightMax = maxWidth * 0.56f
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 13.dp, vertical = 9.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+          ) {
+            clockTimeBlock(if (floatingStyle != null) 34.sp else 30.sp)
+            dateBlock()
+            weatherChips()
+          }
+          Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.widthIn(max = rightMax)
+          ) {
+            timerPill()
+            tempPill()
+            securityPill()
+            batteryRow()
+          }
         }
       }
     }
