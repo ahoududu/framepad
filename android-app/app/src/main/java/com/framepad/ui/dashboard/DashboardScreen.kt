@@ -644,38 +644,46 @@ fun DashboardScreen(
             .padding(12.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          var liveSplit by remember(state.config.frameSplitRatio) {
-            mutableFloatStateOf(state.config.frameSplitRatio.coerceIn(0.38f, 0.78f))
-          }
-          var draggingSplit by remember { mutableStateOf(false) }
           val frameOnRight = state.config.stackedFramePosition == StackedFramePosition.RIGHT
+          val committedSplit = state.config.frameSplitRatio.coerceIn(0.38f, 0.78f)
+          val latestConfig by rememberUpdatedState(state.config)
+          val latestFrameOnRight by rememberUpdatedState(frameOnRight)
+          val latestCommittedSplit by rememberUpdatedState(committedSplit)
+          var draggingSplit by remember { mutableStateOf(false) }
+          var dragPreviewSplit by remember { mutableFloatStateOf(committedSplit) }
           BoxWithConstraints(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth()
           ) {
             val totalWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val splitLeft = liveSplit.coerceIn(0.38f, 0.78f)
+            val splitLeft = committedSplit
             val splitRight = (1f - splitLeft).coerceAtLeast(0.22f)
             val splitterHandle: @Composable () -> Unit = {
               Box(
                 modifier = Modifier
-                  .width(12.dp)
+                  .width(18.dp)
                   .fillMaxHeight()
-                  .pointerInput(frameOnRight, totalWidthPx, state.config.guestLockEnabled) {
+                  .pointerInput(totalWidthPx, state.config.guestLockEnabled) {
                     if (state.config.guestLockEnabled) return@pointerInput
                     detectHorizontalDragGestures(
-                      onDragStart = { draggingSplit = true },
-                      onDragEnd = {
-                        draggingSplit = false
-                        val saved = liveSplit.coerceIn(0.38f, 0.78f)
-                        onSaveConfig(state.config.copy(frameSplitRatio = saved))
+                      onDragStart = {
+                        dragPreviewSplit = latestCommittedSplit
+                        draggingSplit = true
                       },
-                      onDragCancel = { draggingSplit = false },
+                      onDragEnd = {
+                        val saved = dragPreviewSplit.coerceIn(0.38f, 0.78f)
+                        draggingSplit = false
+                        onSaveConfig(latestConfig.copy(frameSplitRatio = saved))
+                      },
+                      onDragCancel = {
+                        draggingSplit = false
+                        dragPreviewSplit = latestCommittedSplit
+                      },
                       onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        val delta = (if (frameOnRight) -dragAmount else dragAmount) / totalWidthPx
-                        liveSplit = (liveSplit + delta).coerceIn(0.38f, 0.78f)
+                        val delta = (if (latestFrameOnRight) -dragAmount else dragAmount) / totalWidthPx
+                        dragPreviewSplit = (dragPreviewSplit + delta).coerceIn(0.38f, 0.78f)
                       }
                     )
                   }
@@ -684,8 +692,8 @@ fun DashboardScreen(
                     detectTapGestures(
                       onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        liveSplit = 0.57f
-                        onSaveConfig(state.config.copy(frameSplitRatio = 0.57f))
+                        dragPreviewSplit = 0.57f
+                        onSaveConfig(latestConfig.copy(frameSplitRatio = 0.57f))
                       }
                     )
                   },
@@ -697,7 +705,7 @@ fun DashboardScreen(
                     .height(if (draggingSplit) 84.dp else 48.dp)
                     .clip(RoundedCornerShape(99.dp))
                     .background(
-                      if (draggingSplit) AccentBlue else Color.White.copy(alpha = 0.22f)
+                      if (draggingSplit) AccentBlue else Color.White.copy(alpha = 0.24f)
                     )
                 )
               }
@@ -787,7 +795,19 @@ fun DashboardScreen(
               }
             }
             if (draggingSplit) {
-              val pct = (splitLeft * 100f).toInt()
+              val guideX = if (frameOnRight) {
+                (1f - dragPreviewSplit) * totalWidthPx
+              } else {
+                dragPreviewSplit * totalWidthPx
+              }
+              val pct = (dragPreviewSplit * 100f).toInt()
+              Box(
+                modifier = Modifier
+                  .width(3.dp)
+                  .fillMaxHeight()
+                  .graphicsLayer { translationX = guideX }
+                  .background(AccentBlue)
+              )
               Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Color(0xE60F172A),
