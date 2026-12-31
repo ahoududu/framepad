@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -855,22 +856,24 @@ private fun CalendarAgendaWidget(
             }
             val weekRows = remember(monthCells) { monthCells.chunked(7) }
             val monthListState = rememberLazyListState()
+            val monthListHeight = if (floatingStyle != null) 128.dp else 148.dp
             LaunchedEffect(showMonthInline, inlineMonth, selectedDate) {
               if (showMonthInline) {
                 val targetRow = weekRows.indexOfFirst { row -> row.any { it.isToday } }
                   .takeIf { it >= 0 }
                   ?: weekRows.indexOfFirst { row -> row.any { it.date == selectedDate } }
                 if (targetRow >= 0) {
-                  monthListState.animateScrollToItem(targetRow)
+                  monthListState.scrollToItem(targetRow)
                 }
               }
             }
             LazyColumn(
               state = monthListState,
+              contentPadding = PaddingValues(bottom = (monthListHeight - 36.dp).coerceAtLeast(0.dp)),
               verticalArrangement = Arrangement.spacedBy(2.dp),
               modifier = Modifier
                 .fillMaxWidth()
-                .height(if (floatingStyle != null) 144.dp else 216.dp)
+                .height(monthListHeight)
             ) {
               items(weekRows) { week ->
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {

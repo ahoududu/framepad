@@ -506,7 +506,39 @@
             <strong style="font-size:13px">局域网互补镜像（供 Android / PC Agent 高速下载，支持断点续传）</strong>
             <button type="button" onclick="syncUpdateMirror()">同步最新包到本机镜像</button>
           </div>
-          <p id="upd_mirror_msg" style="font-size:12px;color:var(--muted);margin:6px 0 0">读取镜像状态中…</p>
+          <p id="upd_mirror_msg" style="font-size:12px;color:var(--muted);margin:6px 0 8px">读取镜像状态中…</p>
+          <div class="row">
+            <div><label>下载 HTTP 代理（可选，如 http://10.1.1.1:7890）</label><input type="text" id="upd_proxy_url" placeholder="留空直连"></div>
+            <div><label>GitHub 加速前缀（每行一个 https:// 前缀）</label><textarea id="upd_mirror_prefixes" rows="2" placeholder="https://ghfast.top/"></textarea></div>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">主动告警推送与外网安全锁（PIN / 访客 Token）</h2>
+          <button type="button" onclick="testAlertWebhook()">发送测试推送</button>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <label class="chk"><input type="checkbox" id="al_enabled" checked> 启用主动告警检测</label>
+          <label class="chk"><input type="checkbox" id="al_speak"> 重要告警小爱语音播报</label>
+          <div><label>盘温阈值 (°C)</label><input type="number" id="al_temp_c" min="35" max="90" value="55"></div>
+          <div><label>高功耗阈值 (W)</label><input type="number" id="al_power_w" min="500" max="20000" value="3200"></div>
+          <div><label>空调常开提醒 (h)</label><input type="number" id="al_ac_h" min="0.5" max="24" step="0.5" value="3"></div>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <div><label>Server酱 SendKey（留空不改）</label><input type="password" id="wh_sc" placeholder="SCT..."></div>
+          <div><label>Bark URL（留空不改）</label><input type="password" id="wh_bark" placeholder="https://api.day.app/xxx"></div>
+          <div><label>企微机器人 Webhook（留空不改）</label><input type="password" id="wh_wecom" placeholder="https://qyapi.weixin.qq.com/..."></div>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <div><label>Telegram Bot Token（留空不改）</label><input type="password" id="wh_tg_tok" placeholder="123:ABC..."></div>
+          <div><label>Telegram Chat ID</label><input type="text" id="wh_tg_chat" placeholder="-100..."></div>
+          <div><label>看板可选 PIN 锁（留空不改）</label><input type="password" id="sec_pin" placeholder="设置后 /display 需输 PIN"></div>
+          <div><label>访客只读 Token（留空不改）</label><input type="password" id="sec_tok" placeholder="?token=xxx 免输 PIN"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="primary" onclick="saveAlertsSecurity()">保存告警与安全设置</button>
+          <span id="al_sec_status" style="font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -1849,6 +1881,10 @@ async function loadUpdateStatus() {
       document.getElementById("upd_auto_check").checked = !!res.updater.auto_check;
       document.getElementById("upd_auto_apply").checked = !!res.updater.auto_apply;
       document.getElementById("upd_interval_h").value = res.updater.check_interval_hours || 12;
+      const pUrl = document.getElementById("upd_proxy_url");
+      if (pUrl) pUrl.value = res.updater.proxy_url || "";
+      const pfx = document.getElementById("upd_mirror_prefixes");
+      if (pfx) pfx.value = (res.updater.mirror_prefixes || []).join("\n");
     }
     _updLatest = res.latest || null;
     if (msg && res.message) msg.textContent = res.message;
@@ -1906,6 +1942,8 @@ async function saveUpdaterConfig() {
         auto_check: document.getElementById("upd_auto_check").checked,
         auto_apply: document.getElementById("upd_auto_apply").checked,
         check_interval_hours: Number(document.getElementById("upd_interval_h").value) || 12,
+        proxy_url: (document.getElementById("upd_proxy_url")?.value || "").trim(),
+        mirror_prefixes: (document.getElementById("upd_mirror_prefixes")?.value || "").split("\n").map(s => s.trim()).filter(Boolean),
       }),
     });
     if (res.ok) alert("自动更新策略已保存");
@@ -1956,9 +1994,68 @@ async function syncUpdateMirror() {
   setTimeout(loadMirrorStatus, 900);
 }
 
+async function loadAlertsSecurity() {
+  try {
+    const r = await fetchJson("/api/alerts/config");
+    if (!r || !r.ok) return;
+    const al = r.alerts || {}, sec = r.security || {}, wh = al.webhooks_set || {};
+    document.getElementById("al_enabled").checked = !!al.enabled;
+    document.getElementById("al_speak").checked = !!al.speak_enabled;
+    document.getElementById("al_temp_c").value = al.disk_temp_warn_c || 55;
+    document.getElementById("al_power_w").value = al.high_power_warn_w || 3200;
+    document.getElementById("al_ac_h").value = al.ac_on_hours_warn || 3;
+    const tags = [
+      wh.serverchan_key ? "Server酱✓" : "",
+      wh.bark_url ? "Bark✓" : "",
+      wh.wecom_webhook ? "企微✓" : "",
+      wh.telegram_bot_token ? "TG✓" : "",
+      sec.display_pin_set ? "PIN已设" : "无PIN",
+      sec.guest_token_set ? "Token已设" : "无Token",
+    ].filter(Boolean).join(" · ");
+    document.getElementById("al_sec_status").textContent = tags || "当前未配置 Webhook";
+  } catch {}
+}
+
+async function saveAlertsSecurity() {
+  const valOrKeep = id => { const v = (document.getElementById(id)?.value || "").trim(); return v ? v : "__KEEP__"; };
+  try {
+    const r = await fetchJson("/api/alerts/config", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: document.getElementById("al_enabled").checked,
+        speak_enabled: document.getElementById("al_speak").checked,
+        disk_temp_warn_c: Number(document.getElementById("al_temp_c").value) || 55,
+        high_power_warn_w: Number(document.getElementById("al_power_w").value) || 3200,
+        ac_on_hours_warn: Number(document.getElementById("al_ac_h").value) || 3,
+        webhooks: {
+          serverchan_key: valOrKeep("wh_sc"),
+          bark_url: valOrKeep("wh_bark"),
+          wecom_webhook: valOrKeep("wh_wecom"),
+          telegram_bot_token: valOrKeep("wh_tg_tok"),
+          telegram_chat_id: valOrKeep("wh_tg_chat"),
+        },
+        security: {
+          display_pin: valOrKeep("sec_pin"),
+          guest_token: valOrKeep("sec_tok"),
+        },
+      }),
+    });
+    if (r.ok) { alert("告警与安全设置已保存"); loadAlertsSecurity(); }
+    else alert(r.error || "保存失败");
+  } catch (e) { alert("保存失败: " + e.message); }
+}
+
+async function testAlertWebhook() {
+  try {
+    const r = await fetchJson("/api/alerts/test-webhook", { method: "POST" });
+    alert(JSON.stringify(r.results || r, null, 2));
+  } catch (e) { alert("测试失败: " + e.message); }
+}
+
 loadOverview();
 loadUpdateStatus();
 loadMirrorStatus();
+loadAlertsSecurity();
 </script>
 </body>
 </html>

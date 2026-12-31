@@ -72,6 +72,32 @@ DEFAULT_CONFIG = {
         "auto_check": True,
         "auto_apply": False,
         "check_interval_hours": 12,
+        "proxy_url": "",
+        "mirror_prefixes": [],
+    },
+    "alerts": {
+        "enabled": True,
+        "cooldown_min": 20,
+        "disk_temp_warn_c": 55,
+        "disk_usage_warn_pct": 88,
+        "high_power_warn_w": 3200,
+        "ac_on_hours_warn": 3.0,
+        "speak_enabled": False,
+        "speaker_entity_id": "",
+        "doorbell_entity_id": "",
+        "doorbell_camera_entity_id": "",
+        "webhooks": {
+            "serverchan_key": "",
+            "bark_url": "",
+            "telegram_bot_token": "",
+            "telegram_chat_id": "",
+            "wecom_webhook": "",
+        },
+    },
+    "security": {
+        "display_pin": "",
+        "guest_token": "",
+        "lan_bypass": True,
     },
 }
 

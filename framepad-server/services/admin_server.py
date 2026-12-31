@@ -436,6 +436,11 @@ location = {web_prefix}/display/display_modals.js {{
     proxy_set_header Host $http_host;
 }}
 
+location = {web_prefix}/display/display_extras.js {{
+    proxy_pass http://127.0.0.1:61210/display/display_extras.js;
+    proxy_set_header Host $http_host;
+}}
+
 location = {web_prefix}/display/status {{
     proxy_pass http://127.0.0.1:61210/display/status;
     proxy_set_header Host $http_host;
@@ -463,6 +468,31 @@ location = {web_prefix}/display/clients {{
 
 location = {web_prefix}/display/clients/apply {{
     proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/clients/command {{
+    proxy_pass http://127.0.0.1:61210/display/clients/command$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/display/clients/screenshot {{
+    proxy_pass http://127.0.0.1:61210/display/clients/screenshot$is_args$args;
+    proxy_set_header Host $http_host;
+}}
+
+location {web_prefix}/display/security/ {{
+    proxy_pass http://127.0.0.1:61210/display/security/;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/manifest.json {{
+    proxy_pass http://127.0.0.1:61210/manifest.json;
+    proxy_set_header Host $http_host;
+}}
+
+location = {web_prefix}/sw.js {{
+    proxy_pass http://127.0.0.1:61210/sw.js;
     proxy_set_header Host $http_host;
 }}
 
@@ -681,6 +711,16 @@ location /framepad-admin/ {{
         proxy_set_header Host $http_host;
     }}
 
+    location = /display/display_extras.js {{
+        proxy_pass http://127.0.0.1:61210/display/display_extras.js;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /api/fleet/ {{
+        proxy_pass http://127.0.0.1:61211/api/fleet/;
+        proxy_set_header Host $http_host;
+    }}
+
     location = /display/status {{
         proxy_pass http://127.0.0.1:61210/display/status;
         proxy_set_header Host $http_host;
@@ -708,6 +748,31 @@ location /framepad-admin/ {{
 
     location = /display/clients/apply {{
         proxy_pass http://127.0.0.1:61210/display/clients/apply$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/clients/command {{
+        proxy_pass http://127.0.0.1:61210/display/clients/command$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /display/clients/screenshot {{
+        proxy_pass http://127.0.0.1:61210/display/clients/screenshot$is_args$args;
+        proxy_set_header Host $http_host;
+    }}
+
+    location /display/security/ {{
+        proxy_pass http://127.0.0.1:61210/display/security/;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /manifest.json {{
+        proxy_pass http://127.0.0.1:61210/manifest.json;
+        proxy_set_header Host $http_host;
+    }}
+
+    location = /sw.js {{
+        proxy_pass http://127.0.0.1:61210/sw.js;
         proxy_set_header Host $http_host;
     }}
 
@@ -1168,6 +1233,99 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send_json(_updater_mod.get_mirror_status())
             return
 
+        if path == "/api/fleet/overview":
+            srv_ver = _updater_mod.get_local_version() if _updater_mod else "0.5.14"
+            devices_out = []
+            try:
+                dm = _device_mod.list_all_devices()
+                for dv in (dm.get("devices") or []):
+                    hb = dv.get("last_heartbeat") or {}
+                    devices_out.append({
+                        "kind": "android",
+                        "id": dv.get("id"),
+                        "name": dv.get("name"),
+                        "room": dv.get("room"),
+                        "version": hb.get("app_version") or "-",
+                        "online": bool(dv.get("online")),
+                        "ip": hb.get("ip") or "",
+                        "last_seen": int(hb.get("at") or 0),
+                    })
+                # Read live Win PC Agent status via display_hub WebSocket probe
+                try:
+                    from services import display_hub as _dh
+                    _pc = _dh.get_pc_status()
+                    if _pc and _pc.get("ok"):
+                        _m = _pc.get("metrics") or _pc
+                        _host = str(_pc.get("host") or _m.get("host") or "10.1.1.19")
+                        _name = str(_m.get("hostname") or _host)
+                        _on = bool(_pc.get("online"))
+                        devices_out.append({
+                            "kind": "pc-agent",
+                            "id": f"pc-{_host}",
+                            "name": f"Win PC ({_name})",
+                            "room": "桌面",
+                            "version": str(_m.get("version") or "agent"),
+                            "online": _on,
+                            "ip": _host,
+                            "last_seen": int(time.time()) if _on else 0,
+                        })
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            try:
+                cpath = os.path.join(CACHE_DIR, "display_clients.json")
+                if os.path.isfile(cpath):
+                    dc = json.load(open(cpath, "r", encoding="utf-8")) or {}
+                    now_ts = time.time()
+                    for cid, ent in sorted(dc.items()):
+                        rep = ent.get("reported") or {}
+                        des = ent.get("desired") or {}
+                        upd = int(ent.get("updated_at") or 0)
+                        devices_out.append({
+                            "kind": "kiosk",
+                            "id": cid,
+                            "name": cid,
+                            "room": des.get("room") or "",
+                            "version": rep.get("agent_version") or "legacy",
+                            "online": (now_ts - upd) < 90 if upd else False,
+                            "ip": rep.get("soc") or "",
+                            "last_seen": upd,
+                            "scene": des.get("scene_preset") or des.get("mode") or "lite",
+                        })
+            except Exception:
+                pass
+            self._send_json({"ok": True, "server_version": srv_ver, "fleet": devices_out})
+            return
+
+        if path == "/api/alerts/config":
+            cfg = ensure_config()
+            al = dict(cfg.get("alerts") or {})
+            wh = dict(al.get("webhooks") or {})
+            sec = dict(cfg.get("security") or {})
+            # Never expose raw secrets; report presence flags
+            self._send_json({
+                "ok": True,
+                "alerts": {
+                    "enabled": bool(al.get("enabled", True)),
+                    "cooldown_min": int(al.get("cooldown_min", 20) or 20),
+                    "disk_temp_warn_c": int(al.get("disk_temp_warn_c", 55) or 55),
+                    "disk_usage_warn_pct": int(al.get("disk_usage_warn_pct", 88) or 88),
+                    "high_power_warn_w": int(al.get("high_power_warn_w", 3200) or 3200),
+                    "ac_on_hours_warn": float(al.get("ac_on_hours_warn", 3.0) or 3.0),
+                    "speak_enabled": bool(al.get("speak_enabled", False)),
+                    "speaker_entity_id": str(al.get("speaker_entity_id") or ""),
+                    "doorbell_camera_entity_id": str(al.get("doorbell_camera_entity_id") or ""),
+                    "webhooks_set": {k: bool(str(v or "").strip()) for k, v in wh.items()},
+                },
+                "security": {
+                    "display_pin_set": bool(str(sec.get("display_pin") or "").strip()),
+                    "guest_token_set": bool(str(sec.get("guest_token") or "").strip()),
+                    "lan_bypass": bool(sec.get("lan_bypass", True)),
+                },
+            })
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
@@ -1528,9 +1686,89 @@ class AdminHandler(BaseHTTPRequestHandler):
                         uc["auto_apply"] = bool(body["auto_apply"])
                     if "check_interval_hours" in body:
                         uc["check_interval_hours"] = max(1, min(168, int(body["check_interval_hours"] or 12)))
+                    if "proxy_url" in body:
+                        uc["proxy_url"] = str(body.get("proxy_url") or "").strip()[:240]
+                    if "mirror_prefixes" in body:
+                        raw_p = body.get("mirror_prefixes")
+                        if isinstance(raw_p, str):
+                            raw_p = [x.strip() for x in raw_p.splitlines() if x.strip()]
+                        uc["mirror_prefixes"] = [str(x).strip()[:240] for x in (raw_p or []) if str(x).strip().startswith("https://")][:8]
                     cfg["updater"] = uc
                     saved = save_config(cfg)
                 self._send_json({"ok": True, "updater": saved.get("updater")})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/alerts/config":
+            try:
+                body = self._read_json()
+                with CONFIG_OP_LOCK:
+                    cfg = ensure_config()
+                    al = dict(cfg.get("alerts") or {})
+                    wh = dict(al.get("webhooks") or {})
+                    for k in ("enabled", "speak_enabled"):
+                        if k in body:
+                            al[k] = bool(body[k])
+                    for k, lo, hi in (("cooldown_min", 1, 240), ("disk_temp_warn_c", 35, 90), ("disk_usage_warn_pct", 50, 99), ("high_power_warn_w", 500, 20000)):
+                        if k in body:
+                            al[k] = max(lo, min(hi, int(body[k] or lo)))
+                    if "ac_on_hours_warn" in body:
+                        al["ac_on_hours_warn"] = max(0.5, min(24.0, float(body["ac_on_hours_warn"] or 3.0)))
+                    for k in ("speaker_entity_id", "doorbell_camera_entity_id"):
+                        if k in body:
+                            al[k] = str(body[k] or "").strip()[:120]
+                    if isinstance(body.get("webhooks"), dict):
+                        for wk in ("serverchan_key", "bark_url", "telegram_bot_token", "telegram_chat_id", "wecom_webhook"):
+                            if wk in body["webhooks"] and body["webhooks"][wk] is not None:
+                                val = str(body["webhooks"][wk]).strip()[:300]
+                                if val != "__KEEP__":
+                                    wh[wk] = val
+                    al["webhooks"] = wh
+                    cfg["alerts"] = al
+                    if isinstance(body.get("security"), dict):
+                        sec = dict(cfg.get("security") or {})
+                        sb = body["security"]
+                        if "lan_bypass" in sb:
+                            sec["lan_bypass"] = bool(sb["lan_bypass"])
+                        if "display_pin" in sb and sb["display_pin"] != "__KEEP__":
+                            sec["display_pin"] = str(sb["display_pin"] or "").strip()[:16]
+                        if "guest_token" in sb and sb["guest_token"] != "__KEEP__":
+                            sec["guest_token"] = str(sb["guest_token"] or "").strip()[:64]
+                        cfg["security"] = sec
+                    save_config(cfg)
+                self._send_json({"ok": True})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/alerts/test-webhook":
+            try:
+                from services import smart_hub as _sh
+                res = _sh.dispatch_webhooks("FramePad 测试提醒", "这是一条来自管理台的统一推送测试消息。")
+                self._send_json({"ok": True, "results": res})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/fleet/rollout":
+            try:
+                body = self._read_json()
+                targets = body.get("targets") or []
+                action = str(body.get("action") or "restart_kiosk")
+                cpath = os.path.join(CACHE_DIR, "display_clients.json")
+                queued = []
+                if os.path.isfile(cpath):
+                    dc = json.load(open(cpath, "r", encoding="utf-8")) or {}
+                    for cid in (targets if targets else list(dc.keys())):
+                        if cid in dc:
+                            q = list((dc[cid] or {}).get("pending_commands") or [])[-9:]
+                            q.append({"id": str(int(time.time() * 1000)), "cmd": action, "at": int(time.time())})
+                            dc[cid]["pending_commands"] = q
+                            queued.append(cid)
+                    with open(cpath, "w", encoding="utf-8") as f:
+                        json.dump(dc, f, ensure_ascii=False, indent=2)
+                self._send_json({"ok": True, "queued": queued, "action": action})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             return

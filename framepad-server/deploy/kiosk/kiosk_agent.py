@@ -11,6 +11,7 @@ import urllib.request
 
 SERVER_BASE = os.environ.get("FRAMEPAD_SERVER_BASE", "http://10.1.1.31:61209").rstrip("/")
 CLIENT_ID = os.environ.get("FRAMEPAD_CLIENT_ID", "onecloud-1").strip()
+AGENT_VERSION = "0.5.14"
 XORG_CONF = "/etc/X11/xorg.conf.d/20-framepad-display.conf"
 ENV_FILE = "/etc/framepad-kiosk.env"
 START_SH = "/opt/framepad-kiosk/start-kiosk.sh"
@@ -253,12 +254,80 @@ def build_report() -> dict:
         "soc": read_soc(),
         "arch": platform.machine(),
         "kernel": platform.release(),
+        "agent_version": AGENT_VERSION,
         **mt,
     }
 
 
+def _set_screen_power(on: bool) -> None:
+    env = {**os.environ, "DISPLAY": ":0", "XAUTHORITY": "/root/.Xauthority"}
+    state = "on" if on else "off"
+    subprocess.run(["xset", "dpms", "force", state], env=env, capture_output=True, timeout=5)
+    # Optional HDMI CEC fallback if cec-client exists
+    cec_cmd = "on 0" if on else "standby 0"
+    if subprocess.run(["which", "cec-client"], capture_output=True).returncode == 0:
+        try:
+            subprocess.run(["sh", "-c", f"echo '{cec_cmd}' | cec-client -s -d 1"], capture_output=True, timeout=5)
+        except Exception:
+            pass
+
+
+def _capture_and_upload_screenshot() -> None:
+    import base64
+    env = {**os.environ, "DISPLAY": ":0", "XAUTHORITY": "/root/.Xauthority"}
+    tmp_jpg = "/tmp/framepad_kiosk_shot.jpg"
+    ok = False
+    for cmd in (
+        ["scrot", "-q", "72", "-o", tmp_jpg],
+        ["import", "-window", "root", "-quality", "72", tmp_jpg],
+    ):
+        try:
+            if subprocess.run(cmd, env=env, capture_output=True, timeout=8).returncode == 0 and os.path.isfile(tmp_jpg):
+                ok = True
+                break
+        except Exception:
+            continue
+    if not ok:
+        print("[agent] screenshot tool (scrot/import) not installed", flush=True)
+        return
+    try:
+        raw = open(tmp_jpg, "rb").read()
+        post_json(f"{SERVER_BASE}/display/clients/screenshot", {"client": CLIENT_ID, "image_base64": base64.b64encode(raw).decode("ascii")}, timeout=10.0)
+        print(f"[agent] screenshot uploaded ({len(raw)} bytes)", flush=True)
+    except Exception as exc:
+        print(f"[agent] screenshot upload error: {exc}", flush=True)
+
+
+def _handle_remote_command(cmd_obj: dict) -> None:
+    cmd = str((cmd_obj or {}).get("cmd") or "").strip()
+    print(f"[agent] remote command: {cmd}", flush=True)
+    if cmd in ("restart_kiosk", "reload_browser"):
+        subprocess.run(["systemctl", "restart", "framepad-kiosk.service"], timeout=20)
+    elif cmd == "screen_on":
+        _set_screen_power(True)
+    elif cmd == "screen_off":
+        _set_screen_power(False)
+    elif cmd == "capture_screenshot":
+        _capture_and_upload_screenshot()
+    elif cmd == "reboot_device":
+        subprocess.run(["reboot"], timeout=10)
+
+
+def _enforce_screen_schedule(sched: str) -> None:
+    m = re.match(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$", str(sched or "").strip())
+    if not m:
+        return
+    s_min = int(m.group(1)) * 60 + int(m.group(2))
+    e_min = int(m.group(3)) * 60 + int(m.group(4))
+    lt = time.localtime()
+    cur = lt.tm_hour * 60 + lt.tm_min
+    is_on = (s_min <= cur < e_min) if s_min < e_min else (cur >= s_min or cur < e_min)
+    _set_screen_power(is_on)
+
+
 def main() -> None:
     last_report = 0.0
+    last_sched = 0.0
     last_ver = load_last_version()
     while True:
         now = time.time()
@@ -278,8 +347,13 @@ def main() -> None:
                 print(f"[agent] report error: {exc}", flush=True)
 
         try:
-            cfg = get_json(f"{SERVER_BASE}/display/config?client={CLIENT_ID}")
+            cfg = get_json(f"{SERVER_BASE}/display/config?client={CLIENT_ID}&poll_cmds=1")
             if cfg and cfg.get("ok"):
+                for cmd_obj in (cfg.get("commands_to_run") or []):
+                    try:
+                        _handle_remote_command(cmd_obj)
+                    except Exception as exc:
+                        print(f"[agent] cmd error: {exc}", flush=True)
                 ver = int((cfg.get("desired") or {}).get("version") or 1)
                 if last_ver < 0:
                     last_ver = ver
@@ -291,6 +365,10 @@ def main() -> None:
                     last_ver = ver
                     save_last_version(last_ver)
                     last_report = 0.0  # force immediate report after switching
+                sched = str((cfg.get("desired") or {}).get("screen_schedule") or "")
+                if sched and now - last_sched >= 60.0:
+                    _enforce_screen_schedule(sched)
+                    last_sched = now
         except Exception as exc:
             print(f"[agent] poll error: {exc}", flush=True)
 

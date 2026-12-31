@@ -42,6 +42,9 @@ if not os.path.isfile(DISPLAY_ADMIN_HTML_PATH):
 DISPLAY_MODALS_JS_PATH = os.path.join(STATIC_DIR, "display_modals.js")
 if not os.path.isfile(DISPLAY_MODALS_JS_PATH):
     DISPLAY_MODALS_JS_PATH = os.path.join(BASE_DIR, "static", "display_modals.js")
+DISPLAY_EXTRAS_JS_PATH = os.path.join(STATIC_DIR, "display_extras.js")
+if not os.path.isfile(DISPLAY_EXTRAS_JS_PATH):
+    DISPLAY_EXTRAS_JS_PATH = os.path.join(BASE_DIR, "static", "display_extras.js")
 
 DISPLAY_CLIENTS_PATH = os.path.join(CACHE_DIR, "display_clients.json")
 _DISPLAY_CLIENTS_LOCK = threading.Lock()
@@ -240,6 +243,9 @@ def _build_client_view(client_id: str, entry: dict) -> dict:
         qs_parts.append(f"night={quote(night, safe=':-')}")
     if mode == "full":
         qs_parts.append("lite=0&video=1")
+    scene_preset = str(desired.get("scene_preset") or "").strip()
+    room = str(desired.get("room") or "").strip()
+    screen_schedule = str(desired.get("screen_schedule") or "").strip()
     return {
         "client": client_id,
         "updated_at": entry.get("updated_at", 0),
@@ -255,8 +261,13 @@ def _build_client_view(client_id: str, entry: dict) -> dict:
             "dual": dual,
             "night": night,
             "panel_override": str(desired.get("panel_override") or ""),
+            "scene_preset": scene_preset,
+            "room": room,
+            "screen_schedule": screen_schedule,
             "version": int(desired.get("version") or 1),
         },
+        "screenshot_at": int(entry.get("screenshot_at") or 0),
+        "pending_commands": list(entry.get("pending_commands") or []),
         "correction": corr,
         "recommended_url_path": f"{url_prefix}?{'&'.join(qs_parts)}",
         "recommendations": recs,
@@ -1968,6 +1979,19 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.wfile.write(js_bytes)
             return
 
+        if path in ("/display/display_extras.js", f"{web_prefix}/display/display_extras.js", "/display_extras.js"):
+            if not os.path.isfile(DISPLAY_EXTRAS_JS_PATH):
+                self.send_response(404); self.end_headers(); return
+            with open(DISPLAY_EXTRAS_JS_PATH, "rb") as f:
+                js_bytes = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(js_bytes)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(js_bytes)
+            return
+
         if path in ("/display", "/display/", "/display/index.html", f"{web_prefix}/display", f"{web_prefix}/display/", f"{web_prefix}/display/index.html"):
             if not os.path.isfile(DISPLAY_HTML_PATH):
                 self.send_response(404)
@@ -1996,6 +2020,99 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             self.wfile.write(html_bytes)
+            return
+
+        if path in (
+            "/manifest.json", "/display/manifest.json", "/lite/manifest.json",
+            f"{web_prefix}/manifest.json", f"{web_prefix}/display/manifest.json", f"{web_prefix}/lite/manifest.json",
+        ):
+            mp = os.path.join(BASE_DIR, "static", "manifest.json")
+            if os.path.isfile(mp):
+                raw_m = open(mp, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw_m)))
+                self.send_header("Cache-Control", "public, max-age=3600")
+                self.end_headers()
+                self.wfile.write(raw_m)
+                return
+            self.send_response(404); self.end_headers(); return
+
+        if path in ("/sw.js", "/display/sw.js", f"{web_prefix}/sw.js", f"{web_prefix}/display/sw.js"):
+            sp = os.path.join(BASE_DIR, "static", "sw.js")
+            if os.path.isfile(sp):
+                raw_s = open(sp, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw_s)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(raw_s)
+                return
+            self.send_response(404); self.end_headers(); return
+
+        if path in (
+            "/display/hub/alerts", f"{web_prefix}/display/hub/alerts",
+            "/display/hub/env-advice", f"{web_prefix}/display/hub/env-advice",
+            "/display/hub/energy/report", f"{web_prefix}/display/hub/energy/report",
+            "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
+            "/display/hub/health", f"{web_prefix}/display/hub/health",
+            "/display/hub/curator", f"{web_prefix}/display/hub/curator",
+            "/display/hub/memories", f"{web_prefix}/display/hub/memories",
+            "/display/security/status", f"{web_prefix}/display/security/status",
+            "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
+        ):
+            if path.endswith("/security/status"):
+                sec_cfg = (ensure_config().get("security") or {})
+                self._send_json({
+                    "ok": True,
+                    "pin_required": bool(str(sec_cfg.get("display_pin") or "").strip()),
+                    "guest_token_required": bool(str(sec_cfg.get("guest_token") or "").strip()),
+                    "lan_bypass": bool(sec_cfg.get("lan_bypass", True)),
+                }, cache_sec=0)
+                return
+            if path.endswith("/clients/screenshot"):
+                cid = (qs.get("client", [""])[0] or "").strip()[:48]
+                shot_p = os.path.join(os.path.dirname(CACHE_DIR), "kiosk_shots", f"{re.sub(r'[^A-Za-z0-9._-]', '_', cid)}.jpg")
+                if not cid or not os.path.isfile(shot_p):
+                    self.send_response(404); self.end_headers(); return
+                raw_img = open(shot_p, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw_img)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_img)
+                return
+            from services import smart_hub as _sh, photo_ai_curator as _ac
+            if path.endswith("/curator"):
+                self._send_json(_ac.get_curated_stats(), cache_sec=0)
+            elif path.endswith("/memories"):
+                self._send_json(_ac.get_memory_cards(), cache_sec=60)
+            elif path.endswith("/appliance-rules"):
+                self._send_json({"ok": True, "rules": _sh.list_appliance_rules()}, cache_sec=0)
+            elif path.endswith("/energy/report"):
+                en = _display_hub.get_energy_summary() if _display_hub else None
+                self._send_json(_sh.get_energy_report(en), cache_sec=15)
+            elif path.endswith("/env-advice"):
+                wx = _display_hub.get_weather_full() if _display_hub else None
+                self._send_json(_sh.evaluate_environment_advice(wx), cache_sec=30)
+            elif path.endswith("/health"):
+                nas = _display_hub.get_nas_details() if _display_hub else None
+                self._send_json(_sh.get_library_health(nas), cache_sec=15)
+            else:
+                if _display_hub:
+                    try:
+                        _sh.run_alert_checks(
+                            _display_hub.get_haos_overview(),
+                            _display_hub.get_energy_summary(),
+                            _display_hub.get_pve_status(),
+                            _display_hub.get_nas_details(),
+                            _display_hub.get_weather_full(),
+                        )
+                    except Exception:
+                        pass
+                self._send_json(_sh.list_alerts(30), cache_sec=0)
             return
 
         if path in ("/display/weather", f"{web_prefix}/display/weather", "/lite/weather", f"{web_prefix}/lite/weather"):
@@ -2180,9 +2297,18 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
 
         if path in ("/display/config", f"{web_prefix}/display/config", "/lite/config", f"{web_prefix}/lite/config"):
             client_id = (qs.get("client", ["default"])[0] or "default").strip()[:48]
+            poll_cmds = qs.get("poll_cmds", ["0"])[0] == "1"
             store = _load_display_clients()
             entry = store.get(client_id) or {}
+            cmds_out = []
+            if poll_cmds and entry.get("pending_commands"):
+                cmds_out = list(entry.get("pending_commands") or [])
+                entry["pending_commands"] = []
+                store[client_id] = entry
+                _save_display_clients(store)
             view = _build_client_view(client_id, entry)
+            if poll_cmds:
+                view["commands_to_run"] = cmds_out
             self._send_json({"ok": True, **view}, cache_sec=0)
             return
 
@@ -2503,6 +2629,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     "mem_used_mb": body.get("mem_used_mb"),
                     "mem_total_mb": body.get("mem_total_mb"),
                     "temp_c": body.get("temp_c"),
+                    "agent_version": str(body.get("agent_version") or old_rep.get("agent_version") or "")[:24],
                     "modes": new_modes if (new_edid and new_modes) else (old_modes or new_modes),
                 }
                 entry["reported"] = rep
@@ -2524,14 +2651,95 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 store = _load_display_clients()
                 entry = store.get(cid) or {}
                 desired = dict(entry.get("desired") or {})
-                for k in ("resolution", "rate", "mode", "auto_correct", "use_gpu", "fit", "interval", "dual", "night", "panel_override"):
+                for k in ("resolution", "rate", "mode", "auto_correct", "use_gpu", "fit", "interval", "dual", "night", "panel_override", "scene_preset", "room", "screen_schedule"):
                     if k in body and body[k] is not None:
                         desired[k] = body[k]
+                # Apply room scene preset convenience defaults
+                sp = str(body.get("scene_preset") or "").strip().lower()
+                if sp == "entrance":
+                    desired.update({"mode": "lite", "fit": "contain", "dual": True, "interval": 20})
+                elif sp == "living":
+                    desired.update({"mode": "full", "fit": "contain", "dual": True, "interval": 18})
+                elif sp == "kids":
+                    desired.update({"mode": "lite", "fit": "cover", "dual": False, "interval": 12})
                 desired["version"] = int(desired.get("version") or 1) + 1
                 entry["desired"] = desired
                 store[cid] = entry
                 _save_display_clients(store)
                 self._send_json({"ok": True, **_build_client_view(cid, entry)})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        if path in (
+            "/display/clients/command", f"{web_prefix}/display/clients/command",
+            "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
+            "/display/hub/alerts/dismiss", f"{web_prefix}/display/hub/alerts/dismiss",
+            "/display/hub/doorbell/trigger", f"{web_prefix}/display/hub/doorbell/trigger",
+            "/display/hub/appliance-rules", f"{web_prefix}/display/hub/appliance-rules",
+            "/display/hub/appliance-rules/delete", f"{web_prefix}/display/hub/appliance-rules/delete",
+            "/display/hub/curator/scan", f"{web_prefix}/display/hub/curator/scan",
+            "/display/security/verify", f"{web_prefix}/display/security/verify",
+        ):
+            try:
+                body = self._read_json(max_bytes=2 * 1024 * 1024)
+                if path.endswith("/clients/command"):
+                    cid = str(body.get("client") or "").strip()[:48]
+                    cmd = str(body.get("cmd") or "").strip()[:40]
+                    allowed = ("restart_kiosk", "reboot_device", "screen_on", "screen_off", "capture_screenshot", "reload_browser")
+                    if not cid or cmd not in allowed:
+                        self._send_json({"ok": False, "error": "invalid client or cmd"}, status=400)
+                        return
+                    store = _load_display_clients()
+                    entry = store.get(cid) or {}
+                    q = list(entry.get("pending_commands") or [])[-9:]
+                    q.append({"id": str(int(time.time() * 1000)), "cmd": cmd, "at": int(time.time())})
+                    entry["pending_commands"] = q
+                    store[cid] = entry
+                    _save_display_clients(store)
+                    self._send_json({"ok": True, "queued": cmd, "count": len(q)})
+                    return
+                if path.endswith("/clients/screenshot"):
+                    import base64
+                    cid = str(body.get("client") or "").strip()[:48]
+                    b64 = str(body.get("image_base64") or "").strip()
+                    if not cid or not b64:
+                        self._send_json({"ok": False, "error": "missing screenshot"}, status=400)
+                        return
+                    raw_img = base64.b64decode(b64)
+                    shot_dir = os.path.join(os.path.dirname(CACHE_DIR), "kiosk_shots")
+                    os.makedirs(shot_dir, exist_ok=True)
+                    shot_p = os.path.join(shot_dir, f"{re.sub(r'[^A-Za-z0-9._-]', '_', cid)}.jpg")
+                    with open(shot_p, "wb") as f:
+                        f.write(raw_img)
+                    store = _load_display_clients()
+                    entry = store.get(cid) or {}
+                    entry["screenshot_at"] = int(time.time())
+                    store[cid] = entry
+                    _save_display_clients(store)
+                    self._send_json({"ok": True, "size": len(raw_img)})
+                    return
+                if path.endswith("/security/verify"):
+                    sec_cfg = (ensure_config().get("security") or {})
+                    pin = str(sec_cfg.get("display_pin") or "").strip()
+                    tok = str(sec_cfg.get("guest_token") or "").strip()
+                    got_pin = str(body.get("pin") or "").strip()
+                    got_tok = str(body.get("token") or "").strip()
+                    ok = (not pin and not tok) or (pin and got_pin == pin) or (tok and got_tok == tok)
+                    self._send_json({"ok": bool(ok)}, status=200 if ok else 403)
+                    return
+                from services import smart_hub as _sh, photo_ai_curator as _ac
+                if path.endswith("/alerts/dismiss"):
+                    self._send_json(_sh.dismiss_alert(str(body.get("id") or "all")))
+                elif path.endswith("/doorbell/trigger"):
+                    self._send_json(_sh.trigger_doorbell(str(body.get("camera_entity_id") or ""), str(body.get("title") or "门铃/门口动态抓拍")))
+                elif path.endswith("/appliance-rules/delete"):
+                    self._send_json(_sh.delete_appliance_rule(str(body.get("id") or "")))
+                elif path.endswith("/appliance-rules"):
+                    self._send_json(_sh.save_appliance_rule(body))
+                elif path.endswith("/curator/scan"):
+                    started = _ac.start_curation_background(int(body.get("limit") or 240))
+                    self._send_json({"ok": True, "started": started})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
             return

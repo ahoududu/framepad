@@ -109,24 +109,64 @@ def get_update_status() -> dict:
             "auto_check": bool(upd_cfg.get("auto_check", True)),
             "auto_apply": bool(upd_cfg.get("auto_apply", False)),
             "check_interval_hours": max(1, min(168, int(upd_cfg.get("check_interval_hours", 12) or 12))),
+            "proxy_url": str(upd_cfg.get("proxy_url") or "").strip(),
+            "mirror_prefixes": [
+                str(x).strip() for x in (upd_cfg.get("mirror_prefixes") or []) if str(x).strip()
+            ][:8],
         },
         **st,
     }
 
 
+def _build_download_candidates(url: str) -> list[str]:
+    """Return direct URL followed by configured GitHub mirror acceleration prefixes."""
+    u = str(url or "").strip()
+    if not u.startswith("https://"):
+        raise ValueError(f"拒绝非 HTTPS 下载地址: {u}")
+    candidates = [u]
+    try:
+        upd_cfg = (ensure_config().get("updater") or {})
+        prefixes = upd_cfg.get("mirror_prefixes") or []
+    except Exception:
+        prefixes = []
+    if "github.com/" in u or "githubusercontent.com/" in u:
+        for pfx in prefixes:
+            p = str(pfx or "").strip()
+            if not p or not p.startswith("https://"):
+                continue
+            p = p if p.endswith("/") else (p + "/")
+            cand = p + u
+            if cand not in candidates:
+                candidates.append(cand)
+    return candidates
+
+
+def _open_url(url: str, timeout: float, headers: dict | None = None):
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        proxy_url = str((ensure_config().get("updater") or {}).get("proxy_url") or "").strip()
+    except Exception:
+        proxy_url = ""
+    if proxy_url and proxy_url.startswith(("http://", "https://")):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def _http_get_bytes(url: str, timeout: float = 20.0, headers: dict | None = None) -> bytes:
-    if not str(url).startswith("https://"):
-        raise ValueError(f"拒绝非 HTTPS 下载地址: {url}")
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": f"FramePad-Server/{get_local_version()}",
-            "Accept": "application/vnd.github+json",
-            **(headers or {}),
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+    hdrs = {
+        "User-Agent": f"FramePad-Server/{get_local_version()}",
+        "Accept": "application/vnd.github+json",
+        **(headers or {}),
+    }
+    last_err: Exception | None = None
+    for cand in _build_download_candidates(url):
+        try:
+            with _open_url(cand, timeout=timeout, headers=hdrs) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_err = exc
+    raise last_err or RuntimeError(f"请求失败: {url}")
 
 
 def check_latest_release() -> dict:
@@ -191,72 +231,65 @@ def _sha256_file(path: str) -> str:
     return h.hexdigest().lower()
 
 
-def _download_file(url: str, dst: str, progress_cb=None, max_retries: int = 5) -> None:
-    """Resumable HTTP download with Range + exponential backoff retry.
-
-    Preserves the .tmp partial file across transient network failures so retries
-    resume from the last committed byte instead of restarting from 0.
-    """
-    if not str(url).startswith("https://"):
-        raise ValueError(f"拒绝非 HTTPS 下载地址: {url}")
+def _download_file(url: str, dst: str, progress_cb=None, max_retries: int = 4) -> None:
+    """Resumable multi-source HTTP download with mirror prefixes, proxy, and backoff retry."""
+    candidates = _build_download_candidates(url)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     tmp = dst + ".tmp"
     last_err: Exception | None = None
-    for attempt in range(max_retries):
-        existing = os.path.getsize(tmp) if os.path.isfile(tmp) else 0
-        headers = {"User-Agent": f"FramePad-Server/{get_local_version()}"}
-        if existing > 0:
-            headers["Range"] = f"bytes={existing}-"
-        req = urllib.request.Request(url, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=45.0) as resp:
-                status = getattr(resp, "status", 200)
-                if status == 206 and existing > 0:
-                    cr = str(resp.headers.get("Content-Range") or "")
-                    total = 0
+    for cand in candidates:
+        for attempt in range(max_retries):
+            existing = os.path.getsize(tmp) if os.path.isfile(tmp) else 0
+            headers = {"User-Agent": f"FramePad-Server/{get_local_version()}"}
+            if existing > 0:
+                headers["Range"] = f"bytes={existing}-"
+            try:
+                with _open_url(cand, timeout=30.0, headers=headers) as resp:
+                    status = getattr(resp, "status", 200)
+                    if status == 206 and existing > 0:
+                        cr = str(resp.headers.get("Content-Range") or "")
+                        total = 0
+                        if "/" in cr:
+                            tail = cr.rsplit("/", 1)[-1].strip()
+                            if tail.isdigit():
+                                total = int(tail)
+                        mode = "ab"
+                        copied = existing
+                    else:
+                        total = int(resp.headers.get("Content-Length") or 0)
+                        mode = "wb"
+                        copied = 0
+                    with open(tmp, mode) as out:
+                        while True:
+                            chunk = resp.read(32768)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            copied += len(chunk)
+                            if total > 0 and progress_cb:
+                                progress_cb(min(99, int(copied * 100 / total)))
+                    if total > 0 and copied < total:
+                        raise IOError(f"下载提前结束 ({copied}/{total} bytes)")
+                os.replace(tmp, dst)
+                return
+            except urllib.error.HTTPError as exc:
+                if exc.code == 416 and existing > 0:
+                    cr = str(exc.headers.get("Content-Range") or "") if exc.headers else ""
                     if "/" in cr:
                         tail = cr.rsplit("/", 1)[-1].strip()
-                        if tail.isdigit():
-                            total = int(tail)
-                    mode = "ab"
-                    copied = existing
-                else:
-                    total = int(resp.headers.get("Content-Length") or 0)
-                    mode = "wb"
-                    copied = 0
-                with open(tmp, mode) as out:
-                    while True:
-                        chunk = resp.read(32768)
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        copied += len(chunk)
-                        if total > 0 and progress_cb:
-                            progress_cb(min(99, int(copied * 100 / total)))
-                if total > 0 and copied < total:
-                    raise IOError(f"下载提前结束 ({copied}/{total} bytes)")
-            os.replace(tmp, dst)
-            return
-        except urllib.error.HTTPError as exc:
-            if exc.code == 416 and existing > 0:
-                cr = str(exc.headers.get("Content-Range") or "") if exc.headers else ""
-                if "/" in cr:
-                    tail = cr.rsplit("/", 1)[-1].strip()
-                    if tail.isdigit() and existing == int(tail):
-                        os.replace(tmp, dst)
-                        return
-                # Range invalid — restart cleanly next attempt
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-            last_err = exc
-        except Exception as exc:
-            last_err = exc
-        if attempt + 1 < max_retries:
-            delay = min(10.0, 1.5 * (2 ** attempt))
-            time.sleep(delay)
-    raise RuntimeError(f"下载失败（已重试 {max_retries} 次，断点已保留）: {last_err}")
+                        if tail.isdigit() and existing == int(tail):
+                            os.replace(tmp, dst)
+                            return
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                last_err = exc
+            except Exception as exc:
+                last_err = exc
+            if attempt + 1 < max_retries:
+                time.sleep(min(8.0, 1.2 * (2 ** attempt)))
+    raise RuntimeError(f"下载失败（已尝试 {len(candidates)} 个源，断点已保留）: {last_err}")
 
 
 def _is_mirrorable_asset(name: str) -> bool:

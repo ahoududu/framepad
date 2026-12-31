@@ -78,7 +78,23 @@
       <button class="btn primary" id="btnReload">刷新列表</button>
     </div>
   </header>
+  <div id="fleetBox" class="card" style="display:none">
+    <div class="card-head">
+      <div><span class="title">全端版本大盘与灰度运维</span><span id="fleetSrvVer" class="badge ok">服务端 v-</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="btnCanarySel">灰度重启选中玩客云</button>
+        <button class="btn" id="btnCanaryAll">全部玩客云重启浏览器</button>
+      </div>
+    </div>
+    <div id="fleetTable" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px"></div>
+  </div>
   <div id="list"><div class="card">加载中…</div></div>
+</div>
+<div id="shotModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.8);align-items:center;justify-content:center;z-index:50" onclick="this.style.display='none'">
+  <div class="card" style="max-width:92vw;max-height:90vh;margin:0" onclick="event.stopPropagation()">
+    <div class="card-head"><span class="title" id="shotTitle">远程截图预览</span><button class="btn" onclick="document.getElementById('shotModal').style.display='none'">关闭</button></div>
+    <img id="shotImg" style="max-width:85vw;max-height:72vh;border-radius:8px;background:#000" alt="Kiosk Screenshot"/>
+  </div>
 </div>
 <div id="toast"></div>
 <script>
@@ -106,6 +122,75 @@
     toast(`已下发到 ${client}（版本 v${d.desired.version}），玩客云约 5 秒内生效`);
     await load();
   }
+
+  async function sendCmd(client, cmd, label) {
+    const r = await fetch(BASE + '/display/clients/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client, cmd }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || '下发失败');
+    toast(`已向 ${client} 下发「${label || cmd}」（约 5 秒内执行）`);
+    if (cmd === 'capture_screenshot') {
+      setTimeout(() => {
+        document.getElementById('shotTitle').textContent = `${client} · 远程截图预览`;
+        document.getElementById('shotImg').src = `${BASE}/display/clients/screenshot?client=${encodeURIComponent(client)}&t=${Date.now()}`;
+        document.getElementById('shotModal').style.display = 'flex';
+      }, 6500);
+    }
+  }
+
+  async function loadFleet() {
+    try {
+      const admBase = location.pathname.startsWith('/framepad-photos') ? '/framepad-admin' : '';
+      const r = await fetch(admBase + '/api/fleet/overview', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (!d.ok) return;
+      document.getElementById('fleetBox').style.display = 'block';
+      document.getElementById('fleetSrvVer').textContent = `服务端 v${d.server_version}`;
+      document.getElementById('fleetTable').innerHTML = (d.fleet || []).map(x => {
+        const kindLabel = x.kind === 'android' ? 'Android 平板' : (x.kind === 'pc-agent' ? 'Win PC Agent' : '玩客云 Kiosk');
+        const verTag = x.version && x.version !== '-' && x.version !== 'agent' ? `v${x.version}` : (x.version || '-');
+        const chk = x.kind === 'kiosk' ? `<input type="checkbox" class="canary-chk" value="${esc(x.id)}" style="margin-right:6px" />` : '';
+        return `
+        <div class="kv-item">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <label style="display:flex;align-items:center;cursor:${x.kind==='kiosk'?'pointer':'default'}">${chk}<strong>${esc(x.name || x.id)}</strong></label>
+            <span class="badge ${x.online ? 'ok' : 'warn'}">${x.online ? '在线' : '离线'}</span>
+          </div>
+          <div class="k" style="margin-top:4px">${kindLabel} · ${esc(x.room || '未设房间')} · ${esc(verTag)}${x.ip ? ' · ' + esc(x.ip) : ''}</div>
+        </div>`;
+      }).join('') || '<div class="sub">暂无纳管设备</div>';
+    } catch {}
+  }
+
+  document.getElementById('btnCanarySel').onclick = async () => {
+    const targets = [...document.querySelectorAll('.canary-chk:checked')].map(el => el.value);
+    if (!targets.length) { toast('请先勾选至少一台玩客云进行灰度下发'); return; }
+    try {
+      const admBase = location.pathname.startsWith('/framepad-photos') ? '/framepad-admin' : '';
+      const r = await fetch(admBase + '/api/fleet/rollout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets, action: 'restart_kiosk' }),
+      });
+      const d = await r.json();
+      toast(d.ok ? `已灰度下发到 ${(d.queued || []).join(', ')}` : (d.error || '失败'));
+    } catch (e) { toast(e.message); }
+  };
+
+  document.getElementById('btnCanaryAll').onclick = async () => {
+    try {
+      const admBase = location.pathname.startsWith('/framepad-photos') ? '/framepad-admin' : '';
+      const r = await fetch(admBase + '/api/fleet/rollout', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restart_kiosk' }),
+      });
+      const d = await r.json();
+      toast(d.ok ? `已下发到 ${(d.queued || []).length} 台玩客云` : (d.error || '失败'));
+    } catch (e) { toast(e.message); }
+  };
 
   function renderClient(c) {
     const rep = c.reported || {};
@@ -141,6 +226,7 @@
             <span class="title">${esc(c.client)}</span>
             <span class="badge ${online ? 'ok' : 'warn'}">${online ? '在线' : (age != null ? age + 's 前上报' : '未上报')}</span>
             <span class="badge">${esc(des.mode === 'full' ? '完整版' : '精简版')}</span>
+            ${rep.agent_version ? `<span class="badge">Agent v${esc(rep.agent_version)}</span>` : ''}
           </div>
           <div style="font-size:12.5px;color:#94a3b8">${esc(rep.soc || '')} ${rep.temp_c != null ? `· ${rep.temp_c}°C` : ''} ${rep.mem_used_mb != null ? `· 内存 ${rep.mem_used_mb}/${rep.mem_total_mb}MB` : ''}</div>
         </div>
@@ -156,6 +242,16 @@
           <label><input type="checkbox" class="opt-corr" data-client="${esc(c.client)}" ${des.auto_correct ? 'checked' : ''} /> 启用软件比例纠偏</label>
           <label><input type="checkbox" class="opt-gpu" data-client="${esc(c.client)}" ${des.use_gpu ? 'checked' : ''} /> 硬件加速 (glamor)</label>
           <label><input type="checkbox" class="opt-dual" data-client="${esc(c.client)}" ${des.dual ? 'checked' : ''} /> 竖图双拼</label>
+          <label>场景模板
+            <select class="opt-scene" data-client="${esc(c.client)}">
+              <option value="" ${!des.scene_preset ? 'selected' : ''}>自定义</option>
+              <option value="entrance" ${des.scene_preset === 'entrance' ? 'selected' : ''}>玄关 · 精简天气日历</option>
+              <option value="living" ${des.scene_preset === 'living' ? 'selected' : ''}>客厅 · 全功能看板</option>
+              <option value="kids" ${des.scene_preset === 'kids' ? 'selected' : ''}>儿童房 · 纯成长相册</option>
+            </select>
+          </label>
+          <label>房间 <input type="text" class="opt-room" value="${esc(des.room || '')}" placeholder="如：客厅" style="width:84px" /></label>
+          <label>定时亮屏 <input type="text" class="opt-sched" value="${esc(des.screen_schedule || '')}" placeholder="07:00-23:00" style="width:104px" /></label>
           <label>页面
             <select class="opt-mode" data-client="${esc(c.client)}">
               <option value="lite" ${des.mode === 'lite' ? 'selected' : ''}>精简版 (/lite/)</option>
@@ -171,11 +267,20 @@
           <label>间隔(s) <input type="number" class="opt-int" data-client="${esc(c.client)}" min="4" max="3600" value="${des.interval || 18}" style="width:72px" /></label>
           <button class="btn opt-save" data-client="${esc(c.client)}">保存选项</button>
         </div>
+        <div class="opts" style="margin-top:8px">
+          <strong style="font-size:12.5px;color:#94a3b8">远程运维：</strong>
+          <button class="btn" data-cmd="capture_screenshot" data-client="${esc(c.client)}">📸 截图预览</button>
+          <button class="btn" data-cmd="restart_kiosk" data-client="${esc(c.client)}">🔄 重启浏览器</button>
+          <button class="btn" data-cmd="screen_on" data-client="${esc(c.client)}">☀ 开屏</button>
+          <button class="btn" data-cmd="screen_off" data-client="${esc(c.client)}">🌙 关屏</button>
+          <button class="btn" data-cmd="reboot_device" data-client="${esc(c.client)}" style="color:#fca5a5">⏻ 重启设备</button>
+        </div>
         <div class="url-box">${esc(fullUrl)}</div>
       </div>`;
   }
 
   async function load() {
+    loadFleet();
     try {
       const r = await fetch(BASE + '/display/clients', { cache: 'no-store' });
       const d = await r.json();
@@ -188,6 +293,12 @@
       box.querySelectorAll('button[data-res]').forEach(btn => {
         btn.onclick = () => applyCfg(btn.dataset.client, { resolution: btn.dataset.res, rate: Number(btn.dataset.rate) }).catch(e => toast(e.message));
       });
+      box.querySelectorAll('button[data-cmd]').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.dataset.cmd === 'reboot_device' && !confirm(`确认重启 ${btn.dataset.client}？`)) return;
+          sendCmd(btn.dataset.client, btn.dataset.cmd, btn.textContent.trim()).catch(e => toast(e.message));
+        };
+      });
       box.querySelectorAll('.opt-save').forEach(btn => {
         btn.onclick = () => {
           const cid = btn.dataset.client;
@@ -196,6 +307,9 @@
             auto_correct: card.querySelector('.opt-corr').checked,
             use_gpu: card.querySelector('.opt-gpu').checked,
             dual: card.querySelector('.opt-dual').checked,
+            scene_preset: card.querySelector('.opt-scene').value,
+            room: card.querySelector('.opt-room').value.trim(),
+            screen_schedule: card.querySelector('.opt-sched').value.trim(),
             mode: card.querySelector('.opt-mode').value,
             fit: card.querySelector('.opt-fit').value,
             interval: Number(card.querySelector('.opt-int').value) || 18,

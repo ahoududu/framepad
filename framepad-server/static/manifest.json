@@ -1,0 +1,11 @@
+{
+  "name": "FramePad 家庭看板",
+  "short_name": "FramePad",
+  "description": "家庭相册、天气、日历、全屋智能与运维看板",
+  "start_url": "./display/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": []
+}

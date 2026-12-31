@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <meta name="theme-color" content="#050608" />
+<link rel="manifest" href="manifest.json" />
 <title>FramePad Lite · 照片 / 日历 / 天气</title>
 <style>
   :root {
@@ -909,6 +910,32 @@
   setInterval(refreshWeather, 5 * 60 * 1000);
   setInterval(syncServerDisplayConfig, 15000);
   setInterval(pollPin, 30000);
+
+  // Featherweight memory card & active alert pill (no heavy JS/DOM overhead for OneCloud)
+  const _liteApi = p => (location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '') + p;
+  const _liteChip = document.createElement('div');
+  _liteChip.style.cssText = 'position:fixed;top:14px;left:18px;z-index:7;display:none;max-width:60%;padding:5px 12px;border-radius:999px;background:rgba(15,23,42,.78);border:1px solid rgba(93,169,255,.38);color:#e2e8f0;font-size:12.5px;pointer-events:none';
+  document.body.appendChild(_liteChip);
+  async function _pollLiteExtras() {
+    try {
+      const a = await (await fetch(_liteApi('/display/hub/alerts'), { cache: 'no-store' })).json();
+      if (a && a.ok && a.alerts && a.alerts.length) {
+        _liteChip.style.display = 'block';
+        _liteChip.style.borderColor = 'rgba(251,113,133,.55)';
+        _liteChip.textContent = `⚠ ${a.alerts[0].title} · ${a.alerts[0].message}`;
+        return;
+      }
+      const m = await (await fetch(_liteApi('/display/hub/memories'), { cache: 'no-store' })).json();
+      if (m && m.ok && m.cards && m.cards.length) {
+        const c = m.cards[0];
+        _liteChip.style.display = 'block';
+        _liteChip.style.borderColor = 'rgba(93,169,255,.38)';
+        _liteChip.textContent = `✨ ${c.title} · ${c.subtitle}`;
+      }
+    } catch {}
+  }
+  _pollLiteExtras();
+  setInterval(_pollLiteExtras, 60000);
 })();
 </script>
 </body>
