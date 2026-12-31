@@ -609,8 +609,8 @@
               <strong style="font-size:13px">${esc(cl.label)}</strong>
               <span class="hint">${cl.photo_count || cl.count} 张</span>
               <div style="display:flex;gap:4px">
-                <button class="mbtn" style="padding:2px 6px;font-size:10.5px" onclick="fpRenameFace('${esc(cl.id)}','${esc(cl.label)}')">改名</button>
-                <button class="mbtn pri" style="padding:2px 6px;font-size:10.5px" onclick="fpFilterByPerson('${esc(cl.label)}','${encodeURIComponent(JSON.stringify(cl.rels || []))}')">轮播</button>
+                <button class="mbtn" style="padding:2px 6px;font-size:10.5px" data-fid="${esc(cl.id)}" data-flbl="${esc(cl.label)}" onclick="fpRenameFace(this.dataset.fid,this.dataset.flbl)">改名</button>
+                <button class="mbtn pri" style="padding:2px 6px;font-size:10.5px" data-flbl="${esc(cl.label)}" data-frels="${esc(JSON.stringify(cl.rels || []))}" onclick="fpFilterByPerson(this.dataset.flbl,encodeURIComponent(this.dataset.frels))">轮播</button>
               </div>
             </div>`).join('') || '<div class="hint">点击「扫描下一批 80 张」开始真实人脸检测与聚类。</div>'}
           </div>

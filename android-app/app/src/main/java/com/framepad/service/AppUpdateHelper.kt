@@ -60,15 +60,17 @@ object AppUpdateHelper {
         val portPart = if (u.port > 0) ":${u.port}" else ""
         val origin = "$scheme://$host$portPart"
         val path = (u.path ?: "").trimEnd('/')
+        val isPrivateHost = host.startsWith("10.") || host.startsWith("192.168.") || host == "localhost" || host == "127.0.0.1"
+        val allow61209 = isPrivateHost || scheme.equals("http", ignoreCase = true)
         when {
           path.endsWith("/framepad-admin") -> {
             out.add("$origin/framepad-photos/updates/latest")
-            out.add("$scheme://$host:61209/updates/latest")
+            if (allow61209) out.add("http://$host:61209/updates/latest")
             out.add("$origin/updates/latest")
           }
           path.endsWith("/framepad-photos") -> {
             out.add("$origin/framepad-photos/updates/latest")
-            out.add("$scheme://$host:61209/updates/latest")
+            if (allow61209) out.add("http://$host:61209/updates/latest")
           }
           path.endsWith("/updates/latest") -> out.add(clean)
           else -> {
@@ -76,7 +78,7 @@ object AppUpdateHelper {
               out.add("$origin$path/updates/latest")
             }
             out.add("$origin/updates/latest")
-            if (u.port <= 0) out.add("$scheme://$host:61209/updates/latest")
+            if (u.port <= 0 && allow61209) out.add("http://$host:61209/updates/latest")
           }
         }
       }

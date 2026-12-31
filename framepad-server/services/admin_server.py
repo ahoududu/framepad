@@ -513,6 +513,7 @@ location {web_prefix}/updates/ {{
 }}
 
 location {web_prefix}/upload {{
+    client_max_body_size 32M;
     proxy_pass http://127.0.0.1:61210/upload;
     proxy_set_header Host $http_host;
 }}
@@ -808,6 +809,7 @@ location /framepad-admin/ {{
     }}
 
     location /upload/ {{
+        client_max_body_size 32M;
         proxy_pass http://127.0.0.1:61210/upload/;
         proxy_set_header Host $http_host;
     }}
@@ -1855,18 +1857,26 @@ class AdminHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 targets = body.get("targets") or []
                 action = str(body.get("action") or "restart_kiosk")
-                cpath = os.path.join(CACHE_DIR, "display_clients.json")
+                if not targets:
+                    cpath = os.path.join(CACHE_DIR, "display_clients.json")
+                    if os.path.isfile(cpath):
+                        dc = json.load(open(cpath, "r", encoding="utf-8")) or {}
+                        targets = list(dc.keys())
                 queued = []
-                if os.path.isfile(cpath):
-                    dc = json.load(open(cpath, "r", encoding="utf-8")) or {}
-                    for cid in (targets if targets else list(dc.keys())):
-                        if cid in dc:
-                            q = list((dc[cid] or {}).get("pending_commands") or [])[-9:]
-                            q.append({"id": str(int(time.time() * 1000)), "cmd": action, "at": int(time.time())})
-                            dc[cid]["pending_commands"] = q
-                            queued.append(cid)
-                    with open(cpath, "w", encoding="utf-8") as f:
-                        json.dump(dc, f, ensure_ascii=False, indent=2)
+                for cid in targets:
+                    req = urllib.request.Request(
+                        "http://127.0.0.1:61210/display/clients/command",
+                        data=json.dumps({"client": cid, "cmd": action}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=3.0) as r:
+                            res = json.loads(r.read().decode("utf-8"))
+                            if res.get("ok"):
+                                queued.append(cid)
+                    except Exception:
+                        pass
                 self._send_json({"ok": True, "queued": queued, "action": action})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)

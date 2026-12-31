@@ -304,7 +304,13 @@ class ServerSyncClient(
     var lastErr: Throwable? = null
     for (base in cands) {
       val attempt = runCatching {
-        val payload = """{"android_rules":${localApplianceRulesJson.ifBlank { "[]" }}}"""
+        val localArr = runCatching {
+          json.parseToJsonElement(localApplianceRulesJson.ifBlank { "[]" }) as? kotlinx.serialization.json.JsonArray
+        }.getOrNull() ?: kotlinx.serialization.json.JsonArray(emptyList())
+        val payloadObj = kotlinx.serialization.json.buildJsonObject {
+          put("android_rules", localArr)
+        }
+        val payload = payloadObj.toString()
         val req = Request.Builder()
           .url("$base/display/hub/rules/sync")
           .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -314,9 +320,24 @@ class ServerSyncClient(
           if (!resp.isSuccessful) error("HTTP ${resp.code}")
           val root = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject
             ?: error("返回格式无效")
-          val arr = root["android_rules"]?.toString() ?: "[]"
+          val remoteArr = root["android_rules"] as? kotlinx.serialization.json.JsonArray
+            ?: kotlinx.serialization.json.JsonArray(emptyList())
+          // Merge by id: keep ALL local rule fields intact, only append unseen remote rules
+          val mergedMap = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
+          localArr.forEach { el ->
+            val id = (el as? kotlinx.serialization.json.JsonObject)?.get("id")?.let {
+              (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+            }
+            if (!id.isNullOrBlank()) mergedMap[id] = el
+          }
+          remoteArr.forEach { el ->
+            val id = (el as? kotlinx.serialization.json.JsonObject)?.get("id")?.let {
+              (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+            }
+            if (!id.isNullOrBlank() && id !in mergedMap) mergedMap[id] = el
+          }
           val merged = root["merged_from_android"]?.toString()?.toIntOrNull() ?: 0
-          arr to merged
+          kotlinx.serialization.json.JsonArray(mergedMap.values.toList()).toString() to merged
         }
       }
       if (attempt.isSuccess) return@withContext attempt

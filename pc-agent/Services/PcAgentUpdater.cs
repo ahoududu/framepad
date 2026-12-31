@@ -331,6 +331,7 @@ public static class PcAgentUpdater
             channels.Add((release.FallbackAssetUrl, release.FallbackChecksumsUrl));
 
         string? usedSumsUrl = null;
+        string? usedTmpPath = null;
         Exception? lastErr = null;
         for (var i = 0; i < channels.Count; i++)
         {
@@ -347,6 +348,7 @@ public static class PcAgentUpdater
                 if (File.Exists(pkgPath)) File.Delete(pkgPath);
                 File.Move(tmpPath, pkgPath);
                 usedSumsUrl = sumsUrl;
+                usedTmpPath = tmpPath;
                 break;
             }
             catch (Exception ex)
@@ -359,19 +361,31 @@ public static class PcAgentUpdater
         if (usedSumsUrl == null)
             throw lastErr ?? new InvalidOperationException("全部更新渠道均下载失败（断点已保留）");
 
-        // Strict fail-closed SHA256 verification
-        var sumsText = await Http.GetStringAsync(usedSumsUrl, ct);
+        // Strict fail-closed SHA256 verification (try fallback checksums URL if primary fetch fails)
+        string? sumsText = null;
+        var sumCands = new List<string> { usedSumsUrl };
+        if (!string.IsNullOrWhiteSpace(release.FallbackChecksumsUrl) && release.FallbackChecksumsUrl != usedSumsUrl && IsAllowedDownloadUrl(release.FallbackChecksumsUrl))
+            sumCands.Add(release.FallbackChecksumsUrl);
+        foreach (var su in sumCands)
+        {
+            try { sumsText = await Http.GetStringAsync(su, ct); break; }
+            catch (Exception ex) { lastErr = ex; }
+        }
+        if (string.IsNullOrWhiteSpace(sumsText))
+            throw lastErr ?? new InvalidOperationException("无法获取 SHA256SUMS.txt 校验清单");
         var expected = ParseExpectedSha256(sumsText, release.AssetName);
         if (string.IsNullOrEmpty(expected))
         {
             try { File.Delete(pkgPath); } catch { }
+            if (usedTmpPath != null) try { File.Delete(usedTmpPath); } catch { }
             throw new InvalidOperationException($"SHA256SUMS.txt 中未找到 {release.AssetName} 的校验值");
         }
         var actual = ComputeSha256Hex(pkgPath);
         if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
         {
             try { File.Delete(pkgPath); } catch { }
-            throw new InvalidOperationException($"SHA256 校验失败（期望 {expected[..12]} / 实际 {actual[..12]}）");
+            if (usedTmpPath != null) try { File.Delete(usedTmpPath); } catch { }
+            throw new InvalidOperationException($"SHA256 校验失败（期望 {expected[..12]} / 实际 {actual[..12]}），已清理损坏文件");
         }
 
         if (release.IsZip)

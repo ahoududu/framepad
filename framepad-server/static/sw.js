@@ -1,4 +1,10 @@
-const FP_CACHE = 'framepad-shell-v1';
+const FP_CACHE = 'framepad-shell-v2';
+const SKIP_PREFIXES = [
+  '/display/hub/', '/display/config', '/display/weather', '/display/clients',
+  '/display/targets', '/display/security/', '/display/status',
+  '/lite/config', '/lite/weather',
+  '/updates/', '/api/', '/feed', '/timeline', '/thumb/', '/meta', '/stories', '/cities', '/bgm', '/state', '/upload',
+];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(FP_CACHE).then(c => c.addAll(['./manifest.json']).catch(() => {})));
@@ -10,10 +16,10 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const u = new URL(e.request.url);
-  if (u.pathname.includes('/display/hub/') || u.pathname.includes('/updates/') || u.pathname.includes('/api/')) return;
+  if (SKIP_PREFIXES.some(p => u.pathname.includes(p))) return;
   e.respondWith(
     fetch(e.request).then(resp => {
-      if (resp.ok && (u.pathname.endsWith('.html') || u.pathname.endsWith('.js') || u.pathname.endsWith('.json'))) {
+      if (resp.ok && (u.pathname.endsWith('.html') || u.pathname.endsWith('.js') || u.pathname.endsWith('manifest.json'))) {
         const clone = resp.clone();
         caches.open(FP_CACHE).then(c => c.put(e.request, clone)).catch(() => {});
       }

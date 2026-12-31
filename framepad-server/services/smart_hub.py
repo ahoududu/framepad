@@ -347,11 +347,13 @@ def get_energy_report(energy_now: dict | None = None) -> dict:
     ]
     peak_hour = max(hourly, key=lambda x: x["avg_w"]) if rows else {"hour": 0, "avg_w": 0.0}
 
-    # Standby vampire ranking (always-on low-power devices)
+    # Standby vampire ranking (always-on low-power devices; filter out spiky high-load appliances)
     vampires = []
     for info in standby_acc.values():
-        avg = info["sum_w"] / max(1, info["cnt"])
-        if 0.5 <= avg <= 60.0:
+        cnt = max(1, info["cnt"])
+        avg = info["sum_w"] / cnt
+        low_ratio = info["low_cnt"] / cnt
+        if 0.5 <= avg <= 45.0 and info["max_w"] <= 200.0 and low_ratio >= 0.5:
             vampires.append({
                 "name": info["name"],
                 "avg_w": round(avg, 1),
@@ -522,17 +524,19 @@ def save_auto_rule(body: dict) -> dict:
     now = int(time.time())
     with _DB_LOCK:
         c = _conn()
+        old = c.execute("SELECT last_fired_at FROM auto_rules WHERE id = ?", (rid,)).fetchone()
+        prev_fired = int(old[0]) if old else 0
         c.execute(
             """INSERT OR REPLACE INTO auto_rules
                (id, name, enabled, trigger_kind, entity_id, threshold, action_kind, action_target, action_text, cooldown_min, last_fired_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 rid, name, 1 if body.get("enabled", True) else 0, tk,
                 str(body.get("entity_id") or "").strip()[:120],
                 float(body.get("threshold") or 0), ak,
                 str(body.get("action_target") or "").strip()[:120],
                 str(body.get("action_text") or "").strip()[:200],
-                max(1, min(1440, int(body.get("cooldown_min") or 30))), now,
+                max(1, min(1440, int(body.get("cooldown_min") or 30))), prev_fired, now,
             ),
         )
         c.commit()
@@ -575,6 +579,18 @@ def evaluate_auto_rules(haos: dict | None, energy: dict | None, weather: dict | 
             hit = float(weather["indoor_temp"]) < th
         elif tk == "aqi_above" and weather and weather.get("aqi") is not None:
             hit = float(weather["aqi"]) > th
+        elif tk == "state_is" and haos and eid:
+            all_ents = [
+                *(haos.get("lights") or []),
+                *(haos.get("switches") or []),
+                *(haos.get("climates") or []),
+                *(haos.get("fans") or []),
+            ]
+            match_ent = next((x for x in all_ents if x.get("entity_id") == eid), None)
+            if match_ent:
+                cur_st = str(match_ent.get("state") or "").lower()
+                want_st = str(r.get("action_text") if th == -1 else ("on" if th >= 1 else "off")).lower()
+                hit = (cur_st == want_st) or (str(r.get("trigger_value") or "").lower() == cur_st if r.get("trigger_value") else False)
         elif tk == "time_daily":
             hh = int(th) // 100
             mm = int(th) % 100
@@ -627,8 +643,13 @@ def get_utility_bill_forecast(energy: dict | None = None, haos: dict | None = No
     month_cost = float(en.get("est_month_cost") or sg.get("month_cost") or 0)
     if not month_cost and month_kwh:
         month_cost = round(month_kwh * 0.5283, 2)
-    proj_kwh = round(month_kwh * dim / dom, 1) if month_kwh else 0.0
-    proj_cost = round(month_cost * dim / dom, 2) if month_cost else 0.0
+    # Guard against un-reset previous-month reading on the 1st/2nd of the month (e.g. Jan 1 still showing Dec's 560 kWh)
+    if dom <= 2 and month_kwh > 150:
+        proj_kwh = round(month_kwh, 1)
+        proj_cost = round(month_cost, 2)
+    else:
+        proj_kwh = round(month_kwh * dim / dom, 1) if month_kwh else 0.0
+        proj_cost = round(month_cost * dim / dom, 2) if month_cost else 0.0
     ht = ((haos or {}).get("details") or {}).get("heater") or {}
     return {
         "ok": True,
@@ -1171,3 +1192,31 @@ def start_daily_backup_daemon() -> None:
             time.sleep(3600)
 
     threading.Thread(target=_loop, daemon=True, name="fp-daily-backup").start()
+
+
+_ALERT_DAEMON_STARTED = False
+
+
+def start_alert_daemon() -> None:
+    """Periodic 45s background loop so time_daily and proactive alerts fire even with no browser open."""
+    global _ALERT_DAEMON_STARTED
+    if _ALERT_DAEMON_STARTED:
+        return
+    _ALERT_DAEMON_STARTED = True
+
+    def _loop() -> None:
+        while True:
+            try:
+                from services import display_hub as dh
+                run_alert_checks(
+                    dh.get_haos_overview(),
+                    dh.get_energy_summary(),
+                    dh.get_pve_status(),
+                    dh.get_nas_details(),
+                    dh.get_weather_full(),
+                )
+            except Exception:
+                pass
+            time.sleep(45)
+
+    threading.Thread(target=_loop, daemon=True, name="fp-alert-loop").start()

@@ -673,9 +673,14 @@ def _run_face_clustering(limit: int = 120, sim_threshold: float | None = None) -
                         ir,
                     )
                 for cl in clusters:
+                    # Preserve user-assigned labels when updating existing clusters
                     c.execute(
-                        "INSERT OR REPLACE INTO face_clusters (id, label, centroid_json, cover_file, count, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        "INSERT OR IGNORE INTO face_clusters (id, label, centroid_json, cover_file, count, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                         (cl["id"], cl["label"], json.dumps(cl["centroid"]), cl["cover_file"], cl["count"], now),
+                    )
+                    c.execute(
+                        "UPDATE face_clusters SET centroid_json = ?, cover_file = CASE WHEN cover_file = '' THEN ? ELSE cover_file END, count = ?, updated_at = ? WHERE id = ?",
+                        (json.dumps(cl["centroid"]), cl["cover_file"], cl["count"], now, cl["id"]),
                     )
                 c.commit()
                 c.close()

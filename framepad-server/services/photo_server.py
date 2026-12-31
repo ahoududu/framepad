@@ -1997,6 +1997,29 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "items": merged_objs,
         }
 
+    def _is_lan_ip(self, ip_s: str) -> bool:
+        s = str(ip_s or "").strip()
+        return s.startswith(("10.", "192.168.", "127.", "::1", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31."))
+
+    def _check_display_auth(self, qs: dict) -> bool:
+        sec_cfg = (ensure_config().get("security") or {})
+        pin = str(sec_cfg.get("display_pin") or "").strip()
+        tok = str(sec_cfg.get("guest_token") or "").strip()
+        if not pin and not tok:
+            return True
+        remote_ip = str(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",", 1)[0].strip()
+        if sec_cfg.get("lan_bypass", True) and self._is_lan_ip(remote_ip):
+            return True
+        q_tok = (qs.get("token", [""])[0] or "").strip()
+        hdr_pin = str(self.headers.get("X-FramePad-Pin") or "").strip()
+        ck = str(self.headers.get("Cookie") or "")
+        if tok and q_tok == tok:
+            return True
+        if pin and hdr_pin == pin:
+            return True
+        expect_ck = hashlib.sha256((pin or tok).encode("utf-8")).hexdigest()[:24]
+        return f"fp_auth={expect_ck}" in ck
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -2137,6 +2160,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             self.send_response(404); self.end_headers(); return
 
         if path in ("/display/targets", f"{web_prefix}/display/targets"):
+            if not self._check_display_auth(qs):
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+                return
             targets = [{"id": "all", "label": "全屋所有屏幕", "kind": "all"}]
             rooms_seen: set[str] = set()
             devs_out: list[dict] = []
@@ -2178,6 +2204,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/display/hub/qr.svg", f"{web_prefix}/display/hub/qr.svg"):
+            if not self._check_display_auth(qs):
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+                return
             data_txt = (qs.get("data", [""])[0] or "").strip()[:300]
             if not data_txt:
                 self._send_json({"ok": False, "error": "missing data"}, status=400, cache_sec=0)
@@ -2223,32 +2252,6 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             "/display/security/status", f"{web_prefix}/display/security/status",
             "/display/clients/screenshot", f"{web_prefix}/display/clients/screenshot",
         ):
-            def _is_lan_ip(ip_s: str) -> bool:
-                s = str(ip_s or "").strip()
-                return s.startswith(("10.", "192.168.", "127.", "::1", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.30.", "172.31."))
-
-            def _auth_ok() -> bool:
-                sec_cfg = (ensure_config().get("security") or {})
-                pin = str(sec_cfg.get("display_pin") or "").strip()
-                tok = str(sec_cfg.get("guest_token") or "").strip()
-                if not pin and not tok:
-                    return True
-                remote_ip = str(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",", 1)[0].strip()
-                if sec_cfg.get("lan_bypass", True) and _is_lan_ip(remote_ip):
-                    return True
-                q_tok = (qs.get("token", [""])[0] or "").strip()
-                hdr_pin = str(self.headers.get("X-FramePad-Pin") or "").strip()
-                ck = str(self.headers.get("Cookie") or "")
-                if tok and q_tok == tok:
-                    return True
-                if pin and hdr_pin == pin:
-                    return True
-                import hashlib as _hl
-                expect_ck = _hl.sha256((pin or tok).encode("utf-8")).hexdigest()[:24]
-                if f"fp_auth={expect_ck}" in ck:
-                    return True
-                return False
-
             if path.endswith("/security/status"):
                 sec_cfg = (ensure_config().get("security") or {})
                 remote_ip = str(self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",", 1)[0].strip()
@@ -2257,11 +2260,11 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     "pin_required": bool(str(sec_cfg.get("display_pin") or "").strip()),
                     "guest_token_required": bool(str(sec_cfg.get("guest_token") or "").strip()),
                     "lan_bypass": bool(sec_cfg.get("lan_bypass", True)),
-                    "is_lan": _is_lan_ip(remote_ip),
-                    "authorized": _auth_ok(),
+                    "is_lan": self._is_lan_ip(remote_ip),
+                    "authorized": self._check_display_auth(qs),
                 }, cache_sec=0)
                 return
-            if not _auth_ok():
+            if not self._check_display_auth(qs):
                 self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
                 return
             if path.endswith("/clients/screenshot"):
@@ -2279,6 +2282,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 return
             from services import smart_hub as _sh, photo_ai_curator as _ac
             _sh.start_daily_backup_daemon()
+            _sh.start_alert_daemon()
             _ac.start_nightly_curator_daemon()
             if path.endswith("/curator/faces/crop"):
                 cid = (qs.get("id", [""])[0] or "").strip()
@@ -2547,6 +2551,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/display/clients", f"{web_prefix}/display/clients"):
+            if not self._check_display_auth(qs):
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+                return
             store = _load_display_clients()
             clients_out = [_build_client_view(cid, ent) for cid, ent in sorted(store.items())]
             self._send_json({"ok": True, "clients": clients_out}, cache_sec=0)
@@ -2604,6 +2611,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             thumb_rel = path[len(f"{web_prefix}/thumb/"):]
 
         if thumb_rel is not None:
+            if not self._check_display_auth(qs):
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+                return
             res = get_or_build_thumb(thumb_rel, pcfg)
             if res is None:
                 self.send_response(404)
@@ -2766,6 +2776,9 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/feed", f"{web_prefix}/feed"):
+            if not self._check_display_auth(qs):
+                self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+                return
             feed_obj = self._sample_feed(items, videos, pcfg, qs)
             self._send_json(feed_obj)
             return
@@ -2792,8 +2805,14 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        qs = parse_qs(parsed.query)
         _, _, pcfg = CACHE.get_state()
         web_prefix = "/" + str(pcfg.get("web_prefix", "/framepad-photos")).strip("/")
+
+        # Enforce optional PIN/token auth on all POST endpoints except /display/security/verify
+        if not path.endswith("/security/verify") and not self._check_display_auth(qs):
+            self._send_json({"ok": False, "error": "unauthorized"}, status=401, cache_sec=0)
+            return
 
         if path in (
             "/display/hub/haos/call", f"{web_prefix}/display/hub/haos/call",
@@ -3011,7 +3030,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                 elif path.endswith("/curator/faces/reset"):
                     self._send_json(_ac.reset_face_clusters())
                 elif path.endswith("/curator/config"):
-                    from config.shared_config import save_config_unlocked, CONFIG_PATH
+                    from config.shared_config import save_config
                     cfg_all = ensure_config()
                     ai_c = dict(cfg_all.get("ai") or {})
                     for k in ("opencv_enabled", "use_hw_accel", "vaapi_transcode"):
@@ -3020,7 +3039,7 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                     if "sface_threshold" in body:
                         ai_c["sface_threshold"] = max(0.20, min(0.75, float(body["sface_threshold"] or 0.363)))
                     cfg_all["ai"] = ai_c
-                    save_config_unlocked(cfg_all)
+                    save_config(cfg_all)
                     self._send_json(_ac.get_ai_hw_status())
                 elif path.endswith("/alerts/dismiss"):
                     self._send_json(_sh.dismiss_alert(str(body.get("id") or "all")))
@@ -3072,10 +3091,20 @@ class PhotoIndexHandler(BaseHTTPRequestHandler):
                             cap = str(cur[3]) if cur else ""
                             if "favorite" in body:
                                 is_fav = 1 if body["favorite"] else 0
+                            elif action == "favorite":
+                                is_fav = 1
+                            elif action == "unfavorite":
+                                is_fav = 0
                             if "hidden" in body:
                                 is_hid = 1 if body["hidden"] else 0
+                            elif action == "hide":
+                                is_hid = 1
+                            elif action == "unhide":
+                                is_hid = 0
                             if "allow_scenic" in body:
                                 allow_s = 1 if body["allow_scenic"] else 0
+                            elif action == "allow_scenic":
+                                allow_s = 1
                             if "caption" in body:
                                 cap = str(body["caption"] or "").strip()[:160]
                             conn.execute(

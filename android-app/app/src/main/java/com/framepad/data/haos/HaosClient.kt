@@ -1342,11 +1342,11 @@ class HaosClient(
     if (now - prev < 20 * 60 * 1000L) return
     hourlyFallbackLastFetch[weatherEntityId] = now
     val cands = linkedSetOf<String>()
-    deriveServerWeatherUrl(activeCfg)?.let { cands.add(it) }
-    // Also probe local LAN server 10.1.1.31 when on same private network
+    // Prefer LAN FramePad server 10.1.1.31 directly instead of timing out on HAOS host:61209
     if (activeCfg.baseUrl.contains("10.1.1.")) {
       cands.add("http://10.1.1.31:61209/display/weather")
     }
+    deriveServerWeatherUrl(activeCfg)?.let { cands.add(it) }
     Thread {
       for (url in cands) {
         val parsed = runCatching {

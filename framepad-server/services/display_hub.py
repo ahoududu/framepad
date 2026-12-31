@@ -61,7 +61,7 @@ _ALLOWED_SERVICES = {
     "volume_mute", "volume_set", "media_play_pause", "media_next_track", "media_previous_track",
     "set_value", "select_option", "open_cover", "close_cover", "stop_cover", "create",
 }
-_ALLOWED_PC_CMDS = {"media_play_pause", "media_next", "media_prev", "volume_mute", "volume_set", "lock_screen"}
+_ALLOWED_PC_CMDS = {"media_play_pause", "media_next", "media_prev", "volume_mute", "volume_set", "lock_screen", "update_now"}
 _ENTITY_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 
 
@@ -1306,11 +1306,22 @@ def send_pc_wol() -> dict:
     if len(hex_str) != 12:
         return {"ok": False, "error": "服务端未配置有效的 pcMacAddress"}
     pkt = b"\xff" * 6 + bytes.fromhex(hex_str) * 16
+    targets = ["255.255.255.255"]
+    pc_host = str(cfg.get("pcHost") or "").strip()
+    m_ip = re.match(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$", pc_host)
+    if m_ip:
+        bcast = f"{m_ip.group(1)}.{m_ip.group(2)}.{m_ip.group(3)}.255"
+        if bcast not in targets:
+            targets.append(bcast)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            s.sendto(pkt, ("255.255.255.255", 9))
-        return {"ok": True, "mac": mac_raw}
+            for tgt in targets:
+                try:
+                    s.sendto(pkt, (tgt, 9))
+                except OSError:
+                    pass
+        return {"ok": True, "mac": mac_raw, "targets": targets}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 

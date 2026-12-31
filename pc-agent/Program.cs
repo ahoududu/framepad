@@ -213,7 +213,7 @@ internal sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    private async Task CheckForUpdatesAsync(bool interactive, CancellationToken ct = default)
+    private async Task CheckForUpdatesAsync(bool interactive, CancellationToken ct = default, bool forceApply = false)
     {
         if (_checkingUpdate) return;
         _checkingUpdate = true;
@@ -230,13 +230,13 @@ internal sealed class TrayAppContext : ApplicationContext
                 return;
             }
 
-            if (!interactive && !_updaterSettings.AutoApply)
+            if (!interactive && !forceApply && !_updaterSettings.AutoApply)
             {
                 RunOnUi(() => _trayIcon.ShowBalloonTip(5000, "FramePad PC Agent 有新版本", $"发现新版本 {rel.TagName}（当前 v{PcAgentUpdater.CurrentVersion}），右键托盘点击「检查更新」即可升级。", ToolTipIcon.Info));
                 return;
             }
 
-            var shouldApply = _updaterSettings.AutoApply && !interactive;
+            var shouldApply = forceApply || (_updaterSettings.AutoApply && !interactive);
             if (interactive)
             {
                 var confirmed = false;
@@ -327,7 +327,7 @@ internal sealed class TrayAppContext : ApplicationContext
             case "update_now":
                 if (_instance != null)
                 {
-                    _ = _instance.CheckForUpdatesAsync(interactive: false);
+                    _ = _instance.CheckForUpdatesAsync(interactive: false, forceApply: true);
                 }
                 break;
         }

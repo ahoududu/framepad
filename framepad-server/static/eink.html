@@ -49,20 +49,21 @@
 <script>
 (() => {
   const base = location.pathname.startsWith('/framepad-photos') ? '/framepad-photos' : '';
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const lFull = (() => { try { return new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month:'long', day:'numeric' }); } catch { return null; } })();
   const wk = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
   function tick() {
     const n = new Date();
     document.getElementById('clk').textContent = String(n.getHours()).padStart(2,'0') + ':' + String(n.getMinutes()).padStart(2,'0');
     const lu = lFull ? ('农历 ' + lFull.format(n)) : '';
-    document.getElementById('dt').innerHTML = `${n.getFullYear()}年${n.getMonth()+1}月${n.getDate()}日<br>${wk[n.getDay()]} · ${lu}`;
+    document.getElementById('dt').innerHTML = `${n.getFullYear()}年${n.getMonth()+1}月${n.getDate()}日<br>${wk[n.getDay()]} · ${esc(lu)}`;
   }
   async function refresh() {
     try {
       const w = await (await fetch(base + '/display/weather', { cache:'no-store' })).json();
       if (w && w.ok) {
         document.getElementById('wTemp').textContent = `${Math.round(w.temperature)}°C`;
-        document.getElementById('wMeta').innerHTML = `${w.city||''} · ${w.condition||''} · AQI ${w.aqi??'-'}<br>今日 ${w.temp_low??'-'}°~${w.temp_high??'-'}° · 湿度 ${w.humidity??'-'}%<br>${w.minutely||w.keypoint||''}`;
+        document.getElementById('wMeta').innerHTML = `${esc(w.city||'')} · ${esc(w.condition||'')} · AQI ${esc(w.aqi??'-')}<br>今日 ${esc(w.temp_low??'-')}°~${esc(w.temp_high??'-')}° · 湿度 ${esc(w.humidity??'-')}%<br>${esc(w.minutely||w.keypoint||'')}`;
       }
     } catch {}
     try {
@@ -77,7 +78,7 @@
       const rows = list.map(e => ({ label: e.title, days: Math.round((new Date(e.date + 'T00:00:00') - today) / 86400000) }))
         .filter(x => x.days >= 0).sort((a,b) => a.days - b.days).slice(0, 4);
       document.getElementById('cdList').innerHTML = rows.length
-        ? rows.map(r => `<div class="item"><span>${r.label}</span><strong>${r.days===0?'今天':r.days+' 天'}</strong></div>`).join('')
+        ? rows.map(r => `<div class="item"><span>${esc(r.label)}</span><strong>${r.days===0?'今天':r.days+' 天'}</strong></div>`).join('')
         : '<div class="meta">暂无近期日程，可通过管理台添加。</div>';
     } catch {}
     try {

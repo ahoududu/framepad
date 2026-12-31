@@ -11,7 +11,7 @@ import urllib.request
 
 SERVER_BASE = os.environ.get("FRAMEPAD_SERVER_BASE", "http://10.1.1.31:61209").rstrip("/")
 CLIENT_ID = os.environ.get("FRAMEPAD_CLIENT_ID", "onecloud-1").strip()
-AGENT_VERSION = "0.5.16"
+AGENT_VERSION = "0.5.18"
 XORG_CONF = "/etc/X11/xorg.conf.d/20-framepad-display.conf"
 ENV_FILE = "/etc/framepad-kiosk.env"
 START_SH = "/opt/framepad-kiosk/start-kiosk.sh"
@@ -218,7 +218,7 @@ KIOSK_EXTRA_FLAGS=""
 
     if os.path.isfile(START_SH):
         txt = open(START_SH, "r", encoding="utf-8").read()
-        txt = re.sub(
+        new_txt = re.sub(
             r"# Explicitly select clean.*?fi",
             f"""# Explicitly select clean {res} mode
 if command -v xrandr >/dev/null 2>&1; then
@@ -228,8 +228,12 @@ fi""",
             txt,
             flags=re.S,
         )
-        txt = re.sub(r"--window-size=\d+,\d+", f"--window-size={w},{h}", txt)
-        open(START_SH, "w", encoding="utf-8").write(txt)
+        new_txt = re.sub(r"--window-size=\d+,\d+", f"--window-size={w},{h}", new_txt)
+        tmp_sh = START_SH + ".tmp"
+        with open(tmp_sh, "w", encoding="utf-8") as f:
+            f.write(new_txt)
+        os.chmod(tmp_sh, 0o755)
+        os.replace(tmp_sh, START_SH)
 
     print(f"[agent] applying v{des.get('version')}: {res}, gpu={use_gpu}, url={full_url}", flush=True)
     subprocess.run(["systemctl", "restart", "framepad-kiosk.service"], timeout=20)
@@ -307,8 +311,8 @@ def _self_update_agent() -> None:
         with urllib.request.urlopen(req, timeout=15.0) as r:
             raw = r.read()
             expected = str(r.headers.get("X-FramePad-SHA256") or "").strip().lower()
-        if expected and hashlib.sha256(raw).hexdigest().lower() != expected:
-            print("[agent] self-update SHA256 mismatch, abort", flush=True)
+        if not expected or hashlib.sha256(raw).hexdigest().lower() != expected:
+            print("[agent] self-update missing/mismatched SHA256, abort", flush=True)
             return
         with open(tmp_py, "wb") as f:
             f.write(raw)
@@ -340,7 +344,11 @@ def _handle_remote_command(cmd_obj: dict) -> None:
         subprocess.run(["reboot"], timeout=10)
 
 
+_LAST_SCHED_ON: bool | None = None
+
+
 def _enforce_screen_schedule(sched: str) -> None:
+    global _LAST_SCHED_ON
     m = re.match(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$", str(sched or "").strip())
     if not m:
         return
@@ -349,7 +357,9 @@ def _enforce_screen_schedule(sched: str) -> None:
     lt = time.localtime()
     cur = lt.tm_hour * 60 + lt.tm_min
     is_on = (s_min <= cur < e_min) if s_min < e_min else (cur >= s_min or cur < e_min)
-    _set_screen_power(is_on)
+    if _LAST_SCHED_ON is None or is_on != _LAST_SCHED_ON:
+        _set_screen_power(is_on)
+        _LAST_SCHED_ON = is_on
 
 
 def main() -> None:
