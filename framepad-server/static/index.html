@@ -94,19 +94,48 @@
 </header>
 
 <nav id="tabs">
-  <button class="active" data-tab="overview">总览与服务控制</button>
-  <button data-tab="devices">平板设备与配置下发</button>
-  <button data-tab="webdisplay">网页显示端与调优</button>
-  <button data-tab="floorplan">户型灯光编排</button>
-  <button data-tab="snmp">NAS SNMP 聚合参数</button>
-  <button data-tab="photo">相框照片服务参数</button>
-  <button data-tab="system">本机 Glances 与安全</button>
-  <button data-tab="debug">接口 JSON 与实时日志</button>
+  <button class="active" data-tab="overview">总览</button>
+  <button data-tab="devices">设备下发</button>
+  <button data-tab="webdisplay">网页与调优</button>
+  <button data-tab="floorplan">户型灯光</button>
+  <button data-tab="photo">相册与 AI</button>
+  <button data-tab="snmp">NAS 与监控</button>
+  <button data-tab="alerts">告警与联动</button>
+  <button data-tab="system">安全备份更新</button>
+  <button data-tab="debug">调试与日志</button>
 </nav>
 
 <main>
   <section id="tab-overview">
     <div class="grid" id="svcGrid"></div>
+    <div class="card" style="margin-top:14px">
+      <h3 style="margin-top:0">全端常用入口</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/display/" target="_blank">🖥️ 完整版大屏 /display/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/lite/" target="_blank">🪶 精简版 /lite/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/remote/" target="_blank">📱 手机遥控 /remote/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/studio/" target="_blank">✨ 扩展中心 /studio/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/upload/" target="_blank">📤 手机快传 /upload/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/eink/" target="_blank">📰 墨水屏 /eink/</a>
+        <a class="pill" style="text-decoration:none;color:var(--text)" href="http://10.1.1.31:61209/display/devices/" target="_blank">🎛️ 舰队与调优 /display/devices/</a>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <h3 style="margin:0">📣 发一条消息到全家（便签 + 小爱播报 + 手机推送）</h3>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <div style="flex:2"><label>消息内容</label><input type="text" id="bc_text" placeholder="例如：饭做好啦，快来吃饭！"></div>
+        <div style="flex:1"><label>署名</label><input type="text" id="bc_author" value="家人"></div>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+        <label class="chk"><input type="checkbox" id="bc_note" checked> 贴到平板/玩客云便签</label>
+        <label class="chk"><input type="checkbox" id="bc_speak"> 小爱语音播报</label>
+        <label class="chk"><input type="checkbox" id="bc_wh"> 同步推送到手机 Webhook</label>
+        <button type="button" class="primary" onclick="sendFamilyBroadcast()">一键发送</button>
+        <span id="bc_status" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+    </div>
     <div class="grid" style="margin-top:14px">
       <div class="card">
         <h3>平板端接入地址速查</h3>
@@ -374,6 +403,17 @@
       </div>
       <div id="nodeList"></div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <h2>本机 Glances 监控（可选：宿主机自身）</h2>
+      <p style="font-size:12px;color:var(--muted);margin-top:0">注意：61208 端口默认分配给「双 NAS SNMP 聚合服务」，若要同时查看宿主机自身指标请使用独立端口（如 61212）。</p>
+      <label class="chk"><input type="checkbox" id="gl_enabled"> 启用本机 glances.service</label>
+      <div class="row">
+        <div><label>监听端口</label><input type="number" id="gl_port"></div>
+        <div><label>允许挂载类型 ([fs] allow)</label><input type="text" id="gl_allow_fs"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="gl_disable_webui"> 禁用内置前端（Ubuntu 打包必需，仅保留 /api/4）</label>
+    </div>
   </section>
 
   <section id="tab-photo" class="hidden">
@@ -404,8 +444,10 @@
       </div>
       <div class="row" style="margin-top:6px">
         <div><label>缩略图最大边长（px）</label><input type="number" id="photo_thumb_w"></div>
-        <div><label>缩略图 JPEG 质量（50~95）</label><input type="number" id="photo_thumb_q"></div>
-        <div><label>磁盘缓存上限（MB）</label><input type="number" id="photo_thumb_mb"></div>
+        <div><label>缩略图质量（50~95）</label><input type="number" id="photo_thumb_q"></div>
+        <div><label>缩略图缓存上限（MB）</label><input type="number" id="photo_thumb_mb"></div>
+        <div><label>视频转码缓存上限（MB）</label><input type="number" id="photo_video_cache_mb"></div>
+        <div><label>回忆短片缓存上限（MB）</label><input type="number" id="photo_recap_cache_mb"></div>
         <div><label>每次索引预热张数</label><input type="number" id="photo_preload_n"></div>
       </div>
       <label class="chk"><input type="checkbox" id="photo_thumb_en"> 启用服务端自动缩放缓存（大幅减少 VPN 流量、秒开轮播）</label>
@@ -460,32 +502,137 @@
       <div id="photoSharedMeta" class="mono" style="margin-top:10px;color:var(--muted)"></div>
       <div id="photoFlaggedList" class="thumbs"></div>
     </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="svc-head">
+        <h2 style="margin:0">🧠 OpenCV 人脸识别 & 核显加速配置（SFace + VAAPI）</h2>
+        <span id="ai_hw_badge" style="font-size:12px;color:var(--muted)">检测中…</span>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <label class="chk"><input type="checkbox" id="ai_cv_enabled" checked> 启用 OpenCV 人脸检测与聚类</label>
+        <label class="chk"><input type="checkbox" id="ai_hw_accel"> 启用核显加速（OpenCL，无 ICD 自动回退 CPU）</label>
+        <label class="chk"><input type="checkbox" id="ai_vaapi" checked> 视频缩略图 / 转码 / 短片优先 VAAPI 硬解</label>
+        <div><label>SFace 聚类阈值 (0.20~0.75)</label><input type="number" id="ai_thresh" min="0.20" max="0.75" step="0.01" value="0.363"></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="primary" onclick="saveAiConfig()">保存 AI 与核显配置</button>
+        <span id="ai_hw_detail" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-alerts" class="hidden">
+    <div class="grid">
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">🔔 主动告警阈值与小爱/门铃联动</h2>
+          <button type="button" onclick="testAlertWebhook()">发送测试推送</button>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <label class="chk"><input type="checkbox" id="al_enabled" checked> 启用主动告警检测</label>
+          <label class="chk"><input type="checkbox" id="al_speak"> 重要告警小爱语音播报</label>
+          <div><label>冷却时间 (分钟)</label><input type="number" id="al_cooldown_min" min="1" max="240" value="20"></div>
+          <div><label>CPU/系统温度阈值 (°C)</label><input type="number" id="al_cpu_temp_c" min="45" max="105" value="75"></div>
+          <div><label>硬盘温度阈值 (°C)</label><input type="number" id="al_temp_c" min="35" max="90" value="55"></div>
+          <div><label>磁盘占用阈值 (%)</label><input type="number" id="al_disk_pct" min="50" max="99" value="88"></div>
+          <div><label>高功耗阈值 (W)</label><input type="number" id="al_power_w" min="500" max="20000" value="3200"></div>
+          <div><label>空调常开提醒 (h)</label><input type="number" id="al_ac_h" min="0.5" max="24" step="0.5" value="3"></div>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <div><label>小爱音箱实体 ID (speaker_entity_id)</label><input type="text" id="al_speaker_eid" placeholder="media_player.xiaomi_xxx"></div>
+          <div><label>门铃/人体传感器实体 ID</label><input type="text" id="al_doorbell_eid" placeholder="binary_sensor.doorbell_xxx"></div>
+          <div><label>门口摄像头实体 ID</label><input type="text" id="al_doorbell_cam_eid" placeholder="camera.door_xxx"></div>
+        </div>
+        <h3 style="margin:10px 0 6px;font-size:13px;color:var(--muted)">Webhook 推送渠道（留空保持不变）</h3>
+        <div class="row" style="margin-bottom:8px">
+          <div><label>Server酱 SendKey</label><input type="password" id="wh_sc" placeholder="SCT..."></div>
+          <div><label>Bark URL</label><input type="password" id="wh_bark" placeholder="https://api.day.app/xxx"></div>
+          <div><label>企微机器人 Webhook</label><input type="password" id="wh_wecom" placeholder="https://qyapi.weixin.qq.com/..."></div>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <div><label>Telegram Bot Token</label><input type="password" id="wh_tg_tok" placeholder="123:ABC..."></div>
+          <div><label>Telegram Chat ID</label><input type="text" id="wh_tg_chat" placeholder="-100..."></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">👁️ 人体存在息屏与光感策略</h2>
+        <label class="chk"><input type="checkbox" id="pp_enabled"> 启用无人自动息屏 / 有人唤醒</label>
+        <div class="row" style="margin-top:6px">
+          <div><label>人体存在传感器实体 ID</label><input type="text" id="pp_occ_eid" placeholder="binary_sensor.izq_xxx"></div>
+          <div><label>光照传感器实体 ID（可选）</label><input type="text" id="pp_lux_eid" placeholder="sensor.lux_xxx"></div>
+          <div><label>无人超时 (分钟)</label><input type="number" id="pp_idle_min" min="1" max="180" value="15"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0">🚪 玄关通勤（高德地图 API）</h2>
+        <div class="row">
+          <div><label>高德 Web 服务 Key（留空不改）</label><input type="password" id="ent_key" placeholder="AMap Key"></div>
+          <div><label>出行方式</label>
+            <select id="ent_mode">
+              <option value="driving">驾车 (driving)</option>
+              <option value="transit">公交地铁 (transit)</option>
+              <option value="riding">骑行 (riding)</option>
+              <option value="walking">步行 (walking)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <div><label>起点名称</label><input type="text" id="ent_orig_lbl" placeholder="家"></div>
+          <div><label>家经纬度 (lng,lat)</label><input type="text" id="ent_orig" placeholder="119.506,32.183"></div>
+          <div><label>终点简称</label><input type="text" id="ent_dest_lbl" placeholder="公司"></div>
+          <div><label>公司经纬度 (lng,lat)</label><input type="text" id="ent_dest" placeholder="119.450,32.200"></div>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button type="button" class="primary" onclick="saveAlertsSecurity()">保存告警、存在感应与通勤设置</button>
+        <span id="al_sec_status" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+    </div>
   </section>
 
   <section id="tab-system" class="hidden">
     <div class="grid">
       <div class="card">
-        <h2>本机 Glances 监控（可选：宿主机自身）</h2>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">注意：61208 端口默认分配给「双 NAS SNMP 聚合服务」，若要同时查看宿主机自身指标请使用独立端口（如 61212）。</p>
-        <label class="chk"><input type="checkbox" id="gl_enabled"> 启用本机 glances.service</label>
-        <div class="row">
-          <div><label>监听端口</label><input type="number" id="gl_port"></div>
-          <div><label>允许挂载类型 ([fs] allow)</label><input type="text" id="gl_allow_fs"></div>
-        </div>
-        <label class="chk"><input type="checkbox" id="gl_disable_webui"> 禁用内置前端（Ubuntu 打包必需，仅保留 /api/4）</label>
-      </div>
-      <div class="card">
-        <h2>管理后台安全认证（Basic Auth）</h2>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">若服务映射到公网或需要口令保护，可开启管理台 Basic 认证；修改后下一次刷新立即生效。</p>
+        <h2>🔐 管理后台安全认证（Basic Auth）</h2>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">保护管理控制台端口；修改后下一次刷新立即生效。</p>
         <label class="chk"><input type="checkbox" id="adm_auth_enabled"> 启用管理台用户名密码认证</label>
         <div class="row">
           <div><label>用户名</label><input type="text" id="adm_user"></div>
           <div><label>密码（留空则认证不生效）</label><input type="password" id="adm_pass"></div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>🛡️ 看板 PIN 锁与访客只读 Token</h2>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">保护 `/display/`、`POST` 与敏感接口；默认开启局域网免密。</p>
+        <label class="chk"><input type="checkbox" id="sec_lan_bypass" checked> 局域网 IP 免输 PIN (lan_bypass)</label>
+        <div class="row">
+          <div><label>看板 PIN 锁（留空不改）</label><input type="password" id="sec_pin" placeholder="设置后外网需输 PIN"></div>
+          <div><label>访客只读 Token（留空不改）</label><input type="password" id="sec_tok" placeholder="?token=xxx 免输 PIN"></div>
+        </div>
+        <div style="margin-top:8px">
+          <button type="button" class="primary" onclick="saveAlertsSecurity()">保存安全与备份设置</button>
+        </div>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1">
+        <h2>💾 异地备份目标配置（每日自动快照 + 磁盘预算清理）</h2>
+        <div class="row">
+          <div><label>rclone 远端地址（backup.rclone_remote，示例 gdrive:framepad-backups）</label><input type="text" id="bk_rclone" placeholder="留空表示未启用 rclone"></div>
+          <div><label>挂载盘 / 异地备份目录（offsite_backup.target，示例 /mnt/nas-backup）</label><input type="text" id="bk_target" placeholder="留空表示仅保留本机 7 份快照"></div>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+          <button type="button" class="primary" onclick="saveAlertsSecurity()">保存备份配置</button>
+          <span style="font-size:12px;color:var(--muted)">与上方 PIN 锁共用保存接口；留空密钥字段不会覆盖现有密钥。</span>
+        </div>
+      </div>
+
       <div class="card" style="grid-column:1 / -1">
         <div class="svc-head">
-          <h2 style="margin:0">服务端自动更新（GitHub Releases + SHA256 校验）</h2>
+          <h2 style="margin:0">🔄 服务端自动更新（GitHub Releases + SHA256 校验）</h2>
           <span id="upd_ver_badge" style="font-size:12px;color:var(--muted)">v-</span>
         </div>
         <p id="upd_status_msg" style="font-size:12px;color:var(--muted);margin:6px 0 10px">点击「检查更新」同步最新版本信息；更新时自动保留配置、相册缓存并备份旧代码（最多保留 3 份）。</p>
@@ -511,72 +658,6 @@
             <div><label>下载 HTTP 代理（可选，如 http://10.1.1.1:7890）</label><input type="text" id="upd_proxy_url" placeholder="留空直连"></div>
             <div><label>GitHub 加速前缀（每行一个 https:// 前缀）</label><textarea id="upd_mirror_prefixes" rows="2" placeholder="https://ghfast.top/"></textarea></div>
           </div>
-        </div>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <div class="svc-head">
-          <h2 style="margin:0">主动告警推送与外网安全锁（PIN / 访客 Token）</h2>
-          <button type="button" onclick="testAlertWebhook()">发送测试推送</button>
-        </div>
-        <div class="row" style="margin-bottom:8px">
-          <label class="chk"><input type="checkbox" id="al_enabled" checked> 启用主动告警检测</label>
-          <label class="chk"><input type="checkbox" id="al_speak"> 重要告警小爱语音播报</label>
-          <div><label>盘温阈值 (°C)</label><input type="number" id="al_temp_c" min="35" max="90" value="55"></div>
-          <div><label>高功耗阈值 (W)</label><input type="number" id="al_power_w" min="500" max="20000" value="3200"></div>
-          <div><label>空调常开提醒 (h)</label><input type="number" id="al_ac_h" min="0.5" max="24" step="0.5" value="3"></div>
-        </div>
-        <div class="row" style="margin-bottom:8px">
-          <div><label>Server酱 SendKey（留空不改）</label><input type="password" id="wh_sc" placeholder="SCT..."></div>
-          <div><label>Bark URL（留空不改）</label><input type="password" id="wh_bark" placeholder="https://api.day.app/xxx"></div>
-          <div><label>企微机器人 Webhook（留空不改）</label><input type="password" id="wh_wecom" placeholder="https://qyapi.weixin.qq.com/..."></div>
-        </div>
-        <div class="row" style="margin-bottom:10px">
-          <div><label>Telegram Bot Token（留空不改）</label><input type="password" id="wh_tg_tok" placeholder="123:ABC..."></div>
-          <div><label>Telegram Chat ID</label><input type="text" id="wh_tg_chat" placeholder="-100..."></div>
-          <div><label>看板可选 PIN 锁（留空不改）</label><input type="password" id="sec_pin" placeholder="设置后 /display 需输 PIN"></div>
-          <div><label>访客只读 Token（留空不改）</label><input type="password" id="sec_tok" placeholder="?token=xxx 免输 PIN"></div>
-        </div>
-        <div class="row" style="margin-bottom:10px">
-          <div><label>玄关通勤高德 Key（留空不改）</label><input type="password" id="ent_key" placeholder="AMap Web服务 Key"></div>
-          <div><label>家经纬度 (lng,lat)</label><input type="text" id="ent_orig" placeholder="119.506,32.183"></div>
-          <div><label>公司经纬度 (lng,lat)</label><input type="text" id="ent_dest" placeholder="119.450,32.200"></div>
-          <div><label>终点简称</label><input type="text" id="ent_dest_lbl" placeholder="公司"></div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="primary" onclick="saveAlertsSecurity()">保存告警与安全设置</button>
-          <span id="al_sec_status" style="font-size:12px;color:var(--muted)"></span>
-        </div>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <div class="svc-head">
-          <h2 style="margin:0">📣 发一条消息到全家（便签 + 小爱播报 + 手机推送）</h2>
-        </div>
-        <div class="row" style="margin-bottom:8px">
-          <div style="flex:2"><label>消息内容</label><input type="text" id="bc_text" placeholder="例如：饭做好啦，快来吃饭！"></div>
-          <div style="flex:1"><label>署名</label><input type="text" id="bc_author" value="家人"></div>
-        </div>
-        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
-          <label class="chk"><input type="checkbox" id="bc_note" checked> 贴到平板/玩客云便签</label>
-          <label class="chk"><input type="checkbox" id="bc_speak"> 小爱语音播报</label>
-          <label class="chk"><input type="checkbox" id="bc_wh"> 同步推送到手机 Webhook</label>
-          <button type="button" class="primary" onclick="sendFamilyBroadcast()">一键发送</button>
-          <span id="bc_status" style="font-size:12px;color:var(--muted)"></span>
-        </div>
-      </div>
-      <div class="card" style="grid-column:1 / -1">
-        <div class="svc-head">
-          <h2 style="margin:0">🧠 OpenCV 人脸识别 & 核显加速配置（SFace + VAAPI）</h2>
-          <span id="ai_hw_badge" style="font-size:12px;color:var(--muted)">检测中…</span>
-        </div>
-        <div class="row" style="margin-bottom:8px">
-          <label class="chk"><input type="checkbox" id="ai_cv_enabled" checked> 启用 OpenCV 人脸检测与聚类</label>
-          <label class="chk"><input type="checkbox" id="ai_hw_accel"> 尝试核显加速（OpenCL，无 ICD 自动回退 CPU）</label>
-          <label class="chk"><input type="checkbox" id="ai_vaapi" checked> 视频缩略图/转码优先 VAAPI 硬解</label>
-          <div><label>SFace 聚类阈值 (0.20~0.75)</label><input type="number" id="ai_thresh" min="0.20" max="0.75" step="0.01" value="0.363"></div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="primary" onclick="saveAiConfig()">保存 AI 与核显配置</button>
-          <span id="ai_hw_detail" style="font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -651,7 +732,9 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     if (btn.dataset.tab === "devices") { loadDevices(); toggleDevAutoRefresh(); }
     if (btn.dataset.tab === "webdisplay") { initWebDisplayTab(); }
     if (btn.dataset.tab === "floorplan") { fpLoadTab(); }
-    if (btn.dataset.tab === "system") { loadUpdateStatus(); }
+    if (btn.dataset.tab === "photo") { loadAiConfig(); }
+    if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); }
+    if (btn.dataset.tab === "system") { loadUpdateStatus(); loadMirrorStatus(); loadAlertsSecurity(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
   };
 });
@@ -847,6 +930,8 @@ function renderPhotoTab(meta) {
   document.getElementById("photo_thumb_w").value = p.thumb_max_width || 2048;
   document.getElementById("photo_thumb_q").value = p.thumb_quality || 84;
   document.getElementById("photo_thumb_mb").value = p.thumb_cache_max_mb || 512;
+  document.getElementById("photo_video_cache_mb").value = p.video_cache_max_mb || 1536;
+  document.getElementById("photo_recap_cache_mb").value = p.recap_cache_max_mb || 512;
   document.getElementById("photo_preload_n").value = p.preload_count ?? 12;
   document.getElementById("photo_video_en").checked = p.video_enabled !== false;
   document.getElementById("photo_video_roots").value = (p.video_roots || ["/media/video"]).join("\n");
@@ -900,6 +985,8 @@ function collectConfig() {
   CFG.photo.thumb_max_width = Number(document.getElementById("photo_thumb_w").value || 2048);
   CFG.photo.thumb_quality = Number(document.getElementById("photo_thumb_q").value || 84);
   CFG.photo.thumb_cache_max_mb = Number(document.getElementById("photo_thumb_mb").value || 512);
+  CFG.photo.video_cache_max_mb = Number(document.getElementById("photo_video_cache_mb").value || 1536);
+  CFG.photo.recap_cache_max_mb = Number(document.getElementById("photo_recap_cache_mb").value || 512);
   CFG.photo.preload_count = Number(document.getElementById("photo_preload_n").value || 12);
   CFG.photo.video_enabled = document.getElementById("photo_video_en").checked;
   CFG.photo.video_roots = document.getElementById("photo_video_roots").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -933,7 +1020,10 @@ async function saveAllConfig() {
   if (res.ok) {
     const warn = (res.warnings || []).join("；");
     toast(warn ? `已保存，但提示：${warn}` : "全部参数已保存并应用生效！");
-    loadOverview();
+    document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
+  a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
+});
+loadOverview();
   } else {
     toast("保存失败：" + (res.error || "未知错误"), true);
   }
@@ -2036,23 +2126,40 @@ async function loadAlertsSecurity() {
   try {
     const r = await fetchJson("/api/alerts/config");
     if (!r || !r.ok) return;
-    const al = r.alerts || {}, sec = r.security || {}, wh = al.webhooks_set || {}, ent = r.entrance || {};
+    const al = r.alerts || {}, sec = r.security || {}, wh = al.webhooks_set || {}, ent = r.entrance || {}, pp = r.presence_policy || {}, bk = r.backup || {};
     document.getElementById("al_enabled").checked = !!al.enabled;
     document.getElementById("al_speak").checked = !!al.speak_enabled;
+    document.getElementById("al_cooldown_min").value = al.cooldown_min || 20;
+    document.getElementById("al_cpu_temp_c").value = al.cpu_temp_warn_c || 75;
     document.getElementById("al_temp_c").value = al.disk_temp_warn_c || 55;
+    document.getElementById("al_disk_pct").value = al.disk_usage_warn_pct || 88;
     document.getElementById("al_power_w").value = al.high_power_warn_w || 3200;
     document.getElementById("al_ac_h").value = al.ac_on_hours_warn || 3;
+    document.getElementById("al_speaker_eid").value = al.speaker_entity_id || "";
+    document.getElementById("al_doorbell_eid").value = al.doorbell_entity_id || "";
+    document.getElementById("al_doorbell_cam_eid").value = al.doorbell_camera_entity_id || "";
+    document.getElementById("pp_enabled").checked = !!pp.enabled;
+    document.getElementById("pp_occ_eid").value = pp.presence_entity_id || "";
+    document.getElementById("pp_lux_eid").value = pp.lux_entity_id || "";
+    document.getElementById("pp_idle_min").value = pp.idle_minutes || 15;
+    document.getElementById("sec_lan_bypass").checked = sec.lan_bypass !== false;
+    document.getElementById("bk_rclone").value = bk.rclone_remote || "";
+    document.getElementById("bk_target").value = bk.offsite_target || "";
+    if (document.getElementById("ent_orig_lbl")) document.getElementById("ent_orig_lbl").value = ent.origin_label || "家";
     if (document.getElementById("ent_orig")) document.getElementById("ent_orig").value = ent.origin_lnglat || "";
     if (document.getElementById("ent_dest")) document.getElementById("ent_dest").value = ent.dest_lnglat || "";
     if (document.getElementById("ent_dest_lbl")) document.getElementById("ent_dest_lbl").value = ent.dest_label || "公司";
+    if (document.getElementById("ent_mode")) document.getElementById("ent_mode").value = ent.commute_mode || "driving";
     const tags = [
       wh.serverchan_key ? "Server酱✓" : "",
       wh.bark_url ? "Bark✓" : "",
       wh.wecom_webhook ? "企微✓" : "",
       wh.telegram_bot_token ? "TG✓" : "",
       ent.amap_key_set ? "高德通勤✓" : "",
+      pp.enabled ? "存在感应✓" : "",
       sec.display_pin_set ? "PIN已设" : "无PIN",
       sec.guest_token_set ? "Token已设" : "无Token",
+      bk.rclone_remote || bk.offsite_target ? "异地备份✓" : "",
     ].filter(Boolean).join(" · ");
     document.getElementById("al_sec_status").textContent = tags || "当前未配置 Webhook";
   } catch {}
@@ -2066,9 +2173,15 @@ async function saveAlertsSecurity() {
       body: JSON.stringify({
         enabled: document.getElementById("al_enabled").checked,
         speak_enabled: document.getElementById("al_speak").checked,
+        cooldown_min: Number(document.getElementById("al_cooldown_min").value) || 20,
+        cpu_temp_warn_c: Number(document.getElementById("al_cpu_temp_c").value) || 75,
         disk_temp_warn_c: Number(document.getElementById("al_temp_c").value) || 55,
+        disk_usage_warn_pct: Number(document.getElementById("al_disk_pct").value) || 88,
         high_power_warn_w: Number(document.getElementById("al_power_w").value) || 3200,
         ac_on_hours_warn: Number(document.getElementById("al_ac_h").value) || 3,
+        speaker_entity_id: (document.getElementById("al_speaker_eid")?.value || "").trim(),
+        doorbell_entity_id: (document.getElementById("al_doorbell_eid")?.value || "").trim(),
+        doorbell_camera_entity_id: (document.getElementById("al_doorbell_cam_eid")?.value || "").trim(),
         webhooks: {
           serverchan_key: valOrKeep("wh_sc"),
           bark_url: valOrKeep("wh_bark"),
@@ -2077,14 +2190,27 @@ async function saveAlertsSecurity() {
           telegram_chat_id: valOrKeep("wh_tg_chat"),
         },
         security: {
+          lan_bypass: document.getElementById("sec_lan_bypass").checked,
           display_pin: valOrKeep("sec_pin"),
           guest_token: valOrKeep("sec_tok"),
         },
         entrance: {
           amap_key: valOrKeep("ent_key"),
+          origin_label: (document.getElementById("ent_orig_lbl")?.value || "家").trim(),
           origin_lnglat: (document.getElementById("ent_orig")?.value || "").trim(),
           dest_lnglat: (document.getElementById("ent_dest")?.value || "").trim(),
           dest_label: (document.getElementById("ent_dest_lbl")?.value || "公司").trim(),
+          commute_mode: (document.getElementById("ent_mode")?.value || "driving"),
+        },
+        presence_policy: {
+          enabled: document.getElementById("pp_enabled").checked,
+          presence_entity_id: (document.getElementById("pp_occ_eid")?.value || "").trim(),
+          lux_entity_id: (document.getElementById("pp_lux_eid")?.value || "").trim(),
+          idle_minutes: Number(document.getElementById("pp_idle_min").value) || 15,
+        },
+        backup: {
+          rclone_remote: (document.getElementById("bk_rclone")?.value || "").trim(),
+          offsite_target: (document.getElementById("bk_target")?.value || "").trim(),
         },
       }),
     });

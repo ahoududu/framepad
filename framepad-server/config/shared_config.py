@@ -54,6 +54,8 @@ DEFAULT_CONFIG = {
         "thumb_max_width": 2048,
         "thumb_quality": 84,
         "thumb_cache_max_mb": 512,
+        "video_cache_max_mb": 1536,
+        "recap_cache_max_mb": 512,
         "preload_count": 12,
         "filter_non_scenic": True,
         "non_scenic_keywords": ["screenshot", "screen_shot", "截屏", "截图", "wx_camera", "invoice", "发票", "身份证", "房产证", "qrcode", "二维码"],
@@ -78,6 +80,7 @@ DEFAULT_CONFIG = {
     "alerts": {
         "enabled": True,
         "cooldown_min": 20,
+        "cpu_temp_warn_c": 75,
         "disk_temp_warn_c": 55,
         "disk_usage_warn_pct": 88,
         "high_power_warn_w": 3200,
@@ -112,6 +115,18 @@ DEFAULT_CONFIG = {
         "use_hw_accel": False,
         "vaapi_transcode": True,
         "sface_threshold": 0.363,
+    },
+    "presence_policy": {
+        "enabled": False,
+        "presence_entity_id": "",
+        "lux_entity_id": "",
+        "idle_minutes": 15,
+    },
+    "backup": {
+        "rclone_remote": "",
+    },
+    "offsite_backup": {
+        "target": "",
     },
 }
 
@@ -209,6 +224,8 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     _clamp_int(photo, "thumb_max_width", 480, 3840, 2048)
     _clamp_int(photo, "thumb_quality", 50, 95, 84)
     _clamp_int(photo, "thumb_cache_max_mb", 64, 8192, 512)
+    _clamp_int(photo, "video_cache_max_mb", 128, 16384, 1536)
+    _clamp_int(photo, "recap_cache_max_mb", 64, 8192, 512)
     _clamp_int(photo, "preload_count", 0, 30, 12)
     _clamp_int(photo, "video_ratio_pct", 0, 100, 15)
     _clamp_int(photo, "on_this_day_window_days", 0, 15, 3)
@@ -270,6 +287,17 @@ def validate_and_sanitize_config(cfg: dict) -> tuple[dict, list[str]]:
     upd["auto_check"] = bool(upd.get("auto_check", True))
     upd["auto_apply"] = bool(upd.get("auto_apply", False))
     _clamp_int(upd, "check_interval_hours", 1, 168, 12)
+
+    al = merged["alerts"]
+    _clamp_int(al, "cooldown_min", 1, 240, 20)
+    _clamp_int(al, "cpu_temp_warn_c", 45, 105, 75)
+    _clamp_int(al, "disk_temp_warn_c", 35, 90, 55)
+    _clamp_int(al, "disk_usage_warn_pct", 50, 99, 88)
+    _clamp_int(al, "high_power_warn_w", 500, 20000, 3200)
+
+    pp = merged["presence_policy"]
+    pp["enabled"] = bool(pp.get("enabled", False))
+    _clamp_int(pp, "idle_minutes", 1, 180, 15)
 
     return merged, warnings
 

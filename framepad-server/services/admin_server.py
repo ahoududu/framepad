@@ -1373,18 +1373,23 @@ class AdminHandler(BaseHTTPRequestHandler):
             wh = dict(al.get("webhooks") or {})
             sec = dict(cfg.get("security") or {})
             ent = dict(cfg.get("entrance") or {})
+            pp = dict(cfg.get("presence_policy") or {})
+            bk = dict(cfg.get("backup") or {})
+            obk = dict(cfg.get("offsite_backup") or {})
             # Never expose raw secrets; report presence flags
             self._send_json({
                 "ok": True,
                 "alerts": {
                     "enabled": bool(al.get("enabled", True)),
                     "cooldown_min": int(al.get("cooldown_min", 20) or 20),
+                    "cpu_temp_warn_c": int(al.get("cpu_temp_warn_c", 75) or 75),
                     "disk_temp_warn_c": int(al.get("disk_temp_warn_c", 55) or 55),
                     "disk_usage_warn_pct": int(al.get("disk_usage_warn_pct", 88) or 88),
                     "high_power_warn_w": int(al.get("high_power_warn_w", 3200) or 3200),
                     "ac_on_hours_warn": float(al.get("ac_on_hours_warn", 3.0) or 3.0),
                     "speak_enabled": bool(al.get("speak_enabled", False)),
                     "speaker_entity_id": str(al.get("speaker_entity_id") or ""),
+                    "doorbell_entity_id": str(al.get("doorbell_entity_id") or ""),
                     "doorbell_camera_entity_id": str(al.get("doorbell_camera_entity_id") or ""),
                     "webhooks_set": {k: bool(str(v or "").strip()) for k, v in wh.items()},
                 },
@@ -1399,6 +1404,17 @@ class AdminHandler(BaseHTTPRequestHandler):
                     "dest_lnglat": str(ent.get("dest_lnglat") or ""),
                     "origin_label": str(ent.get("origin_label") or "家"),
                     "dest_label": str(ent.get("dest_label") or "公司"),
+                    "commute_mode": str(ent.get("commute_mode") or "driving"),
+                },
+                "presence_policy": {
+                    "enabled": bool(pp.get("enabled", False)),
+                    "presence_entity_id": str(pp.get("presence_entity_id") or ""),
+                    "lux_entity_id": str(pp.get("lux_entity_id") or ""),
+                    "idle_minutes": int(pp.get("idle_minutes", 15) or 15),
+                },
+                "backup": {
+                    "rclone_remote": str(bk.get("rclone_remote") or ""),
+                    "offsite_target": str(obk.get("target") or ""),
                 },
             })
             return
@@ -1806,12 +1822,12 @@ class AdminHandler(BaseHTTPRequestHandler):
                     for k in ("enabled", "speak_enabled"):
                         if k in body:
                             al[k] = bool(body[k])
-                    for k, lo, hi in (("cooldown_min", 1, 240), ("disk_temp_warn_c", 35, 90), ("disk_usage_warn_pct", 50, 99), ("high_power_warn_w", 500, 20000)):
+                    for k, lo, hi in (("cooldown_min", 1, 240), ("cpu_temp_warn_c", 45, 105), ("disk_temp_warn_c", 35, 90), ("disk_usage_warn_pct", 50, 99), ("high_power_warn_w", 500, 20000)):
                         if k in body:
                             al[k] = max(lo, min(hi, int(body[k] or lo)))
                     if "ac_on_hours_warn" in body:
                         al["ac_on_hours_warn"] = max(0.5, min(24.0, float(body["ac_on_hours_warn"] or 3.0)))
-                    for k in ("speaker_entity_id", "doorbell_camera_entity_id"):
+                    for k in ("speaker_entity_id", "doorbell_entity_id", "doorbell_camera_entity_id"):
                         if k in body:
                             al[k] = str(body[k] or "").strip()[:120]
                     if isinstance(body.get("webhooks"), dict):
@@ -1840,7 +1856,31 @@ class AdminHandler(BaseHTTPRequestHandler):
                         for ek in ("origin_lnglat", "dest_lnglat", "origin_label", "dest_label"):
                             if ek in eb and eb[ek] is not None:
                                 ent[ek] = str(eb[ek] or "").strip()[:48]
+                        if "commute_mode" in eb:
+                            cm = str(eb["commute_mode"] or "driving").strip().lower()
+                            ent["commute_mode"] = cm if cm in ("driving", "walking", "riding", "transit") else "driving"
                         cfg["entrance"] = ent
+                    if isinstance(body.get("presence_policy"), dict):
+                        pp = dict(cfg.get("presence_policy") or {})
+                        pb = body["presence_policy"]
+                        if "enabled" in pb:
+                            pp["enabled"] = bool(pb["enabled"])
+                        for pk in ("presence_entity_id", "lux_entity_id"):
+                            if pk in pb:
+                                pp[pk] = str(pb[pk] or "").strip()[:120]
+                        if "idle_minutes" in pb:
+                            pp["idle_minutes"] = max(1, min(180, int(pb["idle_minutes"] or 15)))
+                        cfg["presence_policy"] = pp
+                    if isinstance(body.get("backup"), dict):
+                        bb = body["backup"]
+                        if "rclone_remote" in bb:
+                            bk = dict(cfg.get("backup") or {})
+                            bk["rclone_remote"] = str(bb["rclone_remote"] or "").strip()[:200]
+                            cfg["backup"] = bk
+                        if "offsite_target" in bb:
+                            obk = dict(cfg.get("offsite_backup") or {})
+                            obk["target"] = str(bb["offsite_target"] or "").strip()[:200]
+                            cfg["offsite_backup"] = obk
                     save_config(cfg)
                 self._send_json({"ok": True})
             except Exception as exc:
