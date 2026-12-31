@@ -1419,6 +1419,96 @@ class AdminHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/api/admin/health-summary":
+            try:
+                from services import smart_hub as _sh, video_transcoder as _vt, vision_and_ops_hub as _vo
+                trans = _vt.get_transcoder_status()
+                sh_h = _sh.get_smart_health()
+                alerts = _sh.list_alerts(limit=30).get("alerts") or []
+                dg = _vo.generate_weekly_digest(push=False)
+                self._send_json({
+                    "ok": True,
+                    "transcoder": trans,
+                    "health": sh_h,
+                    "active_alert_count": len(alerts),
+                    "digest": dg,
+                })
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/admin/haos-entities":
+            try:
+                from services import display_hub as _dh
+                seen = set()
+                items = []
+                def _push(eid, name="", state=""):
+                    e = str(eid or "").strip()
+                    if not e or e in seen or "." not in e:
+                        return
+                    seen.add(e)
+                    items.append({
+                        "entity_id": e,
+                        "name": str(name or e)[:60],
+                        "domain": e.split(".", 1)[0],
+                        "state": str(state or "")[:32],
+                    })
+                # 1. Try direct HAOS /api/states for full list including sensors/binary_sensors/weather
+                try:
+                    raw_cfg = ensure_config()
+                    ha_url = str((_dh._load_merged_config().get("haosBaseUrl") or raw_cfg.get("haos", {}).get("base_url") or "")).rstrip("/")
+                    ha_tok = str((_dh._load_merged_config().get("haosToken") or raw_cfg.get("haos", {}).get("token") or "")).strip()
+                    if ha_url and ha_tok:
+                        rq = urllib.request.Request(f"{ha_url}/api/states", headers={"Authorization": f"Bearer {ha_tok}"})
+                        with urllib.request.urlopen(rq, timeout=5.0) as rr:
+                            arr = json.loads(rr.read().decode("utf-8"))
+                            if isinstance(arr, list):
+                                for s in arr:
+                                    _push(s.get("entity_id"), (s.get("attributes") or {}).get("friendly_name"), s.get("state"))
+                except Exception:
+                    pass
+                # 2. Fallback / supplement from display_hub overview categories
+                ov = _dh.get_haos_overview() or {}
+                for cat in ("lights", "switches", "climates", "fans", "media_players", "appliances", "speakers", "cameras", "scenes"):
+                    for s in (ov.get(cat) or []):
+                        if isinstance(s, dict):
+                            _push(s.get("entity_id"), s.get("name"), s.get("state"))
+                items.sort(key=lambda x: (x["domain"], x["name"]))
+                self._send_json({"ok": True, "count": len(items), "entities": items})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/admin/alerts":
+            try:
+                from services import smart_hub as _sh
+                self._send_json(_sh.list_alerts(limit=50))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/admin/auto-rules":
+            try:
+                from services import smart_hub as _sh
+                self._send_json({"ok": True, "rules": _sh.list_auto_rules()})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/admin/export-config":
+            try:
+                cfg = ensure_config()
+                body = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="framepad-server-config.json"')
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if path == "/api/logs":
             unit = qs.get("unit", ["framepad-nas-snmp.service"])[0]
             if unit not in MANAGED_UNITS and unit != "framepad-admin.service":
@@ -1980,6 +2070,54 @@ class AdminHandler(BaseHTTPRequestHandler):
                 ovr["photoTranscodeMaxHeight"] = int(body.get("photoTranscodeMaxHeight", 720) or 720)
                 _device_mod.save_device_profile({**target, "overrides": ovr})
                 self._send_json({"ok": True, "id": dev_id, "photoUseTranscodedVideos": ovr["photoUseTranscodedVideos"], "photoTranscodeMaxHeight": ovr["photoTranscodeMaxHeight"]})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if path == "/api/admin/alerts/dismiss":
+            try:
+                body = self._read_json()
+                from services import smart_hub as _sh
+                self._send_json(_sh.dismiss_alert(str(body.get("id") or "all")))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/admin/auto-rules":
+            try:
+                body = self._read_json()
+                from services import smart_hub as _sh
+                self._send_json(_sh.save_auto_rule(body))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/admin/auto-rules/delete":
+            try:
+                body = self._read_json()
+                from services import smart_hub as _sh
+                self._send_json(_sh.delete_auto_rule(str(body.get("id") or "")))
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if path == "/api/admin/action":
+            try:
+                body = self._read_json()
+                act = str(body.get("action") or "").strip()
+                from services import smart_hub as _sh, video_transcoder as _vt, vision_and_ops_hub as _vo
+                if act == "enforce_budgets":
+                    self._send_json({"ok": True, "action": act, "result": _vt.enforce_storage_budgets()})
+                elif act == "backup_now":
+                    self._send_json({"ok": True, "action": act, "result": _sh.run_data_backup(keep=7)})
+                elif act == "backup_offsite":
+                    res = _vo.run_offsite_backup_sync()
+                    self._send_json({**res, "action": act})
+                elif act == "push_digest":
+                    res = _vo.generate_weekly_digest(push=True)
+                    self._send_json({**res, "action": act})
+                else:
+                    self._send_json({"ok": False, "error": f"unknown action: {act}"}, 400)
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return

@@ -223,6 +223,45 @@
     .grid-2 { grid-template-columns: 1fr; }
     #deviceList { grid-template-columns: 1fr; }
   }
+  @media (max-width: 768px) {
+    html, body { overflow-x: hidden; }
+    header {
+      height: auto; min-height: 52px; padding: 8px 12px; gap: 8px;
+      flex-wrap: wrap;
+    }
+    .brand h1 { font-size: 14.5px; }
+    #hdrHost { display: none; }
+    header .actions { width: 100%; justify-content: flex-end; }
+    header .actions button { flex: 1; text-align: center; padding: 8px 10px; }
+    nav#tabs {
+      top: 0; position: relative; padding: 8px 10px; gap: 6px;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    nav#tabs::-webkit-scrollbar { display: none; }
+    nav#tabs button { padding: 7px 12px; font-size: 12.5px; border-radius: 999px; flex-shrink: 0; }
+    main { padding: 12px 10px 48px; }
+    .card { padding: 14px 12px; border-radius: 12px; }
+    .row, .grid, .grid-2, .cfg-grid { grid-template-columns: 1fr !important; gap: 10px; }
+    #healthKpiRow { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .cfg-tabs {
+      flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    .cfg-tabs::-webkit-scrollbar { display: none; }
+    .cfg-tab { flex-shrink: 0; white-space: nowrap; padding: 7px 12px; }
+    input[type=text], input[type=number], input[type=password], select, textarea {
+      font-size: 16px; min-height: 40px;
+    }
+    button { min-height: 36px; }
+    button.sm { min-height: 32px; padding: 5px 10px; }
+    .quick-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .quick-link { justify-content: center; font-size: 12px; padding: 9px 8px; }
+    .svc-head { flex-direction: column; align-items: flex-start; }
+    .svc-head .actions { width: 100%; }
+    #dev_cfg_search, #com_cfg_search, #logFilterInput { max-width: 100% !important; width: 100% !important; }
+    #wdIframe { height: 68vh; }
+    .toast { left: 12px; right: 12px; bottom: 12px; max-width: none; text-align: center; }
+  }
 </style>
 </head>
 <body>
@@ -258,6 +297,30 @@
 <main>
   <section id="tab-overview">
     <div class="grid" id="svcGrid"></div>
+    <div class="card" style="margin-top:16px">
+      <div class="svc-head">
+        <div>
+          <h3 style="margin:0">📈 系统与媒体健康大盘</h3>
+          <div class="svc-meta" style="margin:2px 0 0" id="healthSummaryNote">正在汇总 VAAPI 转码、相册索引、备份与告警状态...</div>
+        </div>
+        <div class="actions">
+          <button type="button" class="sm" onclick="loadAdminHealthSummary()">刷新大盘</button>
+          <button type="button" class="sm" onclick="runAdminOps('enforce_budgets')">🧹 清理超额缓存</button>
+          <button type="button" class="sm" onclick="runAdminOps('backup_now')">💾 立即备份</button>
+          <button type="button" class="sm" onclick="runAdminOps('backup_offsite')">☁️ 异地同步</button>
+          <button type="button" class="sm" onclick="runAdminOps('push_digest')">📊 推送周报</button>
+          <button type="button" class="sm" onclick="location.href='/api/admin/export-config'">⬇️ 导出配置</button>
+        </div>
+      </div>
+      <div class="row" id="healthKpiRow" style="margin-top:8px">
+        <div class="cfg-item"><div class="lbl-row"><b>活动告警</b></div><div style="font-size:22px;font-weight:700;margin-top:4px" id="kpiAlerts">-</div></div>
+        <div class="cfg-item"><div class="lbl-row"><b>VAAPI 视频缓存</b></div><div style="font-size:22px;font-weight:700;margin-top:4px" id="kpiVideoCache">-</div></div>
+        <div class="cfg-item"><div class="lbl-row"><b>回忆短片</b></div><div style="font-size:22px;font-weight:700;margin-top:4px" id="kpiRecaps">-</div></div>
+        <div class="cfg-item"><div class="lbl-row"><b>照片索引总数</b></div><div style="font-size:22px;font-weight:700;margin-top:4px" id="kpiPhotos">-</div></div>
+        <div class="cfg-item"><div class="lbl-row"><b>系统盘已用</b></div><div style="font-size:22px;font-weight:700;margin-top:4px" id="kpiDisk">-</div></div>
+      </div>
+    </div>
+
     <div class="card" style="margin-top:14px">
       <h3 style="margin-top:0">全端常用入口</h3>
       <div class="quick-bar">
@@ -323,6 +386,8 @@
           <div class="svc-meta" style="margin:3px 0 0">覆盖全部 89 项平板配置；留空 / 选「继承公共模板」则自动跟随全屋公共模板，已覆盖项以琥珀色边框高亮。</div>
         </div>
         <div class="actions">
+          <button type="button" class="sm" onclick="loadAdminHaosEntities()">🏠 拉取 HAOS 实体候选</button>
+          <button type="button" class="sm" onclick="copyOverridesToAnotherDevice()">📤 复制到其他设备</button>
           <button type="button" class="sm" onclick="clearAllDevVisualOverrides()">清空全部覆盖</button>
           <button class="sm" onclick="closeDeviceEditor()">收起</button>
         </div>
@@ -706,9 +771,9 @@
           <div><label>空调常开提醒 (h)</label><input type="number" id="al_ac_h" min="0.5" max="24" step="0.5" value="3"></div>
         </div>
         <div class="row" style="margin-bottom:10px">
-          <div><label>小爱音箱实体 ID (speaker_entity_id)</label><input type="text" id="al_speaker_eid" placeholder="media_player.xiaomi_xxx"></div>
-          <div><label>门铃/人体传感器实体 ID</label><input type="text" id="al_doorbell_eid" placeholder="binary_sensor.doorbell_xxx"></div>
-          <div><label>门口摄像头实体 ID</label><input type="text" id="al_doorbell_cam_eid" placeholder="camera.door_xxx"></div>
+          <div><label>小爱音箱实体 ID (speaker_entity_id)</label><input type="text" id="al_speaker_eid" list="fp_haos_datalist" placeholder="media_player.xiaomi_xxx"></div>
+          <div><label>门铃/人体传感器实体 ID</label><input type="text" id="al_doorbell_eid" list="fp_haos_datalist" placeholder="binary_sensor.doorbell_xxx"></div>
+          <div><label>门口摄像头实体 ID</label><input type="text" id="al_doorbell_cam_eid" list="fp_haos_datalist" placeholder="camera.door_xxx"></div>
         </div>
         <h3 style="margin:10px 0 6px;font-size:13px;color:var(--muted)">Webhook 推送渠道（留空保持不变）</h3>
         <div class="row" style="margin-bottom:8px">
@@ -726,8 +791,8 @@
         <h2 style="margin-top:0">👁️ 人体存在息屏与光感策略</h2>
         <label class="chk"><input type="checkbox" id="pp_enabled"> 启用无人自动息屏 / 有人唤醒</label>
         <div class="row" style="margin-top:6px">
-          <div><label>人体存在传感器实体 ID</label><input type="text" id="pp_occ_eid" placeholder="binary_sensor.izq_xxx"></div>
-          <div><label>光照传感器实体 ID（可选）</label><input type="text" id="pp_lux_eid" placeholder="sensor.lux_xxx"></div>
+          <div><label>人体存在传感器实体 ID</label><input type="text" id="pp_occ_eid" list="fp_haos_datalist" placeholder="binary_sensor.izq_xxx"></div>
+          <div><label>光照传感器实体 ID（可选）</label><input type="text" id="pp_lux_eid" list="fp_haos_datalist" placeholder="sensor.lux_xxx"></div>
           <div><label>无人超时 (分钟)</label><input type="number" id="pp_idle_min" min="1" max="180" value="15"></div>
         </div>
       </div>
@@ -756,6 +821,49 @@
       <div class="card" style="grid-column:1 / -1;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button type="button" class="primary" onclick="saveAlertsSecurity()">保存告警、存在感应与通勤设置</button>
         <span id="al_sec_status" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">🚨 当前活动告警列表</h2>
+          <div class="actions">
+            <button type="button" class="sm" onclick="loadAdminAlerts()">刷新</button>
+            <button type="button" class="sm danger" onclick="dismissAdminAlert('all')">全部忽略</button>
+          </div>
+        </div>
+        <div id="adminAlertsList" class="svc-meta">加载中...</div>
+      </div>
+
+      <div class="card" style="grid-column:1 / -1">
+        <div class="svc-head">
+          <h2 style="margin:0">⚡ IF → THEN 自动化规则管理</h2>
+          <button type="button" class="sm" onclick="loadAdminAutoRules()">刷新规则</button>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+          <div><label>规则名称</label><input type="text" id="ar_name" placeholder="如：高功耗提醒 / 定时播报"></div>
+          <div><label>触发类型</label>
+            <select id="ar_trigger">
+              <option value="power_gt">全屋功耗高于 (W)</option>
+              <option value="temp_gt">温度高于 (°C)</option>
+              <option value="state_is">实体状态等于</option>
+              <option value="time_daily">每日定时 (HHMM)</option>
+            </select>
+          </div>
+          <div><label>触发实体 ID（可选）</label><input type="text" id="ar_eid" list="fp_haos_datalist" placeholder="binary_sensor.xxx"></div>
+          <div><label>阈值</label><input type="number" id="ar_thresh" value="2500"></div>
+          <div><label>动作类型</label>
+            <select id="ar_action">
+              <option value="alert">弹横幅告警</option>
+              <option value="speak">小爱语音播报</option>
+              <option value="webhook">推送 Webhook</option>
+            </select>
+          </div>
+          <div><label>提示文本</label><input type="text" id="ar_text" placeholder="触发时播报/提示内容"></div>
+        </div>
+        <div class="actions" style="margin-bottom:10px">
+          <button type="button" class="primary sm" onclick="saveAdminAutoRule()">+ 添加自动化规则</button>
+        </div>
+        <div id="adminAutoRulesList" class="svc-meta">加载中...</div>
       </div>
     </div>
   </section>
@@ -900,7 +1008,7 @@ document.querySelectorAll("#tabs button").forEach(btn => {
     if (btn.dataset.tab === "webdisplay") { initWebDisplayTab(); }
     if (btn.dataset.tab === "floorplan") { fpLoadTab(); }
     if (btn.dataset.tab === "photo") { loadAiConfig(); }
-    if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); }
+    if (btn.dataset.tab === "alerts") { loadAlertsSecurity(); loadAdminAlerts(); loadAdminAutoRules(); }
     if (btn.dataset.tab === "system") { loadUpdateStatus(); loadMirrorStatus(); loadAlertsSecurity(); }
     if (btn.dataset.tab === "debug") { loadProbeJson(); loadLogs(); }
   };
@@ -1190,6 +1298,162 @@ async function saveAllConfig() {
     document.querySelectorAll('#tab-overview a[href*="10.1.1.31:61209"]').forEach(a => {
   a.href = a.href.replace('http://10.1.1.31:61209', `${location.protocol}//${location.hostname}:61209`);
 });
+
+// ===== v0.5.29 Admin Power-Tools =====
+let _RAW_LOG_TEXT = "";
+window.applyLogFilter = function() {
+  const pre = document.getElementById("logBox") || document.getElementById("logOut") || document.querySelector("#tab-debug pre:last-of-type");
+  if (!pre) return;
+  if (!_RAW_LOG_TEXT) _RAW_LOG_TEXT = pre.textContent || "";
+  const q = (document.getElementById("logFilterInput")?.value || "").trim().toLowerCase();
+  if (!q) { pre.textContent = _RAW_LOG_TEXT; return; }
+  const lines = _RAW_LOG_TEXT.split(/\r?\n/).filter(l => l.toLowerCase().includes(q));
+  pre.textContent = lines.join("\n") || "(无匹配日志行)";
+};
+
+window.resetSingleVisualField = function(ns, key) {
+  delete VISUAL_STATE[ns].obj[key];
+  const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
+  const jEl = document.getElementById(jId);
+  if (jEl) jEl.value = JSON.stringify(VISUAL_STATE[ns].obj, null, 2);
+  renderVisualEditor(ns);
+  toast(`已恢复 ${key} 继承公共模板`);
+};
+
+window.copyOverridesToAnotherDevice = async function() {
+  const srcId = document.getElementById("dev_id").value.trim();
+  const others = (DEV_STATE.devices || []).filter(d => d.id !== srcId);
+  if (!others.length) { toast("没有其他可复制的目标设备", true); return; }
+  const names = others.map(d => `${d.id} (${d.name || d.id})`).join("\n");
+  const dstId = prompt(`将当前 ${srcId} 的全部覆盖配置复制到哪台设备？\n可选：\n${names}\n请输入目标设备 ID：`, others[0].id);
+  if (!dstId) return;
+  const target = others.find(d => d.id === dstId.trim());
+  if (!target) { toast("未找到目标设备 ID: " + dstId, true); return; }
+  const res = await fetchJson("/api/devices/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: target.id, name: target.name, room: target.room,
+      use_common: document.getElementById("dev_use_common").checked,
+      overrides: JSON.parse(JSON.stringify(VISUAL_STATE.dev.obj || {})),
+      push: false,
+    }),
+  });
+  toast(res.ok ? `已复制配置到 ${target.name || target.id} (v${res.device?.revision || "-"})` : (res.error || "复制失败"), !res.ok);
+  if (res.ok) loadDevices();
+};
+
+window.loadAdminHaosEntities = async function() {
+  try {
+    const r = await fetchJson("/api/admin/haos-entities");
+    if (!r.ok) { toast(r.error || "拉取 HAOS 实体失败", true); return; }
+    const dl = document.getElementById("fp_haos_datalist");
+    if (dl) {
+      dl.innerHTML = (r.entities || []).map(e => `<option value="${escHtml(e.entity_id)}">${escHtml(e.name)} [${escHtml(e.state)}]</option>`).join("");
+    }
+    toast(`已加载 ${r.count || 0} 个 HAOS 实体，点击输入框即可下拉筛选`);
+  } catch (e) { toast("拉取失败: " + e.message, true); }
+};
+
+window.loadAdminHealthSummary = async function() {
+  try {
+    const r = await fetchJson("/api/admin/health-summary");
+    if (!r || !r.ok) return;
+    const t = r.transcoder || {}, dm = (r.digest && r.digest.metrics) || {};
+    const alEl = document.getElementById("kpiAlerts");
+    if (alEl) {
+      alEl.textContent = r.active_alert_count ?? 0;
+      alEl.style.color = (r.active_alert_count > 0) ? "var(--amber)" : "var(--green)";
+    }
+    if (document.getElementById("kpiVideoCache")) document.getElementById("kpiVideoCache").textContent = `${t.video_cache_mb ?? 0} MB`;
+    if (document.getElementById("kpiRecaps")) document.getElementById("kpiRecaps").textContent = `${t.recap_count ?? 0} 部`;
+    if (document.getElementById("kpiPhotos")) document.getElementById("kpiPhotos").textContent = `${(dm.photo_total ?? 0).toLocaleString()} 张`;
+    if (document.getElementById("kpiDisk")) document.getElementById("kpiDisk").textContent = `${dm.disk_used_gb ?? "-"} / ${dm.disk_total_gb ?? "-"}G`;
+    const note = document.getElementById("healthSummaryNote");
+    if (note) note.textContent = `VAAPI 硬解：${t.vaapi_enabled ? "已就绪 ✓" : "CPU 回退"} · 转码文件 ${t.video_cache_files ?? 0} 个 · 本地备份 ${r.health?.backup_count ?? "-"} 份`;
+  } catch {}
+};
+
+window.runAdminOps = async function(action) {
+  toast("正在执行运维操作...");
+  try {
+    const r = await fetchJson("/api/admin/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    toast(r.ok ? `操作完成：${action}` : (r.error || "执行失败 / 尚未配置"), !r.ok);
+    loadAdminHealthSummary();
+  } catch (e) { toast("执行失败: " + e.message, true); }
+};
+
+window.loadAdminAlerts = async function() {
+  const box = document.getElementById("adminAlertsList");
+  if (!box) return;
+  try {
+    const r = await fetchJson("/api/admin/alerts");
+    const list = (r && r.alerts) || [];
+    if (!list.length) { box.innerHTML = `<span style="color:var(--green)">✓ 当前无活动告警</span>`; return; }
+    box.innerHTML = list.map(a => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
+      <div><strong>${escHtml(a.title)}</strong><div class="svc-meta" style="margin:2px 0 0">${escHtml(a.message)}</div></div>
+      <button type="button" class="sm" onclick="dismissAdminAlert('${escHtml(a.id)}')">忽略</button>
+    </div>`).join("");
+  } catch { box.textContent = "加载失败"; }
+};
+
+window.dismissAdminAlert = async function(id) {
+  await fetchJson("/api/admin/alerts/dismiss", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  loadAdminAlerts();
+  loadAdminHealthSummary();
+};
+
+window.loadAdminAutoRules = async function() {
+  const box = document.getElementById("adminAutoRulesList");
+  if (!box) return;
+  try {
+    const r = await fetchJson("/api/admin/auto-rules");
+    const list = (r && r.rules) || [];
+    if (!list.length) { box.innerHTML = `暂无自定义自动化规则。`; return; }
+    box.innerHTML = list.map(x => `<div class="node-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px">
+      <div><strong>${escHtml(x.name)}</strong> <span class="badge ${x.enabled?"ok":"warn"}">${x.enabled?"启用":"停用"}</span>
+      <div class="svc-meta mono" style="margin:2px 0 0">IF ${escHtml(x.trigger_kind)} ${escHtml(x.entity_id || "")} (${x.threshold}) → ${escHtml(x.action_kind)}: ${escHtml(x.action_text || "")}</div></div>
+      <button type="button" class="sm danger" onclick="deleteAdminAutoRule('${escHtml(x.id)}')">删除</button>
+    </div>`).join("");
+  } catch { box.textContent = "加载失败"; }
+};
+
+window.saveAdminAutoRule = async function() {
+  const name = (document.getElementById("ar_name")?.value || "").trim();
+  if (!name) { toast("请输入规则名称", true); return; }
+  const r = await fetchJson("/api/admin/auto-rules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name,
+      enabled: true,
+      trigger_kind: document.getElementById("ar_trigger").value,
+      entity_id: (document.getElementById("ar_eid")?.value || "").trim(),
+      threshold: Number(document.getElementById("ar_thresh").value || 0),
+      action_kind: document.getElementById("ar_action").value,
+      action_text: (document.getElementById("ar_text")?.value || "").trim(),
+    }),
+  });
+  if (r.ok) {
+    document.getElementById("ar_name").value = "";
+    document.getElementById("ar_text").value = "";
+    toast("自动化规则已保存");
+    loadAdminAutoRules();
+  } else toast(r.error || "保存失败", true);
+};
+
+window.deleteAdminAutoRule = async function(id) {
+  await fetchJson("/api/admin/auto-rules/delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+  loadAdminAutoRules();
+};
+
+loadAdminHealthSummary();
+loadAdminHaosEntities();
+
 window.togglePw = function(id) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -1608,6 +1872,31 @@ function openNewDeviceEditor() {
 
 
 // ===== Full 89-Field FramePadConfig Visual Editor Engine =====
+const FP_ENUM_LABELS = {
+  WEBDAV: "WebDAV 网盘 (WEBDAV)",
+  IMMICH: "Immich 相册 (IMMICH)",
+  HTTP_INDEX: "HTTP 索引 (HTTP_INDEX)",
+  LOCAL_DEVICE: "平板本机相册 (LOCAL_DEVICE)",
+  SHUFFLE: "随机轮播 (SHUFFLE)",
+  SEQUENTIAL: "按序轮播 (SEQUENTIAL)",
+  FIT: "完整适应 (FIT)",
+  CROP: "铺满裁剪 (CROP)",
+  AMBIENT_BLUR: "模糊流光 (AMBIENT_BLUR)",
+  GALLERY_MATTE: "画廊白框 (GALLERY_MATTE)",
+  FILM_DARK: "胶片暗房 (FILM_DARK)",
+  CROSSFADE: "柔和淡入 (CROSSFADE)",
+  KEN_BURNS_PAN: "推拉运镜 (KEN_BURNS_PAN)",
+  ZOOM_DISSOLVE: "缩放叠化 (ZOOM_DISSOLVE)",
+  SLIDE_PUSH: "画册翻页 (SLIDE_PUSH)",
+  STACKED: "左右堆叠 (STACKED)",
+  FLOATING: "沉浸浮动 (FLOATING)",
+  LEFT: "左侧 (LEFT)",
+  RIGHT: "右侧 (RIGHT)",
+  WEEK: "周视图 (WEEK)",
+  COLLAPSED: "收起 (COLLAPSED)",
+  MONTH: "整月视图 (MONTH)",
+};
+const fmtEnum = v => FP_ENUM_LABELS[v] || v;
 const FP_CFG_GROUPS = [
   { id: "photo", label: "🖼️ 相框与轮播", fields: [
     ["photoProtocol", "接入协议", "enum", ["WEBDAV","IMMICH","HTTP_INDEX","LOCAL_DEVICE"]],
@@ -1761,7 +2050,7 @@ function renderVisualEditor(ns) {
       const val = hasVal ? st.obj[key] : "";
       const wideCls = (kind === "textarea" || kind === "text") ? "wide" : "";
       const ovrCls = (isDev && hasVal) ? "overridden" : "";
-      const ovrTag = (isDev && hasVal) ? `<span class="ovr-dot">已覆盖</span>` : "";
+      const ovrTag = (isDev && hasVal) ? `<span style="display:inline-flex;gap:4px;align-items:center"><span class="ovr-dot">已覆盖</span><button type="button" class="sm" style="padding:0 5px;font-size:10px" onclick="resetSingleVisualField('${ns}','${key}')" title="恢复继承公共模板">↩</button></span>` : "";
       const id = `${ns}_vf_${key}`;
       let ctrl = "";
       if (kind === "bool") {
@@ -1772,7 +2061,7 @@ function renderVisualEditor(ns) {
           <option value="false" ${sVal==="false"?"selected":""}>关闭 (false)</option>
         </select>`;
       } else if (kind === "enum") {
-        const opts = (meta || []).map(o => `<option value="${escHtml(o)}" ${String(val)===String(o)&&hasVal?"selected":""}>${escHtml(o)}</option>`).join("");
+        const opts = (meta || []).map(o => `<option value="${escHtml(o)}" ${String(val)===String(o)&&hasVal?"selected":""}>${escHtml(fmtEnum(o))}</option>`).join("");
         ctrl = `<select id="${id}" onchange="onVisualFieldChange('${ns}','${key}','str',this.value)">
           <option value="" ${!hasVal?"selected":""}>${isDev ? "继承公共模板" : "未设定"}</option>${opts}
         </select>`;
@@ -1789,7 +2078,8 @@ function renderVisualEditor(ns) {
       } else if (kind === "textarea") {
         ctrl = `<textarea id="${id}" style="min-height:84px" placeholder="${isDev ? "留空继承公共模板" : escHtml(meta || "")}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)">${hasVal ? escHtml(val) : ""}</textarea>`;
       } else {
-        ctrl = `<input type="text" id="${id}" value="${hasVal ? escHtml(val) : ""}" placeholder="${isDev ? "留空继承" : escHtml(meta || "")}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)">`;
+        const dlAttr = key.includes("EntityId") || key.includes("SwitchId") ? ' list="fp_haos_datalist"' : "";
+        ctrl = `<input type="text" id="${id}"${dlAttr} value="${hasVal ? escHtml(val) : ""}" placeholder="${isDev ? "留空继承" : escHtml(meta || "")}" oninput="onVisualFieldChange('${ns}','${key}','str',this.value)">`;
       }
       return `<div class="cfg-item ${wideCls} ${ovrCls}">
         <div class="lbl-row"><b>${label}</b>${ovrTag}</div>
@@ -2682,5 +2972,6 @@ loadMirrorStatus();
 loadAlertsSecurity();
 loadAiConfig();
 </script>
+<datalist id="fp_haos_datalist"></datalist>
 </body>
 </html>
