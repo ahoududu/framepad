@@ -61,6 +61,19 @@
   .shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
   .shots img { width: 120px; height: 78px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex-shrink: 0; }
   .muted { color: var(--muted); font-size: 12px; }
+  @media (max-width: 480px) {
+    html, body { overflow-x: hidden; }
+    body { padding: 10px 10px calc(38px + env(safe-area-inset-bottom)); }
+    header { flex-direction: column; align-items: flex-start; gap: 8px; }
+    header h1 { font-size: 17px; }
+    .nav-pills { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .pill { text-align: center; padding: 7px 6px; }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    button, .btn { padding: 12px 8px; min-height: 44px; font-size: 13px; }
+    textarea, input, select { font-size: 16px; }
+    canvas { height: 168px; }
+    .toast { left: 12px; right: 12px; transform: none; text-align: center; bottom: calc(14px + env(safe-area-inset-bottom)); }
+  }
 </style>
 </head>
 <body>

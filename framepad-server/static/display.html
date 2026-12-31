@@ -411,10 +411,30 @@
   }
   #toast.show { display: block; }
   @media (max-width: 960px) {
-    #mainArea { grid-template-columns: 1fr !important; grid-template-rows: 46% 1fr; gap: 10px; }
-    #splitHandle { display: none !important; }
-    #framePane { order: 1 !important; }
-    #widgetCol { order: 2 !important; }
+    html, body { overflow-x: hidden; overflow-y: auto; }
+    #scaleRoot { height: auto; min-height: 100%; transform: none !important; width: 100% !important; padding: 8px 8px calc(76px + env(safe-area-inset-bottom)); }
+    #mainArea { grid-template-columns: 1fr !important; grid-template-rows: minmax(240px, 44vh) auto; gap: 10px; }
+    #splitHandle, #splitGuide { display: none !important; }
+    #framePane { order: 1 !important; min-height: 240px; }
+    #widgetCol { order: 2 !important; overflow: visible; }
+    #dock {
+      position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 35;
+      overflow-x: auto; flex-wrap: nowrap !important; justify-content: flex-start !important;
+      -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    }
+    #dock::-webkit-scrollbar { display: none; }
+    #dock .dock-btn { flex-shrink: 0; white-space: nowrap; }
+  }
+  @media (max-width: 640px) {
+    #clockNum { font-size: 36px; }
+    #frameMeta { left: 10px; right: 98px; bottom: 8px; }
+    #frameMeta .cap { font-size: 13px; }
+    #frameMeta .sub { font-size: 11px; }
+    #frameCtrlBar { max-width: 94%; overflow-x: auto; }
+    .modal-card { width: 98vw !important; max-width: 98vw !important; height: 92vh !important; max-height: 92vh !important; border-radius: 14px; }
+    .grid2, .grid3, .grid4 { grid-template-columns: 1fr !important; }
+    .modal-body { padding: 12px; }
+    input, select, textarea { font-size: 16px; }
   }
 </style>
 </head>

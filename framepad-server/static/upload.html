@@ -24,6 +24,16 @@
   #msg { font-size:13px; min-height:20px; text-align:center; }
   #qrBox { display:none; text-align:center; padding:12px; border-radius:12px; background:#fff; color:#000; }
   #qrBox img { width:180px; height:180px; display:block; margin:0 auto 6px; }
+  @media (max-width: 480px) {
+    html, body { overflow-x: hidden; }
+    body { padding: 12px 10px calc(28px + env(safe-area-inset-bottom)); }
+    .card { padding: 14px 12px; border-radius: 14px; gap: 11px; }
+    h1 { font-size: 18px; }
+    input[type=text], select { height: 42px; font-size: 16px; }
+    button { height: 46px; touch-action: manipulation; }
+    .drop { padding: 20px 10px; }
+    #preview { max-height: 240px; }
+  }
 </style>
 </head>
 <body>

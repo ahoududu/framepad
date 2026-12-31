@@ -68,6 +68,13 @@
       display: flex; flex-direction: column; gap: 10px;
     }
     #fpExModal .body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    @media (max-width: 640px) {
+      #fpExModal .shell { width: 98vw; height: 92vh; padding: 12px; border-radius: 12px; }
+      #fpDoorbellModal .box { width: 96vw; padding: 12px; border-radius: 12px; }
+      #fpPinGate .card { width: min(320px, 92vw); padding: 18px; }
+      #fpAlertBanner { bottom: calc(68px + env(safe-area-inset-bottom)); max-width: 94vw; font-size: 12px; flex-wrap: wrap; justify-content: center; border-radius: 14px; }
+      .fp-ex-grid { grid-template-columns: 1fr; }
+    }
   `;
   document.head.appendChild(css);
 

@@ -61,7 +61,25 @@
   }
   #toast {
     position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 10px;
-    background: #1e293b; border: 1px solid var(--border); color: #fff; font-size: 13px; display: none;
+    background: #1e293b; border: 1px solid var(--border); color: #fff; font-size: 13px; display: none; z-index: 99;
+  }
+  @media (max-width: 768px) {
+    html, body { overflow-x: hidden; }
+    body { padding: 12px 10px calc(28px + env(safe-area-inset-bottom)); }
+    h1 { font-size: 18px; }
+    header { gap: 10px; margin-bottom: 14px; }
+    header > div:last-child { width: 100%; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px !important; }
+    header .btn { text-align: center; justify-content: center; padding: 9px 10px; }
+    .card { padding: 14px 12px; border-radius: 12px; margin-bottom: 12px; }
+    .card-head { flex-direction: column; align-items: flex-start; gap: 8px; }
+    .card-head > div:last-child { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+    .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .rec-grid { grid-template-columns: 1fr; }
+    .opts { flex-direction: column; align-items: stretch; gap: 10px; }
+    .opts label { justify-content: space-between; width: 100%; }
+    .opts select, .opts input[type="number"], .opts input[type="text"] { font-size: 16px; min-height: 38px; min-width: 120px; }
+    .btn { min-height: 38px; }
+    #toast { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); text-align: center; }
   }
 </style>
 </head>
