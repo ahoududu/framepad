@@ -16,8 +16,8 @@ android {
     applicationId = "com.framepad"
     minSdk = 24
     targetSdk = 36
-    versionCode = 52
-    versionName = "0.5.34"
+    versionCode = 53
+    versionName = "0.5.35"
   }
 
   signingConfigs {

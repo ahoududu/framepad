@@ -2647,6 +2647,7 @@ function initWebDisplayTab() {
   if (l3) l3.href = tunerUrl;
   const fr = document.getElementById("wdIframe");
   if (fr && fr.getAttribute("src") !== tunerUrl) fr.setAttribute("src", tunerUrl);
+  setTimeout(syncWdIframeHeight, 300);
 }
 
 async function loadMirrorStatus() {
@@ -3005,6 +3006,39 @@ loadUpdateStatus();
 loadMirrorStatus();
 loadAlertsSecurity();
 loadAiConfig();
+
+// ===== Auto-size #wdIframe to eliminate nested double scrollbars =====
+window.addEventListener("message", ev => {
+  if (ev.data && ev.data.type === "fp-iframe-height" && ev.data.h > 150) {
+    const f = document.getElementById("wdIframe");
+    if (f) f.style.height = Math.ceil(ev.data.h) + "px";
+  }
+});
+function syncWdIframeHeight() {
+  const f = document.getElementById("wdIframe");
+  if (!f) return;
+  try {
+    const d = f.contentDocument || f.contentWindow?.document;
+    if (d && d.body) {
+      const wrap = d.querySelector(".wrap") || d.body;
+      const h = Math.ceil(Math.max(wrap.scrollHeight || 0, wrap.getBoundingClientRect().height || 0) + 32);
+      if (h > 150) f.style.height = h + "px";
+    }
+  } catch {
+    f.removeAttribute("scrolling");
+    f.style.overflow = "auto";
+    f.style.height = "calc(100vh - 190px)";
+  }
+}
+document.getElementById("wdIframe")?.addEventListener("load", () => {
+  syncWdIframeHeight();
+  setTimeout(syncWdIframeHeight, 400);
+  setTimeout(syncWdIframeHeight, 1200);
+});
+setInterval(() => {
+  const t = document.getElementById("tab-webdisplay");
+  if (t && !t.classList.contains("hidden")) syncWdIframeHeight();
+}, 1000);
 </script>
 <datalist id="fp_haos_datalist"></datalist>
 </body>

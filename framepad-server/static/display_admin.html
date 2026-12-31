@@ -399,18 +399,21 @@
 </script>
 <script>
 if (window.self !== window.top) {
-  document.documentElement.classList.add('embedded');
   const st = document.createElement('style');
-  st.textContent = 'html,body{overflow:hidden!important}body{padding:12px!important}header{display:none!important}';
+  st.textContent = 'body{padding:12px!important;margin:0!important;height:auto!important;min-height:0!important}header{display:none!important}';
   document.head.appendChild(st);
   const sendH = () => {
-    const h = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
-    window.parent.postMessage({ type: 'fp-iframe-height', h }, '*');
+    const wrap = document.querySelector('.wrap') || document.body;
+    const h = Math.ceil(Math.max(wrap.scrollHeight || 0, wrap.getBoundingClientRect().height || 0) + 32);
+    if (h > 100) window.parent.postMessage({ type: 'fp-iframe-height', h }, '*');
   };
   window.addEventListener('load', sendH);
   window.addEventListener('resize', sendH);
-  new MutationObserver(sendH).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(sendH, 800);
+  if (window.ResizeObserver) new ResizeObserver(sendH).observe(document.querySelector('.wrap') || document.body);
+  new MutationObserver(sendH).observe(document.body, { childList: true, subtree: true, attributes: true });
+  setTimeout(sendH, 200);
+  setTimeout(sendH, 800);
+  setInterval(sendH, 1000);
 }
 </script>
 </body>
