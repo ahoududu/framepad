@@ -493,7 +493,7 @@
       </div>
       <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <strong style="font-size:13px">全部公共参数可视化编辑（89 项分类展开）</strong>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><strong style="font-size:13px">全部公共参数可视化编辑（89 项分类展开）</strong><span id="com_dirty_badge" class="badge warn hidden">● 有未保存修改，请点击「保存并下发全屋」</span></div>
           <input type="text" id="com_cfg_search" placeholder="🔎 搜索公共参数..." style="max-width:240px;margin:0;padding:6px 10px" oninput="filterVisualCfg('com', this.value)">
         </div>
         <div id="com_visual_tabs" class="cfg-tabs"></div>
@@ -1316,8 +1316,9 @@ window.resetSingleVisualField = function(ns, key) {
   const jId = ns === "dev" ? "dev_ovr_json" : "com_json";
   const jEl = document.getElementById(jId);
   if (jEl) jEl.value = JSON.stringify(VISUAL_STATE[ns].obj, null, 2);
+  if (ns === "com") { COMMON_EDITING_DIRTY = true; updateCommonDirtyBadge(); }
   renderVisualEditor(ns);
-  toast(`已恢复 ${key} 继承公共模板`);
+  toast(`已恢复 ${key} ${ns === "dev" ? "继承公共模板" : "为未设定"}`);
 };
 
 window.copyOverridesToAnotherDevice = async function() {
@@ -1581,9 +1582,13 @@ document.getElementById("note_text").addEventListener("keydown", e => {
 });
 
 let COMMON_EDITING_DIRTY = false;
+function updateCommonDirtyBadge() {
+  const b = document.getElementById("com_dirty_badge");
+  if (b) b.classList.toggle("hidden", !COMMON_EDITING_DIRTY);
+}
 ["dev_sync_token","com_photo_url","com_pc_host","com_pve_url","com_pve_node","com_pve_token","com_haos_url","com_haos_token","com_weather","com_outdoor","com_json"].forEach(id => {
   const el = document.getElementById(id);
-  if (el) el.addEventListener("input", () => { COMMON_EDITING_DIRTY = true; });
+  if (el) el.addEventListener("input", () => { COMMON_EDITING_DIRTY = true; updateCommonDirtyBadge(); });
 });
 
 let DEV_STATE = { sync_token: "", common_config: {}, devices: [] };
@@ -1651,7 +1656,8 @@ function renderDevicesTab() {
   }
 
   const com = DEV_STATE.common_config || {};
-  if (!COMMON_EDITING_DIRTY) {
+  const _comFocused = !!(document.activeElement && document.activeElement.closest("#com_visual_body, #com_json"));
+  if (!COMMON_EDITING_DIRTY && !_comFocused) {
     document.getElementById("dev_sync_token").value = DEV_STATE.sync_token || "";
     document.getElementById("com_photo_url").value = com.photoSourceUrl || "";
     document.getElementById("com_pc_host").value = com.pcHost || "";
@@ -2120,6 +2126,8 @@ window.onVisualFieldChange = function(ns, key, kind, raw) {
   if (jEl) jEl.value = JSON.stringify(obj, null, 2);
   // Keep top summary inputs in sync when common template edits them
   if (ns === "com") {
+    COMMON_EDITING_DIRTY = true;
+    updateCommonDirtyBadge();
     const map = { photoSourceUrl: "com_photo_url", pcHost: "com_pc_host", pveBaseUrl: "com_pve_url", pveNode: "com_pve_node", pveToken: "com_pve_token", haosBaseUrl: "com_haos_url", haosToken: "com_haos_token", haosWeatherEntityId: "com_weather", haosOutdoorTempEntityId: "com_outdoor" };
     if (map[key] && document.getElementById(map[key])) document.getElementById(map[key]).value = raw;
   }
@@ -2147,6 +2155,7 @@ window.syncJsonToVisual = function(ns) {
   try {
     const parsed = JSON.parse(document.getElementById(jId).value || "{}");
     VISUAL_STATE[ns].obj = (parsed && typeof parsed === "object") ? parsed : {};
+    if (ns === "com") { COMMON_EDITING_DIRTY = true; updateCommonDirtyBadge(); }
     renderVisualEditor(ns);
     toast("已从 JSON 同步回可视化表单");
   } catch (e) { toast("JSON 格式错误：" + e.message, true); }
@@ -2294,6 +2303,7 @@ async function saveCommonTemplate() {
   });
   if (res.ok) {
     COMMON_EDITING_DIRTY = false;
+    updateCommonDirtyBadge();
     const warn = (res.warnings || []).join("；");
     toast(`公共模板已保存，并通知 ${(res.affected || []).length} 台平板同步！` + (warn ? `（校验修正：${warn}）` : ""));
     loadDevices();
